@@ -193,6 +193,34 @@ class Act(unittest.TestCase):
         self.assertFalse(any(c[:2] == ['todo', 'add'] for c in self.calls))
         self.assertIn('差し替えた', self.calls[-1][3])
 
+    def test_replaced_why_keeps_the_decide_line_on_top(self):
+        """差し替えた本文にも、一覧に出すときと同じ「■ 決めること」の行が付く。同じ内容なら差し替えない"""
+        import coord_common
+        head = coord_common.why_with_decide({'kind': 'question', 'decide': 'この PR を入れるか', 'why': '前の本文'})
+        state = {'todo': [{'id': 'item-a', 'child': 'kid-l', 'title': 't', 'decide': 'この PR を入れるか', 'why': head, 'status': 'open'}]}
+        with open(self.draft, 'w') as f:
+            json.dump({'item': {'kind': 'question', 'title': 't', 'decide': 'この PR を入れるか', 'why': '新しい本文'}}, f, ensure_ascii=False)
+        out = cr.act(self.row(), state, self.replace_run())
+        self.assertEqual((out['acted'], out['fields']), ('replaced', ['why']))
+        self.assertEqual(self.calls[0][6], head.replace('前の本文', '新しい本文'))
+        self.calls.clear()
+        with open(self.draft, 'w') as f:
+            json.dump({'item': {'kind': 'question', 'title': 't', 'decide': 'この PR を入れるか', 'why': '前の本文'}}, f, ensure_ascii=False)
+        self.assertEqual(cr.act(self.row(), state, self.replace_run())['acted'], 'same')
+
+    def test_replaced_why_with_the_line_already_on_top_keeps_only_one(self):
+        """下書きの本文の頭にもう「決めること」「やること」の行があれば、差し替えても 2 つにならない"""
+        import coord_common
+        for kind in ('question', 'action'):
+            top = lambda why: coord_common.why_with_decide({'kind': kind, 'decide': 'この図を貼るか', 'why': why})  # noqa: B023,E731
+            state = {'todo': [{'id': 'item-a', 'child': 'kid-l', 'kind': kind, 'title': 't', 'decide': 'この図を貼るか', 'why': top('前の本文'), 'status': 'open'}]}
+            self.calls.clear()
+            with open(self.draft, 'w') as f:
+                json.dump({'item': {'kind': kind, 'title': 't', 'decide': 'この図を貼るか', 'why': top('新しい本文')}}, f, ensure_ascii=False)
+            self.assertEqual(cr.act(self.row(), state, self.replace_run())['acted'], 'replaced')
+            self.assertEqual(self.calls[0][6], top('新しい本文'))
+            self.assertEqual(self.calls[0][6].count('この図を貼るか'), 1)
+
     def test_same_content_already_replaced_by_the_coordinator_does_nothing(self):
         state = {'todo': [{'id': 'legend-size', 'child': 'kid-l', 'title': 't', 'status': 'open'}]}
         with open(self.draft, 'w') as f:

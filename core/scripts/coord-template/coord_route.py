@@ -249,13 +249,19 @@ def replace_item(target, item, row, run, reply, answered=lambda: None):
     """差し替え: 内容が同じなら何もしない (a)。違えば欄を書き換え、待ちにあれば一覧へ戻す (b)。チェックは todo edit が今どおり掛ける"""
     where, old = target
     iid = old['id']
-    changed = [f for f in REPLACE_FIELDS if f in item and item.get(f) != old.get(f)]
+    # 差し替えの本文 (why) にも、一覧に出すときと同じ「■ 決めること: …」の行を頭に付ける (付けないと差し替えたチケットだけ頭の行が消える)
+    want = dict(item)
+    decide = item.get('decide', old.get('decide'))
+    if 'why' in item and decide:
+        import coord_common
+        want['why'] = coord_common.why_with_decide({'kind': item.get('kind', old.get('kind', 'question')), 'decide': decide, 'why': item.get('why')})
+    changed = [f for f in REPLACE_FIELDS if f in want and want.get(f) != old.get(f)]
     waiting = where == TODO_WAITING_KEY
     if not changed and not waiting:
         told = reply(f'{iid} は同じ内容で一覧に出ている (窓口が差し替え済み)。出し直さなくてよい')
         return {'acted': 'same', 'id': iid, 'replied': told}
     for f in changed:
-        v = item[f]
+        v = want[f]
         args = ['todo', 'edit', iid, '--field', f, '--value', v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)] + ([] if isinstance(v, str) else ['--json'])
         code, out = run(args)
         if code != 0:
