@@ -63,10 +63,16 @@ def reply_outbox_while_busy(child, now_s=None, inbox=None, reply=None):
         return False
     latest = max(mine, key=coord_common.message_time_s)
     me = coord_flow.coordinator_handle(config.get('run_id'))
-    body = coord_common.outbox_body(rows)
+    rules = coord_common.pending_rules_for(_sync_live.read_json(_sync_live.STATE, {}), child)  # coord.py send を通らないので、ここで添える
+    body = coord_common.outbox_body(rows, rules)
     ok, _ = (reply or runtime.reply)(config, latest['id'], body, me)
     if ok:
         coord_common.drop_outbox(child, rows)  # 送れてから消す (送る途中で止まっても行は残る)
+        if rules:
+            with file_lock(_sync_live.STATE):
+                state = _sync_live.read_json(_sync_live.STATE, {})
+                coord_common.mark_rules(state, child, rules)
+                write_state(state, 'sync_live:届いた決まり')
     return ok
 
 

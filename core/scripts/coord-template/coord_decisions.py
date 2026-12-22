@@ -218,6 +218,13 @@ def in_git(where, cwd=None):
         base = os.path.dirname(os.path.abspath(full))
         while base != os.path.dirname(base) and not os.path.isdir(base):
             base = os.path.dirname(base)
+        # git のリポジトリの中でなければ git を呼ばずに返す。別の PC のパスを渡されると、この PC に無いフォルダから上へさかのぼり、
+        # 自動でマウントする場所に着いて、裏で動く git がそこを開けずに上限まで止まった
+        top = base
+        while not os.path.exists(os.path.join(top, '.git')):
+            if top == os.path.dirname(top):
+                return False
+            top = os.path.dirname(top)
         r = subprocess.run(['git', '-C', base, 'check-ignore', '-q', full], capture_output=True)
     else:
         r = subprocess.run(['git', '-C', cwd, 'check-ignore', '-q', path], capture_output=True)

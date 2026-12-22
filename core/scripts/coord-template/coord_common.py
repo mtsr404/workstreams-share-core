@@ -1030,6 +1030,14 @@ def with_pending_rules(rules, text):
     return f'【待機中に増えた決まり。今の作業から従ってください】\n{lines}\n\n{text}'
 
 
+def mark_rules(state, child, rules):
+    """決まり rules が担当 child に届いたと state に書く (保存は呼ぶ側)。担当へ文を渡す道は、どれもこれで届いたことを残す"""
+    ids = {r['id'] for r in rules}
+    for r in state.get('pending_rules', []):
+        if r['id'] in ids and child not in r.setdefault('delivered', []):
+            r['delivered'].append(child)
+
+
 def owner_ask_row(what, source, now_s):
     return {'id': 'ask-' + time.strftime('%m%d-%H%M%S', time.localtime(now_s)), 'what': what, 'from': source,
             'needs': f'結果を読んだら、埋める作業を{layers.child_word()}へ返すか、入るかを一覧で聞く', 'status': OWNER_ASK_NOT_STARTED,
@@ -2252,9 +2260,11 @@ def outbox_children(dash=None):
     return sorted(f[:-6] for f in os.listdir(d) if f.endswith('.jsonl')) if os.path.isdir(d) else []
 
 
-def outbox_body(rows):
+def outbox_body(rows, rules=()):
+    """送信キューの文をまとめた 1 通。決まり rules は頭の行の次に入れる (受け取る側は頭の行で、質問への返事と見分ける。coord_wake.OUTBOX_HEAD)"""
     head = f'窓口からです。作業中に届いた連絡 {len(rows)} 件をまとめて送る (古い順。後の文が前の文を言い直していれば後を取る)'
-    return head + '\n\n' + '\n\n'.join(f"--- {i}. ({r.get('at', '')[_HM]})\n{r.get('text', '')}" for i, r in enumerate(rows, 1))
+    items = '\n\n'.join(f"--- {i}. ({r.get('at', '')[_HM]})\n{r.get('text', '')}" for i, r in enumerate(rows, 1))
+    return head + '\n\n' + with_pending_rules(rules, items)
 
 
 def reset_queued_for_idle(live, dash=None):

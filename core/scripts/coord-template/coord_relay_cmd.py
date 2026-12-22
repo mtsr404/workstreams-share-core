@@ -111,7 +111,7 @@ def deliver_answer_now(cfg, child, sid, raw):
     coord_events.add('coord_send', child=child, body=str(raw)[:500], auto=True if os.environ.get('COORD_AUTO_SEND') else None, between_steps=True)
     _coord.remember_sent(child, body)
     if rules:
-        mark_rules_delivered(child, {x['id'] for x in rules})
+        mark_rules_delivered(child, rules)
     return True
 
 
@@ -154,7 +154,7 @@ def deliver(child, file, text, interrupt=False, owner_answer=False):
     if code == 0:
         _coord.remember_sent(child, body)
         if rules:
-            mark_rules_delivered(child, {x['id'] for x in rules})
+            mark_rules_delivered(child, rules)
     return code
 
 
@@ -169,11 +169,9 @@ def reply_to_child(reply_to, text):
     return 0 if ok else ASKER_GONE if re.search(runtime.pattern('asker_gone'), str(detail)) else 1
 
 
-def mark_rules_delivered(child, ids):
+def mark_rules_delivered(child, rules):
     with _coord.StateEdit() as s:
-        for r in s.get('pending_rules', []):
-            if r['id'] in ids and child not in r.setdefault('delivered', []):
-                r['delivered'].append(child)
+        coord_common.mark_rules(s, child, rules)
 
 
 def broadcast_targets(state, live, config):
@@ -471,7 +469,10 @@ def carry(item, text, idx, child):
         # 担当の質問への返事も、閉じたセッションへは「送れた」と返る。送る前に見る
         if sid and _coord.hold_if_gone(cfg, child, sid, text):
             return 4
-        code = _coord.reply_to_child(item['reply_to'], text)
+        rules = pending_rules_for(_coord.read_json(_coord.STATE, {}), child)
+        code = _coord.reply_to_child(item['reply_to'], with_pending_rules(rules, text))
+        if code == 0 and rules:
+            mark_rules_delivered(child, rules)
         if code != ASKER_GONE or not sid:
             return code
         # 別の PC の担当は、答えを待つ間に終わる。担当へふつうに送れば、続きとして起きる

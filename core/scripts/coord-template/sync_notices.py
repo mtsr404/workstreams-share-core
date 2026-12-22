@@ -300,10 +300,18 @@ def stale_rule_children(state, live_children, now_str_cutoff):
     return out
 
 
-def flush_stale_rules(state, live_children, now_s, send=None):
-    """窓口の連絡が 2 時間無い作業中の担当に、添えられていない決まりをまとめて 1 通で送る (送る文の先頭に deliver が添える)"""
+def flush_stale_rules(state, live_children, notified, now_s, send=None, save=None):
+    """窓口の連絡が 2 時間無い作業中の担当に、添えられていない決まりをまとめて 1 通で送る (送る文の先頭に deliver が添える)。
+    送れても送信キューに入っただけなら、まだ届いていない。毎分の回で積み足さないように、同じ担当へは 2 時間あける。
+    送った時刻は送る前に save で書く (この後の処理が落ちて記録が消えると、次の回にまた送る)"""
     cutoff = time.strftime('%Y-%m-%d %H:%M', time.localtime(now_s - RULES_FLUSH_S))
-    children = stale_rule_children(state, live_children, cutoff)
+    sent = {c: at for c, at in (notified.get('rules_flushed_s') or {}).items() if now_s - at < RULES_FLUSH_S}
+    children = [c for c in stale_rule_children(state, live_children, cutoff) if c not in sent]
+    if not children:
+        return []
+    notified['rules_flushed_s'] = {**sent, **dict.fromkeys(children, now_s)}
+    if save:
+        save(notified)
     send = send or (lambda child: _sync_live.send_to_child(child, '決まりが増えました', '今の作業から従ってください。'))
     return [c for c in children if send(c)]
 
@@ -1337,7 +1345,7 @@ def notify_due(live_children=None):
     state, answers, config = _sync_live.read_json(_sync_live.STATE, {}), _sync_live.read_json(_sync_live.ANSWERS, []), _sync_live.load_config() or {}
     auditor = config.get('auditor')
     try:
-        flush_stale_rules(state, live_children or {}, now_s)
+        flush_stale_rules(state, live_children or {}, notified, now_s, save=lambda n: _sync_live.write_json_atomic(_sync_live.DUE_NOTIFIED, n))
     except Exception as e:  # noqa: BLE001  決まりを送れなくても監視は止めない
         print('rules flush error', e, flush=True)
     # (通知, 受ける担当)。受ける担当が無いか送れなければ窓口へ。窓口は担当の連絡と本人の答えで手が埋まるので、
