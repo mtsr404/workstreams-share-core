@@ -169,9 +169,9 @@ def _run(argv, runner=None, timeout=60):
     return r.returncode, r.stdout or '', r.stderr or ''
 
 
-def notify(run_id, subject, body, cfg=None, runner=None, timeout=60):
+def notify(run_id, subject, body, cfg=None, runner=None, timeout=60, kind='status'):
     """Orca の送りの成否は、終わりの値と --json の答えの ok で決める"""
-    code, out, err = _run([cli(cfg), 'orchestration', 'send', '--to', run_handle(run_id), '--type', 'status',
+    code, out, err = _run([cli(cfg), 'orchestration', 'send', '--to', run_handle(run_id), '--type', 'question' if kind == 'ask' else 'status',
                            '--subject', subject, '--body', body, '--json'], runner, timeout)
     try:
         ok = code == 0 and json.loads(out).get('ok') is True
@@ -569,6 +569,20 @@ def send_to_session(cfg, sid, body, queue=True, tmp_dir=None):
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
+# 宛先が自分で別の Run を持っている (ほかの担当を束ねている) と、窓口の Run を付けた送りは断られる。断りの文にその Run が書いてある
+OTHER_RUN = re.compile(r'belongs to Run (run_[0-9A-Za-z_]+)')
+
+
+def _answer(code, out):
+    """--json の答え (ok か, error の code, error の文)"""
+    try:
+        d = json.loads(out)
+        e = d.get('error') if isinstance(d.get('error'), dict) else {}
+        return code == 0 and d.get('ok') is True, e.get('code'), str(e.get('message') or '')
+    except (ValueError, AttributeError):
+        return False, None, ''
+
+
 def send_between_steps(cfg, sid, body, subject='', sender=None, tmp_dir=None):
     """orchestration send --type handoff で送る。Orca は、作業中の担当に実行中の tool call が終わった直後に渡す (chat-send --queue はターンの終わり)。
     status でなく handoff にするのは、送る間に手が空いた担当も起こすため (status は起こさない)。
@@ -582,14 +596,17 @@ def send_between_steps(cfg, sid, body, subject='', sender=None, tmp_dir=None):
         f.write(body)
     try:
         run_id = str((cfg or {}).get('run_id') or '')
-        code, out, err = _run([cli(cfg), 'orchestration', 'send', '--to', session_handle(sid), '--type', 'handoff', '--subject', subject or '窓口からの連絡',
-                               '--body-file', body_file] + (['--run', run_id] if run_id else []) + (['--from', sender] if sender else []) + ['--json'], timeout=120)
+        def send(run):
+            return _run([cli(cfg), 'orchestration', 'send', '--to', session_handle(sid), '--type', 'handoff', '--subject', subject or '窓口からの連絡',
+                         '--body-file', body_file] + (['--run', run] if run else []) + (['--from', sender] if sender else []) + ['--json'], timeout=120)
+        code, out, err = send(run_id)
+        ok, why, text = _answer(code, out)
+        other = OTHER_RUN.search(text) if why == 'recipient_run_mismatch' else None
+        if other and other.group(1) != run_id:  # 断られた送りは届いていないので、宛先の Run で 1 回だけ送り直す
+            code, out, err = send(other.group(1))
+            ok, _, _ = _answer(code, out)
     finally:
         os.unlink(body_file)
-    try:
-        ok = code == 0 and json.loads(out).get('ok') is True
-    except (ValueError, AttributeError):
-        ok = False
     return (0 if ok else (code or 1)), (out + err).strip()
 
 
@@ -831,6 +848,27 @@ def creates_workspace(command):
     words = _words(command)
     words = command.split() if words is None else words
     return any(_is_cli(w) and words[i + 1:i + 3] == ['worktree', 'create'] for i, w in enumerate(words))
+
+
+def new_workspace(command):
+    words = _words(command)
+    words = command.split() if words is None else words
+    for i, w in enumerate(words):
+        if not _is_cli(w):
+            continue
+        rest = words[i + 3:]
+        if words[i + 1:i + 3] == ['orchestration', 'worker-start']:
+            if _option(rest, '--worktree') not in ('new-child', 'new-top-level'):
+                continue
+            server = _option(rest, '--on') or _option(rest, '--environment')
+        elif words[i + 1:i + 3] == ['worktree', 'create']:
+            server = _option(rest, '--environment')
+        else:
+            continue
+        if '--help' in rest:
+            continue
+        return {'name': _option(rest, '--name') or '', 'repo': _option(rest, '--repo') or '', 'elsewhere': server not in (None, '', 'local')}
+    return None
 
 
 def raw_worktree_note():

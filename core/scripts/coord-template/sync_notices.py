@@ -3,7 +3,7 @@ import sys as _sys
 if 'sync_live' not in _sys.modules:  # 先にこちらが読まれたときは、エントリーポイントの sync_live を読み、sync_live が末尾で読み込むものをこの名前に置く (読み込みが回らないように)
     _sys.modules.pop(__name__, None)
     import sync_live  # noqa: F401,E402
-import glob, json, os, re, subprocess, sys, time
+import glob, json, os, re, subprocess, sys, threading, time
 import agent
 import layers
 import machine
@@ -470,8 +470,8 @@ def absorb_row_reports(notified, now_s):
             state = _sync_live.read_json(_sync_live.STATE, {})
             seen = _sync_live.read_json(coord_common.REPORTS_READ, {})
             reports = {name: coord_common.read_reports(name) for name in seen.keys() | set(coord_common.unread_reports())}
-            done, new_seen = coord_movers.absorb_row_reports(state, reports, seen)
-            if done:
+            _, new_seen, touched = coord_movers.absorb_row_reports(state, reports, seen)
+            if touched or any(n != seen.get(c, 0) for c, n in new_seen.items()):
                 _sync_live.write_state(state, 'sync_live:担当のタスクの報告')
                 _sync_live.write_json_atomic(coord_common.REPORTS_READ, new_seen)
         everyone = {os.path.basename(f)[:-6] for f in glob.glob(os.path.join(coord_common.REPORTS, '*.jsonl'))}
@@ -571,6 +571,15 @@ def request_notifications(notified, now_s, refresh=None, state=None, gap_report=
         return out
     notified['request_stalled_s'] = now_s
     notified['request_stalled'] = {**last, **{key(r, rid): now_s for r, rid, _ in due}}
+    counts, made = notified.setdefault('request_stall_n', {}), notified.setdefault('request_stall_task', [])
+    todo = 0
+    for r, rid, why in due:  # 同じ所の通知が 2 回目になったら、通知でなくタスクにする (閉じるまで残る)。依頼ごとに 1 回・1 回の監視で 5 件まで (監視を詰まらせない)
+        k = key(r, rid)
+        counts[k] = counts.get(k, 0) + 1
+        if counts[k] >= 2 and r['id'] not in made and todo < 5:
+            todo += 1
+            if coord_requests._run_coord(coord_requests.stall_task_args(r, why)):
+                made.append(r['id'])
     notified['request_waits'] = [f'{rid}|{item}' for rid, item in waits]
     parts = [f"{r['id']}{' のタスク ' + rid if rid else ''} {(what.get(rid) or r['what'])[:40]}: {why}" for r, rid, why in due] + [f'タスク {rid}: 待っていたチケット {item} は閉じた' for rid, item in woken]
     _sync_live.write_json_atomic(coord_requests.STALLED_FILE, {'at': time.strftime('%Y-%m-%d %H:%M', time.localtime(now_s)), 'lines': parts})
@@ -723,7 +732,52 @@ def remind_unmarked_decisions(state, notified, now_s, send=None):
     return None
 
 
-def shadow_routes(notified, now_s):
+ROUTE_LOCK = threading.Lock()  # 監視の 1 周とinbox のスレッドが、同じ質問を同時に出さない
+INBOX_INTAKE_S = 20
+INBOX_INTAKE_LIMIT = 200
+
+
+def intake_inbox(seen, inbox=None, now_s=None):
+    """inbox の新しい連絡だけを受付の記録に写し、すぐ振り分ける。写した件数。seen は見た id の集合 (呼ぶ側が持つ)。
+    監視の 1 周は 100 秒ほどかかり、質問を写すのは 5 分に 1 回だったので、出すまでに 6 分ほどかかり、窓口が先に手で出していた"""
+    config = _sync_live.load_config() or {}
+    if config.get('route', 'shadow') == 'off' or not config.get('run_id'):
+        return 0
+    messages, reason = (inbox or inbox_messages)(config, INBOX_INTAKE_LIMIT, None, 20)
+    if reason or not messages:
+        return 0
+    to = runtime.run_handle(config['run_id'])
+    new = [m for m in messages if m.get('id') and m['id'] not in seen and m.get('to_handle') == to]
+    if not new:
+        return 0
+    added = coord_flow.record_inbox(new, config['run_id'], child_handles(config), config.get('auditor'), now_s=now_s, own=coord_flow.coordinator_handle(config['run_id']))
+    seen.update(m['id'] for m in new)  # 写せてから見たことにする
+    if added:
+        shadow_routes({}, now_s or time.time(), wait=True)
+    return len(added)
+
+
+def inbox_intake_loop():
+    seen = set()
+    while True:
+        try:
+            intake_inbox(seen)
+        except Exception as e:  # noqa: BLE001  読めない回は次の回に読む
+            print('inbox intake error', e, flush=True)
+        time.sleep(INBOX_INTAKE_S)
+
+
+def shadow_routes(notified, now_s, wait=False):
+    """振り分けを 1 つずつ流す。もう流れていれば、監視の 1 周は待たずに飛ばす (次の周で拾う)"""
+    if not ROUTE_LOCK.acquire(blocking=wait):
+        return None
+    try:
+        return _shadow_routes(notified, now_s)
+    finally:
+        ROUTE_LOCK.release()
+
+
+def _shadow_routes(notified, now_s):
     """窓口の受け方: 新しい出来事 (担当の質問・通知) を 1 分ごとに振り分ける。config の route が
     live なら担当の質問を窓口のスクリプトが一覧に出し・止めた理由を担当へ返す (coord_route.act)。
     shadow (既定) は振り分けを記録するだけで、窓口が手で受ける (前の版の窓口と同じ受け方。前の版との互換)。off なら何もしない"""

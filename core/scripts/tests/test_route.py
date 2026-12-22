@@ -140,6 +140,11 @@ class Act(unittest.TestCase):
         with open(self.draft, 'w') as f:
             json.dump({'item': {'kind': 'question', 'title': 't', 'closes': ['prev-q']}}, f)
         self.calls = []
+        # 名前が重なったときの窓口への通知。偽物に替えないと、テストのたびに本物の実行環境へ送る
+        import coord_common
+        p = mock.patch.object(coord_common, 'notify_coordinator')
+        self.told = p.start()
+        self.addCleanup(p.stop)
 
     def run_ok(self, fail_on=None):
         def run(args):
@@ -155,6 +160,7 @@ class Act(unittest.TestCase):
         self.assertEqual(out, {'acted': 'published', 'id': 'legend-size-2', 'replied': True})
         self.assertEqual(self.calls[0], ['todo', 'add', '--id', 'legend-size-2', '--task', 'kid-l', '--from-child', self.draft])
         self.assertEqual(self.calls[1], ['todo', 'publish', 'legend-size-2', '--closes', 'prev-q'])
+        self.assertEqual([c.args[0] for c in self.told.call_args_list], ['ITEM-SUFFIX legend-size-2'])
         self.assertEqual(self.calls[2][:2], ['send', 'kid-l'])
         self.assertIn('一覧に出した', self.calls[2][3])
         self.assertEqual(self.calls[2][-2:], ['--re', 'm-1'])

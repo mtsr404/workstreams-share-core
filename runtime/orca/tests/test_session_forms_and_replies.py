@@ -70,6 +70,16 @@ class MessageCommand(unittest.TestCase):
         self.assertIsNone(runtime.message_command('printf orchestration send'))
         self.assertFalse(runtime.message_command("orca orchestration send --body '閉じない引用")['parsed'])
 
+    def test_new_workspace_reads_both_ways_to_start(self):
+        new = lambda name, repo='', far=False: {'name': name, 'repo': repo, 'elsewhere': far}
+        self.assertEqual(runtime.new_workspace('orca worktree create --repo path:/r --name w-a --prompt "$(cat x)"'), new('w-a', 'path:/r'))
+        self.assertEqual(runtime.new_workspace('cd /r && orca orchestration worker-start --worktree new-child --name w-b --agent claude'), new('w-b'))
+        self.assertEqual(runtime.new_workspace('orca orchestration worker-start --on srv --worktree new-child --name w-c'), new('w-c', far=True))
+        self.assertEqual(runtime.new_workspace('orca worktree create --environment local --name w-d'), new('w-d'))
+        for other in ('orca orchestration worker-start --worktree current --spec x', 'orca worktree create --help', 'orca worktree ps',
+                      'orca orchestration send --body "orca worktree create --name x"'):
+            self.assertIsNone(runtime.new_workspace(other), other)
+
     def test_workspace_and_launch_commands(self):
         self.assertTrue(runtime.creates_workspace('orca worktree create --name legend-a'))
         self.assertFalse(runtime.creates_workspace('orca orchestration send --body "orca worktree create は窓口が打つ"'))

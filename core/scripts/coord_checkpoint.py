@@ -6,7 +6,7 @@
                         --priority <種類> --due <期限> --approval <承認の種類>... --pr <番号> --purpose … --evidence <物>...] [--item-file <欄を書いた JSON>]
                        レイヤーが下書きの欄を足していれば (登録 DRAFT_FIELDS)、その欄も --<欄> で書ける (何が要るかはレイヤーの決まり)
   coord-checkpoint check <名前>   (窓口が一覧に出すときと同じ検査。止めるものと注意を分けて出す)
-  coord-checkpoint ask <名前>     (check を掛け、通れば窓口へ質問として送るコマンドを出す)
+  coord-checkpoint ask <名前>     (check を掛け、通ればその場で本人の一覧に出す。出せないときだけ、理由を付けて窓口へ質問を送る)
   coord-checkpoint crosscheck <名前>  (人に送る文: --item-file の sources_read・facts_table と acts の copy の文を、経緯を知らない読み手に突き合わせさせる)
   coord-checkpoint pull <チケットの id> [--field <欄>]...  (読むだけ。一覧の今のチケット (窓口が直した後の文・plan_summary の計画の要約など) を JSON で出す。
                        窓口の記録 (dashboard/state.json) を自分で開かない)
@@ -154,7 +154,7 @@ def cmd_list(a, common, dash, root):
         json.dump({'item': item}, f, ensure_ascii=False, indent=1)
     fill_plan(common, path, {'item': item})
     errors = item_errors(common, {'child': a.child_key, **item})  # 担当の名前で、その担当の見た目の差し戻しを数える
-    print(f'チケットの下書きを残した: {path}' + ('\n直すこと:\n  ' + '\n  '.join(errors) if errors else f'\ncoord-checkpoint ask {a.name} で窓口へ渡す'))
+    print(f'チケットの下書きを残した: {path}' + ('\n直すこと:\n  ' + '\n  '.join(errors) if errors else f'\ncoord-checkpoint ask {a.name} で一覧に出す'))
     return 0
 
 
@@ -216,6 +216,7 @@ def cmd_check(a, common, dash, root):
     return 0
 
 
+ASK_SENT = '一覧に出せないので窓口へ質問を送った'  # coord_wake が、質問を送って待っている担当と見分ける文
 READER_LOG = 'item-reader.jsonl'
 
 
@@ -289,11 +290,32 @@ def reader_errors(path, item, dash=None, child=None, name=None):
 
 
 def cmd_ask(a, common, dash, root):
-    """check を掛け、通れば窓口へ答えを待つ質問として送るよう案内する (送り方は実行環境のインターフェース runtime.cmd('ask'))"""
+    """check を掛け、通れば窓口のスクリプト (coord_route.submit) でその場で一覧に出す。窓口が見る理由があるときだけ、理由を付けて質問を送る。
+    窓口の設定の route が live でなければ、送るコマンドを案内する (窓口が手で受ける)"""
     code = cmd_check(a, common, dash, root)
     if code:
         return code
-    print(f'{runtime.cmd("ask")} で、本文に「チケット: {points_path(root, a.name)}」の 1 行を書いて送る', file=sys.stderr)
+    path = points_path(root, a.name)
+    if (getattr(a, 'config', None) or {}).get('route') != 'live' or common is None:
+        print(f'{runtime.cmd("ask")} で、本文に「チケット: {path}」の 1 行を書いて送る', file=sys.stderr)
+        return 0
+    os.environ['COORD_AUTO_SEND'] = '1'  # ここから呼ぶ coord.py は窓口の返事に数えない
+    import coord_route  # 窓口のフォルダの版 (load_common が道を通した)
+    row, told = coord_route.submit(a.child_key, path)
+    if told:
+        print('\n'.join(told))
+    why = coord_route.left_to_coordinator(row)
+    if not why:
+        return 0 if coord_route.on_list(row) else 1
+    item = (read_file(path) or {}).get('item') or {}
+    searched = item.get('searched')
+    body = (f'下書きを一覧に出せなかったので、窓口が見てください。\n出せなかった理由: {why}\nチケット: {path}\n'
+            f"探した決定: {searched if isinstance(searched, str) and searched.strip() else '下書きの searched の欄'}")
+    ok, detail = runtime.notify(str(a.config.get('run_id') or ''), f"{a.child_key}: {str(item.get('title') or a.name)[:80]}", body, cfg=a.config, kind='ask')
+    if not ok:
+        print(f'一覧に出せず (理由: {why})、窓口へも送れなかった: {detail}', file=sys.stderr)
+        return 1
+    print(f'{ASK_SENT} (理由: {why})。{detail}')
     return 0
 
 
@@ -399,7 +421,7 @@ def main(argv=None):
         x.add_argument(f, action='append', help=argparse.SUPPRESS)  # 前の版の窓口が案内した引数。受けて使わない (動いている窓口の案内のままでも止めない)
     x.set_defaults(fn=cmd_list)
     x = sub.add_parser('check'); x.add_argument('name'); x.add_argument('--prior-ok', help=argparse.SUPPRESS); x.set_defaults(fn=cmd_check)
-    x = sub.add_parser('ask', help='check を掛け、通れば窓口へ質問として送るコマンドを出す'); x.add_argument('name')
+    x = sub.add_parser('ask', help='check を掛け、通ればその場で一覧に出す。出せないときだけ窓口へ質問を送る'); x.add_argument('name')
     x.add_argument('--prior-ok', help=argparse.SUPPRESS); x.set_defaults(fn=cmd_ask)
     x = sub.add_parser('crosscheck', help='人に送る文: 経緯を知らない item_reader に事実の表 (facts_table) と文 (acts の copy) を突き合わせさせる'); x.add_argument('name')
     x.set_defaults(fn=cmd_crosscheck)

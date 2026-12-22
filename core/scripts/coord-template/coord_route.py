@@ -291,7 +291,7 @@ def act(row, state, run=None, replied=None):
 
     def answered():
         """窓口が返事をした質問 (か返事の有無が分からない質問) は動かさず、窓口に任せる。読めないときに出すと差し戻しを越える"""
-        if not (replied and msg and row.get('route') in ('list', 'back')):
+        if not (replied and (msg or row.get('direct')) and row.get('route') in ('list', 'back')):
             return None
         r = replied(msg)
         if r == '':
@@ -365,6 +365,55 @@ def act(row, state, run=None, replied=None):
                      f'coord-checkpoint check で全部の理由を見て直し、ask で出し直す')
         return {'acted': 'back', 'replied': told}
     return {}
+
+
+def submit(child, draft, run=None, messages=None, marks=None, now_s=None):
+    """担当の下書きを、担当の coord-checkpoint ask がその場で一覧へ出す (route・act は監視がinbox の質問に使うものと同じ)。(記録の行, 担当へ伝える文)。
+    質問を窓口の inboxへ送ってから監視が出すと、窓口が先に読んで手で出してしまい、二重の手間になる。
+    出せたかは settled(row) で見る。出せなければ呼ぶ側が理由を付けて窓口へ送る"""
+    import coord_common
+    run, now_s = run or run_coord, now_s or time.time()
+    config, state = load_config() or {}, read_json(STATE, {})
+    marks = coord_common.read_child_asks() if marks is None else marks
+    if messages is None:
+        messages, reason = coord_common.inbox_messages(config, 500, None, 30)
+        messages = None if reason else messages
+    handle = next((h for h, k in coord_common.child_handles(config).items() if k == child), None)
+    asked = {'id': None, 'from_handle': handle, 'body': f'チケット: {draft}', 'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now_s))}
+    stamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s))
+    told = []
+
+    def local(args):  # 担当への返事は送らず、コマンドの出力で伝える
+        if args[0] == 'send':
+            told.append(args[args.index('--text') + 1])
+            return 0, ''
+        return run(args)
+    row = {'ev': f'direct-{int(now_s)}-{child}', 'at': stamp, 'kind': 'child_ask', 'child': child, 'item': None, 'msg_id': None, 'direct': True}
+    try:
+        r, why, extra = route({'kind': 'child_ask', 'child': child, 'body': asked['body']}, state, config)
+        row.update(route=r, why=why, routed_at=stamp, **extra)
+        row.update(act(row, state, run=local, replied=lambda _: None if messages is None else same_draft_settled(asked, messages, marks)) or {})
+    except Exception as e:  # noqa: BLE001  出せなくても、呼ぶ側が窓口へ送る
+        row.update(route=row.get('route') or 'error', acted='error', act_note=str(e)[:200])
+    with open(SHADOW, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(row, ensure_ascii=False) + '\n')
+    if on_list(row):  # 同じ下書きで前に送った質問が窓口の待ちに残らないようにする
+        old = [m['id'] for m in messages or [] if handle and m.get('from_handle') == handle and draft in drafts_in(m) and m.get('id') not in marks]
+        if old:
+            coord_common.mark_child_asks(old, 'superseded', note=f"同じ下書きを {row.get('id')} として一覧に出した")
+    return row, told
+
+
+def on_list(row):
+    """下書きが一覧に出ているか (新しく出した・差し替えた・同じ内容でもう出ている)"""
+    return row.get('acted') in ('published', 'replaced', 'same')
+
+
+def left_to_coordinator(row):
+    """一覧に出さず、担当が直すのでもない (窓口が見る) 理由。無ければ空"""
+    if on_list(row) or row.get('acted') == 'back':
+        return ''
+    return str(row.get('act_note') or row.get('why') or '理由が分からない')
 
 
 def auditor_item_ask(ev):

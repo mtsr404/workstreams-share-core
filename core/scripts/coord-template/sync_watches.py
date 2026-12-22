@@ -363,6 +363,7 @@ def watch_neglect(live_children, now_s=None, notify=None):
             state['ledger_neglect'] = summary
             state['updated_at'] = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s))
             write_state(state, 'sync_live:放置の検出')
+    _sync_live.write_json_atomic(os.path.join(dash, 'neglect-count.json'), {'at': now, 'n': len(rows)})  # 放置の件数の記録 (coord_requests.record_quiet_history が読む)
     new = found.get('fresh') or []
     # 通知した時刻を記録、30 分たっても放置のままなら、もう一度窓口を起こす (通知しても手が打たれないと、本人が一覧で見つけるまで残る)
     rewake_path = os.path.join(dash, 'neglect-rewake.json')

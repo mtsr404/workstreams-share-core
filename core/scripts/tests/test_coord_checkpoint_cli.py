@@ -38,6 +38,49 @@ class Cli(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
+    def ask(self, row, told=(), route='live', sent=True):
+        """coord-checkpoint ask を流す。(終わりの番号, 出力, 窓口へ送った引数)"""
+        import coord_route
+        path = os.path.join(self.root, '.scratch', 'coord-points', 'legend.json')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'item': {'title': '凡例の置き場所'}}, f, ensure_ascii=False)
+        config = {'run_id': 'run-a', 'route': route, 'children': {'child-a': 'sess-a'}}
+        with mock.patch.object(coord_checkpoint, 'find_child', return_value=(self.coord, config, 'child-a')), \
+                mock.patch.object(coord_checkpoint, 'cmd_check', return_value=0), mock.patch.dict(os.environ), \
+                mock.patch.object(coord_route, 'submit', return_value=(row, list(told))) as submit, \
+                mock.patch.object(coord_checkpoint.runtime, 'notify', return_value=(sent, 'msg_1')) as notify, \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            code = coord_checkpoint.main(['ask', 'legend'])
+        self.submitted = submit.call_args
+        return code, out.getvalue(), notify.call_args
+
+    def test_ask_puts_the_item_on_the_list_without_asking_the_coordinator(self):
+        for acted in ('published', 'replaced', 'same'):
+            code, out, notify = self.ask({'acted': acted, 'id': 'legend'}, ['一覧に出した (legend)'])
+            self.assertEqual((code, notify), (0, None), acted)
+            self.assertIn('一覧に出した (legend)', out)
+        self.assertEqual(self.submitted.args[0], 'child-a')
+
+    def test_ask_returns_what_to_fix_to_the_child_only(self):
+        code, out, notify = self.ask({'acted': 'back'}, ['題が長い'])
+        self.assertEqual((code, notify), (1, None))
+        self.assertIn('題が長い', out)
+
+    def test_ask_sends_a_question_with_the_reason_when_it_cannot_list(self):
+        import coord_wake
+        code, out, notify = self.ask({'route': 'coord', 'why': 'ほかの担当の範囲にかかる: 地図'})
+        self.assertEqual((code, notify.kwargs['kind']), (0, 'ask'))
+        self.assertIn('出せなかった理由: ほかの担当の範囲にかかる: 地図', notify.args[2])
+        self.assertIn('legend.json', notify.args[2])
+        self.assertIn(coord_wake.CHECKPOINT_SENT, out)
+        self.assertEqual(coord_wake.CHECKPOINT_SENT, coord_checkpoint.ASK_SENT)
+        self.assertEqual(self.ask({'acted': 'error', 'act_note': '読めない'}, sent=False)[0], 1)
+
+    def test_ask_only_prints_the_command_when_the_route_is_not_live(self):
+        code, _, notify = self.ask({}, route='shadow')
+        self.assertEqual((code, notify, self.submitted), (0, None, None))
+
     def test_why_and_body_together_fail_without_a_draft(self):
         """--body は --why の別名なので、両方を渡したらどちらかを黙って捨てずに誤りで止める"""
         a = argparse.Namespace(**{**dict.fromkeys(('kind', 'title', 'decide', 'why_owner', 'checked', 'how', 'work_stage', 'priority', 'due', 'pr', 'purpose',

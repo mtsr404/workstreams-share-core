@@ -194,34 +194,72 @@ def waiting_on_child(state, child, now_s, said):
     return [r for r in overdue(rows_of_child(state, child), now_s) if not answered(r, said)]
 
 
-ROW_HEAD = re.compile(r'^\s*(?:\[(?:タスク|台帳の行)\s*)?([A-Za-z][\w.-]{2,80})\]?[\s:：]')
+_ROW_ID = r'[A-Za-z][\w.-]{2,80}'
+# 報告の頭のタスクの id。「A・B 続ける: …」のように並べて書いた形も読む
+ROW_HEAD = re.compile(rf'^\s*(?:\[(?:タスク|台帳の行)\s*)?({_ROW_ID}(?:\s*[・、,]\s*{_ROW_ID})*)\]?[\s:：]')
+# 根拠の無い報告にスクリプトが付けるラベル (coord_report.UNVERIFIED_HEAD と、前の版の書き方)。この後ろが担当の書いた頭
+UNVERIFIED_LABEL = re.compile(r'^\s*担当の\S{1,6}\s*\(確認していない\)[:：]\s*')
+STATUS_TIME = re.compile(r'^\s*(?:\d{4}-)?(\d{1,2})[/-](\d{1,2})(?:\s+(\d{1,2}):(\d)([\dx]))?(?![\d/-])')
+
+
+def report_rows(text, held):
+    """報告の頭に id を書いたタスクのうち、担当が持つもの (held: {id: タスク})"""
+    m = ROW_HEAD.match(UNVERIFIED_LABEL.sub('', str(text or '')))
+    return [held[i] for i in re.split(r'\s*[・、,]\s*', m.group(1)) if i in held] if m else []
+
+
+def newer_than_status(row, at):
+    """まだ 1 度も報告を反映していないタスクに、時刻 at の報告を反映してよいか。持たせる前の報告と、今の文の頭の時刻より古い報告は反映しない
+    (窓口が後から書いた今の文を、たまっていた古い報告で上書きしないため)。
+    分の 1 の位をぼかした時刻は 9 分の側、日付だけならその日の終わりとみなす"""
+    mover, at = row.get('mover') or {}, str(at or '')[:16]
+    if at < max(str(mover.get(k) or '')[:16] for k in ('handed_at', 'reported_at')):
+        return False
+    m = STATUS_TIME.match(str(row.get('status') or ''))
+    if not m or not re.match(r'\d{4}-\d\d-\d\d \d\d:\d\d', at):
+        return True
+    month, day = int(m.group(1)), int(m.group(2))
+    clock = f'{int(m.group(3)):02d}:{m.group(4)}{m.group(5).replace("x", "9")}' if m.group(3) else '24:00'
+    head = f'{month:02d}-{day:02d} {clock}'
+    if abs(month - int(at[5:7])) > 6:  # 年をまたいだ
+        return month > int(at[5:7])
+    return at[_MD_HM] >= head
 
 
 def absorb_row_reports(state, reports, seen):
-    """担当が自分の持つタスクの id で始めた進みの報告を、そのタスクの状態に転記して読んだ扱いにする。
-    古い順に見て、タスクの報告が続く間だけ取り込み、ほかの報告に当たったらそこで止める (窓口が読む分として残す)。
-    返す: (転記した [(担当, タスクの id)], 新しい既読の位置)。タスクの進みの報告で窓口の未読が埋まらないようにする"""
-    done, new_seen = [], dict(seen)
+    """担当が自分の持つタスクの id で始めた進みの報告を、そのタスクの状態に転記する。ほかの報告が間にあっても、後ろのタスクの報告まで見る
+    (そこで止めると、窓口がその報告を読むまで、担当が「続ける」と書いてもタスクの今の文が古いまま残る)。
+    読んだ扱いにするのは、未読の先頭から続くタスクの報告だけ。ほかの報告から後ろは、転記したものも窓口が読む分として残す。
+    どこまで見たかはタスクの mover.report_pos (報告の番号) に残し、同じ報告を 2 度転記しない。
+    返す: (転記した [(担当, タスクの id)], 新しい既読の位置, タスクを書き換えたか)"""
+    done, new_seen, touched = [], dict(seen), False
     rows = {}
     for _, r in open_rows(state):
         m = r.get('mover') or {}
         if m.get('kind') == 'child':
             rows.setdefault(m.get('name'), {})[r['id']] = r
     for child, items in reports.items():
-        pos = seen.get(child, 0)
+        first = pos = seen.get(child, 0)
         held = rows.get(child) or {}
-        for rep in items[pos:]:
-            m = ROW_HEAD.match(str(rep.get('text') or ''))
-            row = held.get(m.group(1)) if m else None
-            if not row:
-                break
-            text = ' '.join(str(rep.get('text') or '').split())
-            row['status'] = f"{str(rep.get('at'))[_MD_HM]} {child}: {text[:400]}"
-            row.setdefault('mover', {})['reported_at'] = rep.get('at')
-            done.append((child, row['id']))
-            pos += 1
+        start = {i: (r.get('mover') or {}).get('report_pos') for i, r in held.items()}
+        for n, rep in enumerate(items[first:], first):
+            hit = report_rows(rep.get('text'), held)
+            if hit and n == pos:
+                pos += 1
+            for row in hit:
+                known = start[row['id']]
+                if isinstance(known, int) and n < known <= len(items):
+                    continue
+                row.setdefault('mover', {})['report_pos'] = n + 1
+                touched = True
+                if not isinstance(known, int) and not newer_than_status(row, rep.get('at')):
+                    continue
+                text = ' '.join(str(rep.get('text') or '').split())
+                row['status'] = f"{str(rep.get('at'))[_MD_HM]} {child}: {text[:400]}"
+                row['mover']['reported_at'] = rep.get('at')
+                done.append((child, row['id']))
         new_seen[child] = pos
-    return done, new_seen
+    return done, new_seen, touched
 
 
 GONE_HAND_S = 30 * 60  # セッションが無くなってからこれだけたったら、持ち物を窓口へ移す (起動し直しの間は移さない)

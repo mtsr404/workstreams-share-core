@@ -1,6 +1,8 @@
 """担当と窓口が打つコマンドを流す前に確認する決まり (coord_send_guard) のテスト。実行環境は試しのアダプター (受信箱へ送る CLI は msg、
 worktree の CLI は rt) で差す。実行環境ごとのコマンドの読み方は、そのアダプターのテストにある"""
 import json
+import contextlib
+import io
 import os
 import shutil
 import sys
@@ -79,6 +81,11 @@ def body_options():
 
 def creates_workspace(command):
     return bool(re.search(r'\brt\s+create\b', command or ''))
+
+
+def new_workspace(command):
+    m = re.search(r'\brt\s+create\b.*--name (\S+)', command or '')
+    return {'name': m.group(1), 'repo': '', 'elsewhere': '--far' in command} if m else None
 
 
 def raw_worktree_note():
@@ -490,6 +497,16 @@ class DraftCheckedBeforeSending(WithRuntime):
         self.assertIsNone(guard.draft_refusal(self.cmd(self.draft), 'sid-other', self.find, check=lambda d, p: ['x']))  # 担当でない
         self.assertIsNone(guard.draft_refusal(self.cmd(self.draft, 'run-a1'), 'sid-child', self.find, check=lambda d, p: ['x']))  # ほかの窓口
 
+    def test_draft_question_is_sent_through_the_checkpoint_when_live(self):
+        """route が live なら、下書き付きの質問は手で送らず coord-checkpoint ask へ。ほかの種類・ほかの置き場・live でない窓口は通す"""
+        path = '/w/child/.scratch/coord-points/legend.json'
+        find = lambda route: (lambda sid: (self.find(sid)[0], {**self.find(sid)[1], 'route': route}, self.find(sid)[2]) if self.find(sid) else None)  # noqa: E731
+        self.assertIn('ask legend', guard.direct_ask_refusal(self.cmd(path), 'sid-child', find('live')))
+        self.assertIsNone(guard.direct_ask_refusal(self.cmd(path), 'sid-child', find('shadow')))
+        self.assertIsNone(guard.direct_ask_refusal(self.cmd(path), 'sid-other', find('live')))
+        self.assertIsNone(guard.direct_ask_refusal(self.cmd('/w/child/q.json'), 'sid-child', find('live')))
+        self.assertIsNone(guard.direct_ask_refusal(self.cmd(path).replace('--type question', '--type status'), 'sid-child', find('live')))
+
     def test_only_blocking_errors_stop_the_send(self):
         """止める検査に当たらず注意だけなら、送りは通す"""
         sys.path.insert(0, guard.scripts_dir())
@@ -661,6 +678,29 @@ class ChildMakesNoWorktree(WithRuntime):
         self.assertIsNone(guard.worktree_create_refusal('git worktree list', 'sid-child', self.find))
         with FakeLayers():
             self.assertIsNone(guard.worktree_create_refusal('git worktree add ../x', 'sid-other', self.find))  # 困らない実行環境では止めない
+
+
+class WorkspacePlacement(WithRuntime):
+    """この機械に worktree を増やすコマンドの判定を、レイヤーの登録 WORKSPACE_PLACEMENT に任せる"""
+
+    def ask(self, command, checks=None, **kw):
+        seen = []
+        r = guard.workspace_placement_refusal(command, 'sid', '/w', checks=checks or [lambda *a: seen.append(a), lambda new, d, cwd: f"止める {new['name']}"], **kw)
+        return r, seen
+
+    def test_coordinator_is_checked_with_the_command_read(self):
+        r, seen = self.ask('rt create --name w-k', coord_dir='/coord')
+        self.assertEqual(r, '止める w-k')
+        self.assertEqual(seen, [({'name': 'w-k', 'repo': '', 'elsewhere': False}, '/coord', '/w')])
+
+    def test_others_are_not_checked(self):
+        self.assertIsNone(self.ask('rt create --name w-k')[0])  # 窓口でないセッション
+        self.assertIsNone(self.ask('rt create --name w-k --far', coord_dir='/coord')[0])  # 別の機械
+        self.assertIsNone(self.ask('rt ps', coord_dir='/coord')[0])
+
+    def test_broken_check_does_not_stop_the_command(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(self.ask('rt create --name w-k', checks=[lambda *a: 1 / 0], coord_dir='/coord')[0])
 
 
 class BodiesAndCommands(WithRuntime):

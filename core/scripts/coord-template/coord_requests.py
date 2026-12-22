@@ -463,6 +463,166 @@ def close_merged(data, state, pr, words_at, now_s):
     return done
 
 
+GO_WORDS = re.compile(r'進める|入れる|作る|やる|採用|この計画|おすすめ|実装|直す|出す|載せる')
+STOP_CHOICE = re.compile(r'(やらない|作らない|入れない|いらない|要らない|取り下げる?)')  # 選んだ選択肢がこの語だけのとき (「入れない: 新しい棚を待つ」のように続きがあれば判定できない)
+FINISH_FILE = os.path.join(DASH, 'requests-finish.json')  # 開いたままでタスクが全部閉じた依頼の 3 分け (証拠あり・残りあり・判定できない)
+FINISH_WAIT_S = 30 * 60
+HISTORY_FILE = os.path.join(DASH, 'quiet-history.jsonl')  # 放置の件数の記録 (1 時間に 1 行)
+
+
+def _answer_of(qid, answers):
+    mine = [a for a in answers if isinstance(a, dict) and a.get('question_id') == qid]
+    return max(mine, key=lambda a: str(a.get('at') or ''), default=None)
+
+
+def replaced_by(item_id, state):
+    """閉じたチケットの置き換え先の id (無ければ空)。置き換え先のチケットの reissue_of か、閉じた理由 (closed_note) の「<id> で置き換えた」に残っている"""
+    qs = [q for q in state.get('questions') or [] if isinstance(q, dict)]
+    for q in qs:
+        if item_id in (q.get('reissue_of') or []) and q.get('id') != item_id:
+            return str(q.get('id'))
+    for q in qs:
+        if q.get('id') == item_id:
+            m = re.search(r'([\w-]{4,}) で置き換えた', str(q.get('closed_note') or ''))
+            return m.group(1) if m else ''
+    return ''
+
+
+def finish_status(row, state, answers, pr):
+    """タスクが全部閉じた依頼を 3 つに分ける: (種類, 根拠の文のリスト, 証拠の最後の時刻 s)。
+    evidence = 最後のタスクに済んだ証拠がある (PR が入った・作業の記録に verified がある・本人が「やらない・いらない」と答えた の 3 つだけ。選択肢を選んだだけでは証拠にしない)。
+    remaining = 閉じたチケットの最後の答えが「進める・入れる・作る」なのに、その後の PR も verified のタスクも無い (作る前に済みにしない)。
+    unknown = 証拠が見つからない (置き換え・取り下げで閉じたチケット、verified の無いタスク)。置き換え先は自動でたどれないので判定できないに入れる"""
+    done = {str(r.get('id')): r for r in state.get('ledger_done') or [] if isinstance(r, dict)}
+    basis, unknown, go_items, built, last = [], [], [], False, 0.0
+    for t in row['tasks']:
+        kind, _, name = t.partition(':')
+        if kind == 'pr':
+            f = pr(name) or {}
+            if f.get('state') == 'merged':
+                built, last = True, max(last, float(f.get('merged_s') or 0))
+                basis.append(f'{name} が入った')
+            else:
+                unknown.append(f'{name} は入らずに閉じた')
+        elif kind == 'ledger':
+            r = done.get(name)
+            if r and r.get('verified'):
+                built, last = True, max(last, _sec(r.get('closed_at')))
+                basis.append(f'タスク {name} は verified で閉じた')
+            else:
+                unknown.append(f'タスク {name} は verified が無い')
+        elif kind == 'item':
+            cur, a, via = name, _answer_of(name, answers), []
+            while not a and len(via) < 5 and replaced_by(cur, state):  # 置き換え・取り下げで閉じたチケットは、置き換え先をたどる
+                cur = replaced_by(cur, state)
+                via.append(cur)
+                a = _answer_of(cur, answers)
+            text = ' '.join([str(a.get('note') or '')] + [str(c) for c in a.get('choices') or []]) if a else ''
+            at_note = f"チケット {name}" + (f" (置き換え先 {' → '.join(via)})" if via else '')
+            if not a:
+                unknown.append(f'{at_note} は本人の答え無しで閉じた (置き換え先も答え無し)')
+            elif any(STOP_CHOICE.fullmatch(re.sub(r'\s*[(（][^)）]*[)）]\s*$', '', str(c)).strip()) for c in a.get('choices') or []):
+                last = max(last, _sec(a.get('at')))
+                basis.append(f'{at_note}: 本人が「やらない」と答えた')
+            elif GO_WORDS.search(text):
+                go_items.append(name)
+                last = max(last, _sec(a.get('at')))
+            else:
+                unknown.append(f'{at_note}: 選択肢を選んだだけで、やる・やらないの答えが読めない')
+    if unknown:
+        return 'unknown', unknown + basis, last
+    if go_items and not built:
+        return 'remaining', [f'チケット {x}: 最後の答えが「進める」系で、その後の PR もタスクも無い' for x in go_items], last
+    return 'evidence', basis, last
+
+
+def finish_report(data, state, answers, pr):
+    """開いた依頼のうちタスクが全部閉じた物の 3 分け [{id, what, class, basis, last_s}] (担当が 1 件ずつ見て閉じる一覧)"""
+    out = []
+    for r in data['rows']:
+        if r['state'] != 'open' or r['kind'] not in ('依頼', '頼み') or not any(not t.startswith('child:') for t in r['tasks']) or open_tasks(r, state, pr):
+            continue
+        kind, basis, last = finish_status(r, state, answers, pr)
+        out.append({'id': r['id'], 'what': str(r['what'])[:80], 'class': kind, 'basis': basis, 'last_s': last})
+    return out
+
+
+def close_finished(data, state, answers, pr, now_s):
+    """依頼のタスクが全部閉じ、最後のタスクに済んだ証拠があるときだけ、最後のタスクと一緒に済みにする。閉じた要求を返す。
+    証拠が無い (unknown)・作る前 (remaining) は閉じない。今ある分には当てない: data['finish_from'] より後に証拠が出た依頼だけ。
+    旧い呼び名 (頼み) の依頼も拾う。質問は答えで閉じるので対象外"""
+    data.setdefault('finish_from', _fmt(now_s))
+    start, done = _sec(data['finish_from']), []
+    by = {x['id']: x for x in finish_report(data, state, answers, pr)}
+    for r in data['rows']:
+        x = by.get(r['id'])
+        if not x or x['class'] != 'evidence' or x['last_s'] < start or now_s - _sec(r.get('touched_at') or r['opened_at']) < FINISH_WAIT_S:
+            continue
+        r['state'], r['closed'] = 'done', {'at': _fmt(now_s), 'by': '最後のタスクに済んだ証拠: ' + ' / '.join(x['basis'])[:200]}
+        done.append(r)
+    return done
+
+
+def remaining_args(row, task_id):
+    """残りがある依頼のタスクを足す coord.py ledger add の引数。担当が 1 人だけ付いていればその担当、いなければ config の ledger_steward、それも無ければ窓口"""
+    kids = [t[6:] for t in row['tasks'] if t.startswith('child:')]
+    steward = str((load_config() or {}).get('ledger_steward') or '')
+    to = f'child:{kids[0]}' if len(kids) == 1 else f'child:{steward}' if steward else 'coord'
+    return ['ledger', 'add', '--section', 'unassigned', '--status', '未着手', '--id', task_id, '--request', row['id'], '--to', to,
+            '--what', f"{str(row['what'])[:50]}: 本人が「進める」と答えた後の実装が残っている",
+            '--from', f"依頼 {row['id']} のチケットが閉じたが、その後の PR もタスクも無い",
+            '--needs', '実装のタスクか PR を足す。やらないと決まっていれば本人の答えの記録を足して依頼を閉じる']
+
+
+def _run_coord(args):
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        return subprocess.run([sys.executable, os.path.join(here, 'coord.py'), *args], capture_output=True, text=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def add_remaining_tasks(data, report, now_s, run=None):
+    """「残りがある」依頼にタスクを 1 つ自動で作る (依頼に 1 回だけ。row['remaining_task'] に id を残す)。今ある分 (finish_from より前) には作らない"""
+    start, made = _sec(data.get('finish_from') or _fmt(now_s)), []
+    for x in report:
+        r = find(data, x['id'])
+        if x['class'] != 'remaining' or not r or r.get('remaining_task') or x['last_s'] < start:
+            continue
+        task_id = f"remain-{r['id']}"
+        if (run or _run_coord)(remaining_args(r, task_id)):
+            r['remaining_task'] = task_id
+            made.append(task_id)
+    return made
+
+
+def stall_task_args(row, why):
+    """同じ依頼の「動いていない」の通知が 2 回目になったときに足すタスクの coord.py ledger add の引数。steward_child (config) があればその担当、無ければ窓口。
+    閉じるまで消えない (手を打った内容が残るまで)"""
+    steward = str((load_config() or {}).get('ledger_steward') or '')
+    return ['ledger', 'add', '--section', 'unassigned', '--status', '未着手', '--id', f"stall-{row['id']}", '--request', row['id'],
+            '--to', f'child:{steward}' if steward else 'coord',
+            '--what', f"{str(row['what'])[:50]}: 「動いていない」の通知が 2 回になった",
+            '--from', f"依頼 {row['id']} の通知 ({why})", '--needs', '閉じ忘れなら証拠を見て閉じ、止まっているなら担当に次の手を付ける。手を打った内容を状態の欄に残す']
+
+
+NEGLECT_COUNT_FILE = os.path.join(DASH, 'neglect-count.json')  # LEDGER-NEGLECT の全部の件数 (放置の検出が書く)
+
+
+def record_quiet_history(quiet_ids, open_n, now_s):
+    """放置の件数を 1 時間に 1 行残す: 動いていない依頼の件数 (quiet)・開いた依頼の数 (open)・LEDGER-NEGLECT の全部の件数 (neglect)。
+    放置を増やさない目的が満たせているかを、日ごとの推移で見るため"""
+    try:
+        lines = open(HISTORY_FILE).read().splitlines() if os.path.exists(HISTORY_FILE) else []
+        if lines and now_s - _sec(json.loads(lines[-1]).get('at')) < 3600:
+            return
+        neglect = (read_json(NEGLECT_COUNT_FILE, {}) or {}).get('n')
+        with open(HISTORY_FILE, 'a') as f:
+            f.write(json.dumps({'at': _fmt(now_s), 'quiet': len(quiet_ids), 'open': open_n, 'neglect': neglect}, ensure_ascii=False) + '\n')
+    except (OSError, ValueError):
+        pass
+
+
 PR_FILE = os.path.join(DASH, 'request-prs.json')
 PR_FRESH_S = 30 * 60
 
@@ -571,10 +731,21 @@ def refresh(now_s=None, pr=None):
         sort_answers(data, words, answers, state, now_s)
         link_shown_items(data, state, now_s)
         close_merged(data, state, facts.get, words_at, now_s)
+        close_finished(data, state, answers, facts.get, now_s)
         fill_results(data, state, answers, words, facts.get, pairs, now_s)
         data = {**data}
     quiet = stalled(Watch(data, state, answers, words_at, facts.get, set((load_config() or {}).get('children') or {})), now_s)
-    write_json_atomic(QUIET_FILE, {'at': _fmt(now_s), **quiet_split(quiet, data, state)})
+    split = quiet_split(quiet, data, state)
+    write_json_atomic(QUIET_FILE, {'at': _fmt(now_s), **split})
+    report = finish_report(data, state, answers, facts.get)
+    write_json_atomic(FINISH_FILE, {'at': _fmt(now_s), 'rows': report})
+    record_quiet_history(split['ids'], sum(r['state'] == 'open' for r in data['rows']), now_s)
+    made = add_remaining_tasks(load(), report, now_s)  # coord.py ledger add が要求を書くので、Edit のロックの外で流す
+    if made:
+        with Edit() as d2:
+            for x in report:
+                if f"remain-{x['id']}" in made and find(d2, x['id']):
+                    find(d2, x['id'])['remaining_task'] = f"remain-{x['id']}"
     return data, unsorted(data, words, read_json(coord_owner_words.TRACE, {}), now_s), quiet
 
 

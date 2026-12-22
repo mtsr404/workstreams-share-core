@@ -308,7 +308,7 @@ class DirectSameSession(unittest.TestCase):
                 mock.patch.object(sync_live, 'DIRECT_NOTIFIED', os.path.join(dash, 'direct.json')), \
                 mock.patch.object(sync_live, 'load_config', return_value={'children': {'child-a': 's1', 'child-b': 's1', 'child-c': 's2'}}), \
                 mock.patch.object(sync_live, 'notify_coordinator') as notify:
-            body = '窓口からです。 【本人の答え (原文のまま)】 凡例は地図の右下に置き、枠の線は細くする'
+            body = '【本人の答え (原文のまま)】 凡例は地図の右下に置き、枠の線は細くする'
             with open(os.path.join(dash, 'sent-by-coord.json'), 'w') as f:
                 json.dump({'child-a': [body]}, f)
             with open(os.path.join(dash, 'direct.json'), 'w') as f:

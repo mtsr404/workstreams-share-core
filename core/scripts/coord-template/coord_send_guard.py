@@ -319,7 +319,7 @@ def decision(command, session_id, find=find_child, save=save_report, now=None, r
         if unsearched:
             return unsearched, None
     if is_send(m, 'question'):
-        draft = draft_refusal(command, session_id, find, cwd=cwd) or missing_draft_refusal(command, session_id, find)
+        draft = draft_refusal(command, session_id, find, cwd=cwd) or direct_ask_refusal(command, session_id, find) or missing_draft_refusal(command, session_id, find)
         if draft:
             return draft, None
     if is_send(m, 'status', 'question'):
@@ -678,6 +678,25 @@ def draft_refusal(command, session_id, find, check=draft_errors, cwd=None):
             + '\n  '.join(errors[:8]))
 
 
+DIRECT_DRAFT = re.compile(r'/\.scratch/coord-points/([^/]+)\.json$')
+
+
+def direct_ask_refusal(command, session_id, find):
+    """route が live の窓口では、下書きの付いた質問を手で送らず coord-checkpoint ask で一覧に出させる (手で送ると、窓口が先に読んで手で出してしまう)"""
+    m = message(command)
+    if not is_send(m, 'question'):
+        return None
+    found = find(session_id) if session_id else None
+    if not found or (found[1] or {}).get('route') != 'live' or not to_coordinator(command, found[1], m):
+        return None
+    d = DRAFT_PATH.search(message_text(command, m) or command)
+    name = DIRECT_DRAFT.search(d.group(1).strip('\'"')) if d else None
+    if not name:
+        return None
+    return (f'下書きの付いた質問は手で送らず、{script("coord-checkpoint")} ask {name.group(1)} を流す (その場で一覧に出る。出せないときだけ、理由を付けて窓口へ送る)。'
+            '窓口に別に頼むことがあれば、「チケット:」の行を書かずに分けて送る。前のチケットを閉じるなら下書きの closes に書く')
+
+
 def missing_draft_refusal(command, session_id, find):
     """担当が本人の判断が要る質問を「項目: <下書き>」無しで送るのを止める。監査役・窓口のスクリプトを直す担当・本人の言葉を渡す文・窓口に決めてほしい質問は除く"""
     found = find(session_id) if session_id else None
@@ -897,6 +916,20 @@ def worktree_create_refusal(command, session_id, find=None):
             f'担当のリポジトリでない所に小さな修正を 1 本入れるだけなら、{layers.child_word()}の取り決めの git clone --shared のコピーを使う')
 
 
+def workspace_placement_refusal(command, session_id, cwd=None, coord_dir=None, checks=None):
+    """窓口が打った、この機械に worktree を増やすコマンドの止める理由。判定はレイヤーの登録 WORKSPACE_PLACEMENT
+    ((new_workspace の形, 窓口のフォルダ, cwd) → 理由か None)。窓口でないセッションと、別の機械に増やすものには掛けない"""
+    new = runtime.new_workspace(command)
+    if not new or new.get('elsewhere'):
+        return None
+    coord_dir = coord_dir or coord_roles.coord_dir_of(session_id)
+    if not coord_dir:
+        return None
+    if checks is None:
+        checks = [fn for kind in layers.KINDS for fn in (getattr(layers.impl(kind), 'WORKSPACE_PLACEMENT', None) or ())]
+    return next((r for fn in checks for r in [layers.guarded(fn, 'WORKSPACE_PLACEMENT')(new, coord_dir, cwd)] if r), None)
+
+
 # ---- 窓口の画面と一覧 ----
 
 def dashboard_port_refusal(command, session_id, targets=None):
@@ -982,7 +1015,8 @@ def before_run(command, session_id, cwd=None, transcript_path=None):
     """流す前に止める理由 (NOT_RUN_NOTE を付けた文)。通すなら None。確認できなければ通す"""
     try:
         reason = (backtick_refusal(command) or state_edit_refusal(command) or dashboard_port_refusal(command, session_id)
-                  or worktree_create_refusal(command, session_id) or empty_body_file_refusal(command, cwd)
+                  or worktree_create_refusal(command, session_id) or workspace_placement_refusal(command, session_id, cwd)
+                  or empty_body_file_refusal(command, cwd)
                   or parallel_launch_refusal(command, cwd)
                   or denial_misread_refusal(command, transcript_path, session_id, find_child))
     except Exception:  # noqa: BLE001  確認できなければ止めない

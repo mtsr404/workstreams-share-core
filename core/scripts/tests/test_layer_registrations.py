@@ -85,6 +85,12 @@ def _pr_ready():
 
 
 # 関数の並びの名前 → コアの読み手を呼ぶ試し
+def _workspace_placement():
+    import coord_send_guard
+    with mock.patch.object(coord_send_guard.runtime, 'new_workspace', return_value={'name': 'kid-x', 'repo': '', 'elsewhere': False}):
+        coord_send_guard.workspace_placement_refusal('試しのコマンド', 'sid-x', '/x', coord_dir='/x')
+
+
 READERS = {
     'ITEM_ERRORS': lambda: coord_item_checks.item_errors(dict(ITEM)),
     'PUBLISH_ERRORS': lambda: coord_item_checks.publish_errors(dict(ITEM)),
@@ -113,6 +119,7 @@ READERS = {
     'PR_READY_CHECKS': _pr_ready,
     'WORD_CLOSE_CHECKS': lambda: __import__('coord_owner_words').close_errors('試しの発言', '試しのメモ'),
     'REMOTE_WORKTREE_RM': lambda: coord.remove_remote_worktrees({'kid-x': {'host': 'srv-x', 'path': '/x/kid-x'}}),
+    'WORKSPACE_PLACEMENT': _workspace_placement,
     'REMOTE_MODEL_COUNTS': lambda: __import__('coord_models').remote_counts({'child_hosts': {}}, 'kid-x', 0, 1),
 }
 

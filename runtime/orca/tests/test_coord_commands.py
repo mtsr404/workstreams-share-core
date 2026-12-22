@@ -41,9 +41,32 @@ class SendBetweenSteps(unittest.TestCase):
                          (impl.session_handle('sid'), 'handoff', '余白の答え', 'sess:coord', 'run-0003'))
         self.assertNotIn('--interrupt', argv)
 
+    def test_child_with_its_own_run_gets_one_more_send_with_that_run(self):
+        no = '{"ok":false,"error":{"code":"%s","message":"sess belongs to Run run_other9, not explicitly requested Run run-0003. x"}}'
+        for second, want in (('{"ok":true}', 0), (no % 'recipient_run_mismatch', 1)):
+            runs, answers = [], [(1, no % 'recipient_run_mismatch'), (0 if want == 0 else 1, second)]
+
+            def run(argv, **kw):
+                runs.append(argv[argv.index('--run') + 1])
+                self.assertTrue(os.path.exists(argv[argv.index('--body-file') + 1]))
+                code, out = answers.pop(0)
+                return mock.Mock(stdout=out, stderr='', returncode=code)
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(subprocess, 'run', side_effect=run):
+                code, _ = runtime.send_between_steps(CFG, 'sid', '本文', tmp_dir=d)
+            self.assertEqual((bool(code), runs), (bool(want), ['run-0003', 'run_other9']))
+        self.assertNotEqual(self.send(no % 'consumer_fenced', 1)['code'], 0)  # ほかの断りでは送り直さない
+
     def test_refusal_is_a_failure(self):
         self.assertNotEqual(self.send('{"ok":false}')['code'], 0)
         self.assertNotEqual(self.send('', 1)['code'], 0)
+
+
+class NotifyKind(unittest.TestCase):
+    def test_ask_goes_as_a_question_and_the_rest_as_status(self):
+        for kw, want in (({}, 'status'), ({'kind': 'ask'}, 'question')):
+            seen = []
+            runtime.notify('run-0003', '凡例', '本文', cfg=CFG, runner=lambda argv: seen.append(argv) or (0, '{"ok":true}', ''), **kw)
+            self.assertEqual(seen[0][seen[0].index('--type') + 1], want)
 
 
 class SendToSession(unittest.TestCase):

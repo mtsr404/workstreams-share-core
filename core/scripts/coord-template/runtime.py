@@ -201,11 +201,11 @@ def call(cfg, *args, timeout=60, text=True):
 
 # ---- inbox と送る ----
 
-def notify(run_id, subject, body, cfg=None, runner=None, timeout=60):
-    """窓口 run_id の inbox へ、件名 subject・本文 body の区切りの通知を送る。(届いたか, 実行環境の答えか届かなかった理由の文)。
+def notify(run_id, subject, body, cfg=None, runner=None, timeout=60, kind='status'):
+    """窓口 run_id の inbox へ、件名 subject・本文 body の区切りの通知を送る (kind が 'ask' なら、答えを待つ質問として送る)。(届いたか, 実行環境の答えか届かなかった理由の文)。
     runner は、アダプターがコマンドを流すときに使う runner(argv) → (終わりの値, 出力, エラー) (省けばアダプターが自分で流す)"""
     fn = _fn('notify')
-    return fn(run_id, subject, body, cfg=cfg, runner=runner, timeout=timeout) if fn else (False, '実行環境のアダプターが無いので inbox へ送れない')
+    return fn(run_id, subject, body, cfg=cfg, runner=runner, timeout=timeout, **({'kind': kind} if kind != 'status' else {})) if fn else (False, '実行環境のアダプターが無いので inbox へ送れない')
 
 
 def reply(cfg, msg_id, body, sender=None, timeout=60):
@@ -421,6 +421,13 @@ def creates_workspace(command):
     """シェルのコマンド command が、実行環境の CLI で worktree を作るものか。アダプターが無ければ False"""
     fn = _fn('creates_workspace')
     return bool(fn(command)) if fn else False
+
+
+def new_workspace(command):
+    """シェルのコマンド command が新しい worktree を作るなら {'name': 名前, 'repo': リポジトリの指し方, 'elsewhere': 別の機械に作るか}。
+    作らない・アダプターが無ければ None。creates_workspace と違い、担当を立てるのと同時に作る形も数える"""
+    fn = _fn('new_workspace')
+    return fn(command) if fn else None
 
 
 def raw_worktree_note():

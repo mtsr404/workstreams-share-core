@@ -97,6 +97,115 @@ class Close(unittest.TestCase):
         self.assertEqual(r['state'], 'open')
 
 
+class CloseFinished(unittest.TestCase):
+    def row(self, tasks, kind='依頼', hours=2):
+        data = blank()
+        data['finish_from'] = at(50)
+        r = cr.new(data, '棚のラベル', kind, ['w-a'], tasks, NOW - hours * 3600)
+        r['touched_at'] = at(hours)
+        return data, r
+
+    def close(self, tasks, state=None, answers=(), pr=lambda p: {}, **kw):
+        data, r = self.row(tasks, **kw)
+        cr.close_finished(data, state or {}, list(answers), pr, NOW)
+        return r
+
+    def test_closes_with_the_last_task_when_there_is_evidence(self):
+        done = {'ledger_done': [{'id': 'L1', 'verified': 'ci の記録', 'closed_at': at(1)}]}
+        self.assertEqual(self.close(['ledger:L1'], done)['state'], 'done')
+        self.assertEqual(self.close(['pr:#9'], pr=lambda p: {'state': 'merged', 'merged_s': NOW - 600})['state'], 'done')
+        stop = [{'question_id': 'a', 'choices': ['やらない'], 'at': at(1)}]
+        self.assertEqual(self.close(['item:a'], answers=stop)['state'], 'done')
+        self.assertEqual(self.close(['item:a'], answers=[{'question_id': 'a', 'note': 'ありがとう', 'at': at(1)}])['state'], 'open')  # 返しだけは証拠にしない
+
+    def test_a_picked_option_without_go_or_stop_is_unknown(self):
+        picked = [{'question_id': 'a', 'choices': ['案 B'], 'at': at(1)}]
+        self.assertEqual(self.close(['item:a'], answers=picked)['state'], 'open')
+        data, r = self.row(['item:a'])
+        self.assertEqual(cr.finish_report(data, {}, picked, lambda p: {})[0]['class'], 'unknown')
+
+    def test_replaced_item_follows_to_the_new_one(self):
+        stop = [{'question_id': 'new-item', 'choices': ['いらない'], 'at': at(1)}]
+        by_reissue = {'questions': [{'id': 'old'}, {'id': 'new-item', 'reissue_of': ['old']}]}
+        self.assertEqual(self.close(['item:old'], by_reissue, stop)['state'], 'done')
+        by_note = {'questions': [{'id': 'old', 'closed_note': 'new-item で置き換えた'}, {'id': 'new-item'}]}
+        self.assertEqual(self.close(['item:old'], by_note, stop)['state'], 'done')
+        go = [{'question_id': 'new-item', 'choices': ['進める'], 'at': at(1)}]
+        data, r = self.row(['item:old'])
+        self.assertEqual(cr.finish_report(data, by_reissue, go, lambda p: {})[0]['class'], 'remaining')
+        self.assertEqual(self.close(['item:old'], by_reissue)['state'], 'open')  # 置き換え先も答え無し
+
+    def test_history_records_quiet_open_and_neglect(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        with mock.patch.object(cr, 'HISTORY_FILE', os.path.join(d, 'h.jsonl')), mock.patch.object(cr, 'NEGLECT_COUNT_FILE', os.path.join(d, 'n.json')):
+            cr.write_json_atomic(cr.NEGLECT_COUNT_FILE, {'n': 4})
+            cr.record_quiet_history(['r-1', 'r-2'], 9, NOW)
+            cr.record_quiet_history(['r-1'], 9, NOW + 60)  # 1 時間以内は足さない
+            rows = [__import__('json').loads(x) for x in open(cr.HISTORY_FILE)]
+        self.assertEqual([(x['quiet'], x['open'], x['neglect']) for x in rows], [(2, 9, 4)])
+
+    def test_a_question_or_a_build_side_choice_is_not_a_refusal(self):
+        cases = [{'note': 'この札は棚より先に作らないといけないもの？'}, {'choices': ['3 つの棚とも手前で止める (おすすめ)']},
+                 {'note': 'その札の枠はいらない'}, {'choices': ['棚の並べ替えは止め、札の数え直しは残す']},
+                 {'choices': ['入れない: 新しい棚を待つ']}, {'choices': ['A: 止めずに、係へ伝える']}]
+        for c in cases:
+            self.assertEqual(self.close(['item:a'], answers=[{'question_id': 'a', 'at': at(1), **c}])['state'], 'open', c)
+        self.assertEqual(self.close(['item:a'], answers=[{'question_id': 'a', 'at': at(1), 'choices': ['やらない (おすすめ)']}])['state'], 'done')
+
+    def test_approval_only_is_remaining_and_stays_open(self):
+        go = [{'question_id': 'a', 'choices': ['この計画で進める (おすすめ)'], 'at': at(1)}]
+        r = self.close(['item:a'], answers=go)
+        self.assertEqual(r['state'], 'open')
+        data, r = self.row(['item:a'])
+        self.assertEqual(cr.finish_report(data, {}, go, lambda p: {})[0]['class'], 'remaining')
+
+    def test_replaced_withdrawn_or_unverified_is_unknown_and_stays_open(self):
+        self.assertEqual(self.close(['item:gone'])['state'], 'open')  # 答え無しで閉じた (置き換え・取り下げ)
+        self.assertEqual(self.close(['ledger:L1'], {'ledger_done': [{'id': 'L1', 'closed_at': at(1)}]})['state'], 'open')  # verified が無い
+        self.assertEqual(self.close(['pr:#9'], pr=lambda p: {'state': 'closed'})['state'], 'open')  # 入らずに閉じた PR
+
+    def test_old_kind_closes_and_question_or_child_only_or_recent_does_not(self):
+        done = {'ledger_done': [{'id': 'L1', 'verified': 'x', 'closed_at': at(1)}]}
+        self.assertEqual(self.close(['ledger:L1'], done, kind='頼み')['state'], 'done')
+        self.assertEqual(self.close(['ledger:L1'], done, kind='質問')['state'], 'open')
+        self.assertEqual(self.close(['child:x'])['state'], 'open')
+        self.assertEqual(self.close(['ledger:L1'], done, hours=0.1)['state'], 'open')
+
+    def test_evidence_before_the_start_is_left_alone(self):
+        data, r = self.row(['ledger:L1'])
+        data['finish_from'] = at(0.5)
+        cr.close_finished(data, {'ledger_done': [{'id': 'L1', 'verified': 'x', 'closed_at': at(3)}]}, [], lambda p: {}, NOW)
+        self.assertEqual(r['state'], 'open')
+
+    def test_a_new_task_reopens(self):
+        r = self.close(['ledger:L1'], {'ledger_done': [{'id': 'L1', 'verified': 'x', 'closed_at': at(1)}]})
+        self.assertEqual(r['state'], 'done')
+
+
+class RemainingTask(unittest.TestCase):
+    def test_one_task_is_made_once_for_a_new_remaining_request(self):
+        data = blank()
+        data['finish_from'] = at(50)
+        r = cr.new(data, '棚のラベル', '依頼', ['w-a'], ['item:a'], NOW - 9000)
+        report = [{'id': r['id'], 'class': 'remaining', 'last_s': NOW - 3600, 'what': '', 'basis': []}]
+        calls = []
+        self.assertEqual(cr.add_remaining_tasks(data, report, NOW, run=lambda a: calls.append(a) or True), [f"remain-{r['id']}"])
+        self.assertEqual(cr.add_remaining_tasks(data, report, NOW, run=lambda a: calls.append(a) or True), [])
+        self.assertIn('--request', calls[0])
+        report[0]['last_s'] = NOW - 99 * 3600  # 今ある分 (finish_from より前) には作らない
+        r.pop('remaining_task')
+        self.assertEqual(cr.add_remaining_tasks(data, report, NOW, run=lambda a: True), [])
+
+
+class StalledTwice(unittest.TestCase):
+    def test_args_tie_the_request_and_never_empty(self):
+        data = blank()
+        r = cr.new(data, '棚のラベル', '依頼', ['w-a'], [], NOW)
+        a = cr.stall_task_args(r, '25 時間動いていない')
+        self.assertEqual((a[a.index('--request') + 1], a[a.index('--id') + 1]), (r['id'], f"stall-{r['id']}"))
+
+
 class StillOpen(unittest.TestCase):
     def test_closed_and_held_requests_leave_the_last_notice(self):
         data = {'rows': [{'id': 'r-1', 'state': 'done'}, {'id': 'r-10', 'state': 'open'}, {'id': 'r-2', 'state': 'hold'}]}
@@ -114,6 +223,21 @@ class Notices(unittest.TestCase):
             self.assertEqual([s.split(' ')[0] for s, _ in first], ['REQUEST-UNSORTED', 'REQUEST-STALLED'])
             self.assertEqual(sync_notices.request_notifications(notified, NOW + 7200, refresh=got, state={}), [])
 
+    def test_the_second_stalled_notice_becomes_a_task_once_per_request_and_capped(self):
+        data = blank()
+        rows = [cr.new(data, f'棚のラベル {k}', '依頼', [f'w-{k}'], [], NOW - 9000) for k in range(8)]
+        got = lambda now: (data, [], [(r, '', 'タスクが 1 つも無い') for r in rows] + [(rows[0], 'L9', 'x')])  # noqa: E731
+        notified, made = {}, []
+        with mock.patch.object(sync_live, 'write_json_atomic'), mock.patch.object(sync_notices._sync_live, 'write_json_atomic'), \
+                mock.patch.object(cr, '_run_coord', side_effect=lambda a: made.append(a) or True):
+            counts = []
+            for k in range(4):
+                sync_notices.request_notifications(notified, NOW + k * 13 * 3600, refresh=got, state={})
+                counts.append(len(made))
+        self.assertEqual(counts[0], 0)  # 1 回目は通知だけ
+        self.assertEqual(counts[1], 5)  # 2 回目は上限 5 件
+        self.assertEqual(counts[3], 8)  # 残りも後の回で。同じ依頼に 2 回は足さない (止まっている所が 2 つの依頼も 1 回)
+        self.assertEqual(len({a[a.index('--id') + 1] for a in made}), 8)
 
 
 class OwnerSaid(unittest.TestCase):

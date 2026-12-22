@@ -92,6 +92,8 @@ def deliver_answer_now(cfg, child, sid, raw):
     code, out = runtime.send_between_steps(cfg, sid, body, subject=subject, sender=coord_flow.coordinator_handle(cfg.get('run_id')), tmp_dir=_coord.DASH)
     if code != 0:
         print(f'作業の途中で読ませる送りができなかったので、ふつうの送りで届ける: {str(out)[:200]}')
+        with open(os.path.join(_coord.DASH, 'answer-now-failed.jsonl'), 'a', encoding='utf-8') as f:  # 画面の出力は呼んだ側が捨てるので、理由を残す
+            f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'child': child, 'code': code, 'why': str(out)[:500]}, ensure_ascii=False) + '\n')
         return False
     print(out)
     coord_common.drop_outbox(child, held)  # 送れてから消す (送る途中で止まっても行は残る)

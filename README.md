@@ -270,6 +270,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 | `ON_ANSWERS_PROCESSED` | 本人の答えを処理した後に呼ぶ関数 | `coord_relay_cmd` |
 | `ITEM_PINNED` | 一覧の先頭に置くチケットを選ぶ関数 | `coord_todo_cmd`・ダッシュボード |
 | `REMOTE_WORKTREE_RM` | 外した別の機械の担当の worktree を消す関数 ((担当, `{host, dispatch, path}`) → (消したか, 文))。最初の 1 つだけを使う。無ければ消さずに 1 行出す | `coord.remove_remote_worktrees` (`child archive`) |
+| `WORKSPACE_PLACEMENT` | 窓口が、この機械に worktree を増やす前に流す判定 ((`{name, repo, elsewhere}`, 窓口のフォルダ, cwd) → 止める理由か None)。別の機械に増やすものと、窓口でないセッションには掛けない | `coord_send_guard.workspace_placement_refusal` |
 | `REMOTE_MODEL_COUNTS` | 窓口の PC に会話の記録が無い別の機械の担当のチケットについて、使ったモデルを数える関数 ((config, 担当, since, until) → (本体, 下請け) か None)。本体が空でない最初の答えを使う | `coord_models.remote_counts` (一覧のモデルの欄) |
 | `PATROL_FINDINGS` | 定期チェック (`coord.py patrol`) に足す見出しと行。属性 `after` に見出しの頭を置くと、その見出しのすぐ後ろ (コアの見出しを全部並べた後に差し込むので、どのコアの見出しも指せる。無ければ末尾) | `coord.py` |
 | `DUE_NOTICES` | 監視が毎分流す通知。関数は `(state, notified, now_s)` → `(件名, 本文)` か None。属性 `receiver` (受ける担当の窓口の設定のキー。例 `'auditor'`) と `after` (コアの通知の名前。その通知のすぐ後ろに送る) を置ける | `sync_notices.layer_notices`・`place_layer_notices` |

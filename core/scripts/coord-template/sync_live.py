@@ -151,6 +151,13 @@ def snapshot(deadline_s=SNAPSHOT_DEADLINE_S, previous=None):
 WORKER_SEND_HEAD = re.compile(r'窓口の担当 (\S+?) (?:の監視|の見張り)?から')
 
 
+def not_owner_writing(text):
+    """窓口に通知しない文か: 会話を要約するコマンドだけの文 (仕事の指示でない) と、窓口の頭書きで始まる文 (セッションを起動し直した時の
+    最初の文など、coord.py send を通らずに窓口が入れたもの)"""
+    s = str(text or '').strip()
+    return bool(s) and (s == agent.compact_command() or s.startswith(coord_common.COORD_HEADER))
+
+
 def notify_new_direct(raw_direct):
     notified = read_json(DIRECT_NOTIFIED, {})
     # 初めて見る担当 (config.json に足した担当) は、今ある書き込みを既読として始める (起動直後に古い書き込みで通知を撒かない)
@@ -164,6 +171,9 @@ def notify_new_direct(raw_direct):
         mine = [x for other, s in sids.items() if s and s == sids.get(name) for x in sent.get(other, [])] or sent.get(name, [])
         if at and at > (notified.get(name) or 0) and ' '.join((text or '').split())[:200] in mine:
             # 窓口が coord.py send で送った文。本人の書き込みではないので通知せずに既読にする
+            notified[name] = at; changed = True
+            continue
+        if at and at > (notified.get(name) or 0) and not_owner_writing(text):
             notified[name] = at; changed = True
             continue
         sender = WORKER_SEND_HEAD.match(str(text or '').lstrip())
@@ -719,6 +729,8 @@ def server_watch_loop():
 
 # 監視の共通のエントリーポイント: 通知を作る sync_notices の名前も sync_live.<名前> で引ける (監視の本体・テスト・レイヤーは sync_live だけを読む)
 from sync_notices import (  # noqa: E402,F401
+    inbox_intake_loop,
+    intake_inbox,
     AUDIT_INTERVAL_S,
     CLOSE_RENOTIFY_S,
     DECISION_REMINDED,
@@ -841,6 +853,7 @@ if __name__ == '__main__':
         f.write(str(os.getpid()))
     import threading
     threading.Thread(target=server_watch_loop, daemon=True).start()
+    threading.Thread(target=inbox_intake_loop, daemon=True).start()
     # restart.sh を通らない起動 (落ちたのを常駐の仕組みが再起動した) なら窓口へ通知する
     threading.Thread(target=coord_common.note_boot, args=('sync',), kwargs={'notify': notify_coordinator}, daemon=True).start()
     while True:

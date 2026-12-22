@@ -79,6 +79,8 @@ class AnswerNow(unittest.TestCase):
                 cc.hold_for_busy_child('kid-t', '枠は 1px', {}, force=True)
                 self.assertEqual(self.deliver('余白は 8px', owner_answer=True), 0)
                 self.assertEqual([r['text'] for r in cc.peek_outbox('kid-t')], ['枠は 1px', '余白は 8px'])
+                with open(os.path.join(self.dash, 'answer-now-failed.jsonl'), encoding='utf-8') as f:
+                    self.assertEqual(json.loads(f.readlines()[-1])['code'], code)  # 失敗した理由が残る
 
     def test_idle_child_and_other_messages_go_as_before(self):
         self.deliver('凡例を見て')

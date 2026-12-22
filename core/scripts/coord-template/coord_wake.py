@@ -205,6 +205,10 @@ def transcript_rows(lines):
             yield row
 
 
+CHECKPOINT_ASK = re.compile(r'\bcoord-checkpoint\s+ask\b')
+CHECKPOINT_SENT = '一覧に出せないので窓口へ質問を送った'  # coord_checkpoint.ASK_SENT と同じ文 (テストが一致を確認する)
+
+
 def transcript_tail(path, tail_bytes=TAIL_BYTES):
     """会話記録から {text: 最後の本文, role: 最後の発言, at: その時刻, asked: 最後に質問を送った時刻, heard: 最後に窓口から届いた時刻,
     answered: その質問への返事が届いた時刻 (answers_ask。届いていなければ 0),
@@ -217,6 +221,7 @@ def transcript_tail(path, tail_bytes=TAIL_BYTES):
     except (OSError, TypeError):
         return out
     started, launched, finished, latest = {}, {}, set(), 0
+    submitted = {}  # coord-checkpoint ask の呼び出し {id: 時刻}
     sent, heard_mark = ask_sent(), from_coord()
     msg_id = runtime.pattern('message_id_written')
     ask = {}  # 最後に送った質問 {call: 呼び出しの id, id: 質問の id (送った結果の文から), command}
@@ -238,12 +243,17 @@ def transcript_tail(path, tail_bytes=TAIL_BYTES):
                 if sent.search(b.get('command') or ''):
                     out['asked'] = at
                     ask = {'call': b.get('id'), 'id': None, 'command': b.get('command')}
+                if CHECKPOINT_ASK.search(b.get('command') or ''):
+                    submitted[b.get('id')] = at
                 started[b.get('id')] = at
             if role == 'assistant' and b['type'] == 'text' and b['text'].strip():
                 out['text'] = b['text']
             if role == 'user' and b['type'] == 'result' and b.get('call_id') in started and b.get('background'):
                 # 裏に回った作業。呼び出しの引数でなく、結果の文で見る (アダプターが background を付ける)
                 launched[b['call_id']] = started[b['call_id']]
+            if role == 'user' and b['type'] == 'result' and b.get('call_id') in submitted and CHECKPOINT_SENT in str(b.get('content') or ''):
+                # coord-checkpoint ask が一覧に出せず、代わりに窓口へ質問を送った
+                out['asked'], ask = submitted[b['call_id']], {'call': b['call_id'], 'id': None, 'command': str(b.get('content') or '')}
             if role == 'user' and b['type'] == 'result' and ask and b.get('call_id') == ask['call'] and msg_id:
                 ask['id'] = (re.findall(msg_id, str(b.get('content') or '')) or [None])[-1]
             body = b['text'] if b['type'] == 'text' else ''

@@ -225,24 +225,53 @@ class AbsorbRowReports(unittest.TestCase):
         return {'ledger': {'found': [{'id': 'row-m', 'status': '数え始め', 'mover': {'kind': 'child', 'name': 'child-m'}},
                                      {'id': 'row-n', 'status': '数え始め', 'mover': {'kind': 'child', 'name': 'child-n'}}]}}
 
-    def test_leading_row_reports_are_absorbed_and_others_stop_it(self):
+    def absorb(self, s, items, pos=0):
+        done, seen, touched = cm.absorb_row_reports(s, {'child-m': items}, {'child-m': pos})
+        return done, seen['child-m'], touched
+
+    def test_reports_behind_another_report_are_absorbed_but_stay_unread(self):
         s = self.state()
-        reports = {'child-m': [{'at': '2015-04-12 10:00', 'text': '前に読んだ報告'},
-                               {'at': '2015-04-12 10:01', 'text': 'row-m 途中: 上の 2 段階を数えた'},
-                               {'at': '2015-04-12 10:02', 'text': '[タスク row-m] 済み: 全段階'},
-                               {'at': '2015-04-12 10:03', 'text': 'row-n 途中: 別の担当の行'},  # 担当が持っていないタスクの報告は取り込まない
-                               {'at': '2015-04-12 10:04', 'text': 'row-m 途中: 数え直し'}]}
-        done, seen = cm.absorb_row_reports(s, reports, {'child-m': 1})
-        self.assertEqual(done, [('child-m', 'row-m'), ('child-m', 'row-m')])
-        self.assertEqual(seen, {'child-m': 3})  # 持っていないタスクの報告の手前で読むのをやめ、その後ろは窓口が読む
+        items = [{'at': '2015-04-12 10:00', 'text': '前に読んだ報告'},
+                 {'at': '2015-04-12 10:01', 'text': 'row-m 途中: 上の 2 段階を数えた'},
+                 {'at': '2015-04-12 10:02', 'text': '[タスク row-m] 済み: 全段階'},
+                 {'at': '2015-04-12 10:03', 'text': 'row-n 途中: 別の担当の行'},  # 担当が持っていないタスクの報告は取り込まない
+                 {'at': '2015-04-12 10:04', 'text': 'row-m 途中: 数え直し'}]
+        done, pos, _ = self.absorb(s, items, 1)
+        self.assertEqual((len(done), pos), (3, 3))  # 既読は、持っていないタスクの報告の手前まで。その後ろは転記した報告も窓口が読む
         row = s['ledger']['found'][0]
-        self.assertIn('済み: 全段階', row['status'])
-        self.assertEqual(row['mover']['reported_at'], '2015-04-12 10:02')
+        self.assertIn('数え直し', row['status'])
+        self.assertEqual(row['mover']['reported_at'], '2015-04-12 10:04')
+        self.assertEqual(s['ledger']['found'][1]['status'], '数え始め')
+        # 次の回: 窓口が書いた今の文を、もう転記した報告で書き戻さない。新しい報告は、時刻の分が同じでも転記する
+        row['status'] = '棚の順を先に決める'
+        self.assertEqual(self.absorb(s, items, pos), ([], 3, False))
+        self.assertEqual(row['status'], '棚の順を先に決める')
+        self.absorb(s, items + [{'at': '2015-04-12 10:04', 'text': 'row-m 続ける: 下の段'}], pos)
+        self.assertIn('下の段', row['status'])
+
+    def test_label_added_by_the_script_and_joined_ids_are_read(self):
+        s = self.state()
+        s['ledger']['found'][1]['mover']['name'] = 'child-m'
+        done, pos, _ = self.absorb(s, [{'at': '2015-04-12 10:00', 'text': '棚の写真を撮った'},
+                                       {'at': '2015-04-12 10:01', 'text': '担当の推定 (確認していない): row-m 続ける: 段を数えた'},
+                                       {'at': '2015-04-12 10:02', 'text': 'row-n・row-m 続ける: 写真を待つ'}])
+        self.assertEqual((done, pos), ([('child-m', 'row-m'), ('child-m', 'row-n'), ('child-m', 'row-m')], 0))
+        self.assertIn('写真を待つ', s['ledger']['found'][0]['status'])
+
+    def test_old_reports_do_not_overwrite_a_newer_status(self):
+        # 入れた直後: たまっていた報告より後に窓口が書いた今の文と、持たせる前の報告
+        old = [{'at': '2015-04-12 10:00', 'text': '棚の写真を撮った'}, {'at': '2015-04-12 10:05', 'text': 'row-m 続ける: 段を数えた'}]
+        for status, handed, want in (('4/12 11:0x 窓口: 棚を替えた', '', False), ('4/12 09:5x 窓口: 渡した', '', True), ('4/12 10:0x 窓口: 答え待ち', '', False),
+                                     ('4/12 窓口: 渡した', '', False), ('4/11 窓口: 渡した', '', True), ('渡した', '2015-04-12 10:30', False),
+                                     ('渡した', '2015-04-12 10:05', True), ('%d/30 09:00 窓口: 渡した' % 12, '', True)):
+            s = self.state()
+            s['ledger']['found'][0].update(status=status, mover={'kind': 'child', 'name': 'child-m', 'handed_at': handed})
+            done, _, touched = self.absorb(s, old)
+            self.assertEqual((bool(done), touched), (want, True), status)
+            self.assertEqual('段を数えた' in s['ledger']['found'][0]['status'], want, status)
 
     def test_plain_reports_are_left_for_the_coordinator(self):
-        s = self.state()
-        done, seen = cm.absorb_row_reports(s, {'child-m': [{'at': 'a', 'text': '棚の写真を撮った'}]}, {})
-        self.assertEqual((done, seen), ([], {'child-m': 0}))
+        self.assertEqual(self.absorb(self.state(), [{'at': 'a', 'text': '棚の写真を撮った'}]), ([], 0, False))
 
 
 class UnmarkedDecisionReminder(unittest.TestCase):
