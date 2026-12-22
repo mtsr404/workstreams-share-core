@@ -120,34 +120,38 @@ class Order(Base):
         with open(os.path.join(self.dir, g.ORDER_CHECKS), encoding='utf-8') as f:
             self.assertEqual([(r['item'], r['in_turn']) for r in map(json.loads, f)], [('i11', True), ('i12', False), ('i99', None)])
 
-    def test_child_is_told_when_an_answered_pr_gets_its_turn(self):
+    def turn(self, state, answers, merged=(), ok=True):
+        self.sent, self.told = [], []
+        return g.turns_come(lambda *a: self.sent.append(a) or ok, lambda *a: self.told.append(a) or True, lambda p: p in merged, state, answers, {'child-a', 'child-b'})
+
+    def test_child_is_told_once_when_an_answered_pr_gets_its_turn(self):
         g.set_order(['11', '12'])
-        for pr in ('11', '12', '99'):
-            g.note_order({'id': f'i{pr}', 'pr': pr, 'approval': 'print', 'child': 'child-a'}, '2015-04-13 06:00:01', lambda p: False)
-        kept = lambda: sorted(g.read_json(os.path.join(self.dir, g.WAITING), {}))  # noqa: E731
-        self.assertEqual(kept(), ['i12', 'i99'])  # 初めから順番の来ている PR は覚えない
-        state = {'todo': [{'id': 'i12'}, {'id': 'i99'}]}
-        yes = [{'question_id': i, 'choices': ['刷る']} for i in ('i12', 'i99')]
-        sent = []
+        state = {'questions': [{'id': f'i{pr}', 'pr': f'#{pr}', 'approval': 'print', 'child': 'child-a'} for pr in ('11', '12', '99')]}
+        yes = [{'question_id': f'i{pr}', 'choices': ['刷る']} for pr in ('11', '12', '99')]
+        self.assertEqual(self.turn(state, []), [])  # 答えの前
+        self.assertEqual(self.turn(state, [{'question_id': 'i11', 'choices': [g.COMMENT]}]), [])
+        self.assertEqual(self.turn(state, yes, ok=False), [])  # 届かなければ次の回に送る
+        self.assertEqual(self.turn(state, yes), ['i11'])  # 初めから順番の来ている PR も通知する。i12 は順番の前、i99 は表に無い
+        self.assertEqual((self.sent[0][0], '刷る' in self.sent[0][2]), ('child-a', True))
+        self.assertEqual((self.turn(state, yes), self.sent), ([], []))
+        self.assertEqual(self.turn(state, yes, merged=['11']), ['i12'])
+        g.set_order(['99'])
+        self.assertEqual(self.turn(state, yes, merged=['99']), [])  # もう入った
 
-        def turn(answers, merged=(), ok=True, state=state):
-            return g.turns_come(lambda *a: sent.append(a) or ok, lambda p: p in merged, state, answers)
-        self.assertEqual(turn(yes), [])  # 順番の前と、表に無い PR
-        self.assertEqual(turn([], merged=['11']), [])  # 答えの前
-        self.assertEqual(turn([{'question_id': 'i12', 'choices': [g.COMMENT]}], merged=['11']), [])
-        self.assertEqual(sent, [])
-        self.assertEqual(turn(yes, merged=['11'], ok=False), [])  # 届かなければ次の回に送る
-        self.assertEqual(turn(yes, merged=['11'], state={}), ['i12'])  # 答えたチケットは一覧から消えている
-        self.assertEqual((sent[-1][0], '刷る' in sent[-1][2]), ('child-a', True))
-        self.assertEqual(turn(yes, merged=['11']), [])
-        g.set_order(['11', '99'])
-        self.assertEqual(turn(yes, merged=['11']), ['i99'])  # 後から表に載った PR
+    def test_child_of_a_hand_made_item_is_read_from_the_relay(self):
+        g.set_order(['11'])
+        state = {'questions': [{'id': 'old', 'pr': '11', 'approval': 'print', 'task': 'F-1'}, {'id': 'new', 'pr': '11', 'approval': 'print', 'task': 'F-1'},
+                               {'id': 'look', 'pr': '11', 'approval': 'design', 'title': '凡例の形'}]}
+        answers = [{'question_id': 'old', 'choices': ['待つ'], 'relayed_to': ['child-a']}, {'question_id': 'new', 'choices': ['刷る'], 'relayed_to': ['child-b']},
+                   {'question_id': 'look', 'choices': ['右'], 'relayed_to': ['child-a']}]
+        self.assertEqual((self.turn(state, answers), self.sent[0][0]), (['new'], 'child-b'))
 
-    def test_withdrawn_and_merged_items_are_forgotten(self):
-        g.remember_waiting('gone', 'child-a', '12')
-        g.remember_waiting('in', 'child-a', '13')
-        self.assertEqual(g.turns_come(self.fail, lambda p: p == '13', {'todo': [{'id': 'in'}]}, []), [])
-        self.assertEqual(g.read_json(os.path.join(self.dir, g.WAITING), None), {})
+    def test_turn_of_an_unknown_child_goes_to_the_coordinator_once(self):
+        g.set_order(['11'])
+        state = {'questions': [{'id': 'new', 'pr': '11', 'approval': 'print', 'task': 'F-1'}]}
+        answers = [{'question_id': 'new', 'choices': ['刷る'], 'relayed_to': ['F-1']}]
+        self.assertEqual((self.turn(state, answers), self.sent, len(self.told)), (['new'], [], 1))
+        self.assertEqual((self.turn(state, answers), self.told), ([], []))
 
     def test_approval_before_its_turn_still_goes_to_the_list(self):
         draft = os.path.join(self.dir, 'legend-900b.json')

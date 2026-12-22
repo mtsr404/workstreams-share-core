@@ -80,6 +80,14 @@ class Relay(unittest.TestCase):
         d.assert_not_called()
         self.assertEqual(run.call_args.args[0][:2], ['fake-reply', 'm-7'])
 
+    def test_replied_answer_is_recorded_for_the_child_that_asked(self):
+        """担当の欄が無くタスクの id だけのチケットも、質問を送った担当の決定として記録する"""
+        with open(os.path.join(self.dash, 'events.jsonl'), 'w') as f:
+            f.write(json.dumps({'op': 'add', 'kind': 'child_ask', 'key': 'msg:m-7', 'child': 'child-a'}) + '\n')
+        self.run_relay({'id': 'item-a', 'title': '凡例の色', 'task': 'chore-a', 'reply_to': 'm-7'})
+        with open(self.answers) as f:
+            self.assertEqual(json.load(f)[0].get('relayed_to'), ['child-a'])
+
     def test_child_name_in_reply_to_is_sent_not_replied(self):
         # --reply-to が担当の名前なら、受信箱のメッセージへの返事にはできないので、その担当へ新しく送る
         code, d, run = self.run_relay({'id': 'item-a', 'title': '凡例の色', 'child': 'child-a', 'reply_to': 'child-a'})

@@ -59,8 +59,11 @@ def main(argv=None):
     dash = os.path.join(coord_dir, 'dashboard')
     rows = cd.read_rows(dash)
     reports, items = (cd.read_reports(dash), cd.read_items(dash)) if a.cmd in ('find', 'list', 'mark') else (None, None)
+    # 担当の名前でなくタスクの id で記録された、自分の質問への決定 (窓口のフォルダの版が古ければ見ない)
+    asked = (cd.asked_ids(rows, names, set(config.get('children') or {}), items, dash)
+             if a.cmd in ('list', 'mark') and hasattr(cd, 'asked_ids') else set())
     if a.cmd == 'list':
-        print('\n'.join(cd.list_lines(rows, names, a.all, reports, items)))
+        print('\n'.join(cd.list_lines([dict(r, child=child) if r['id'] in asked else r for r in rows], names, a.all, reports, items)))
         return 0
     if a.cmd == 'find':
         rows = rows + cd.answer_rows(dash, rows)  # 担当へ渡していない答え (窓口のチケットへの答え) も探す
@@ -95,7 +98,7 @@ def main(argv=None):
         print('記録しなかった: ' + stop, file=sys.stderr)
         return 2
     try:
-        cd.set_mark(dash, a.id, names, mark, time.strftime('%Y-%m-%d %H:%M:%S'))
+        cd.set_mark(dash, a.id, names, mark, time.strftime('%Y-%m-%d %H:%M:%S'), **({'asked': asked} if asked else {}))
     except KeyError as e:
         print(str(e).strip("'"), file=sys.stderr)
         return 2

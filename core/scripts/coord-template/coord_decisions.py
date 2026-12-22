@@ -71,6 +71,48 @@ def operation_mark(answer, now):
     return {'kind': 'none', 'reason': f"操作の答え ({' / '.join(choices)}) で、成果物の形に効かない (渡した時点で付けた)", 'by': 'auto', 'at': now}
 
 
+def askers(dash, refs):
+    """質問のメッセージ refs を送った担当 {メッセージの id: 担当の名前}。受付の記録 (events.jsonl の child_ask) を 1 回だけ読む"""
+    keys, out = {'msg:' + r: r for r in refs if r}, {}
+    if not keys:
+        return out
+    try:
+        with open(os.path.join(dash, 'events.jsonl'), encoding='utf-8') as f:
+            for line in f:
+                if '"child_ask"' not in line:
+                    continue
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get('key') in keys and r.get('child'):
+                    out[keys[r['key']]] = r['child']
+    except OSError:
+        pass
+    return out
+
+
+def asker_of(item, dash):
+    """チケットの元の質問 (reply_to のメッセージ) を送った担当の名前。引けなければ None。
+    窓口が下書きをコピーして出したチケットには担当の欄が無く、task のタスクの id しか残らない"""
+    ref = str((item or {}).get('reply_to') or '').strip()
+    return askers(dash, [ref]).get(ref)
+
+
+def asked_ids(rows, names, known, items, dash):
+    """担当 names の名前で記録されていないが、元の質問をその担当が送った決定の id (タスクの id で記録された物)。
+    行ごとに送り主で決める。名前で決めると、同じ名前で記録された、ほかの担当の質問への決定まで扱えてしまう。
+    known (窓口の設定にいる担当の名前) で記録された行は、その担当の物なので数えない"""
+    refs = {}
+    for r in rows:
+        if r.get('child') and r['child'] not in known and r['child'] not in names:
+            ref = str(((items or {}).get(str(r.get('question_id'))) or {}).get('reply_to') or '').strip()
+            if ref:
+                refs.setdefault(ref, []).append(r['id'])
+    sent = askers(dash, refs)
+    return {rid for ref, ids in refs.items() if sent.get(ref) in names for rid in ids}
+
+
 def add_relayed(dash, answer_idx, answer, title, children, now):
     """relay で担当へ渡した本人の答えを、渡した担当ごとに 1 行積む。同じ答えを同じ担当へ渡し直しても行は増やさない"""
     added = []
@@ -376,14 +418,15 @@ def list_lines(rows, names, show_all, reports=None, items=None):
     return out
 
 
-def set_mark(dash, rid, child, mark, now):
+def set_mark(dash, rid, child, mark, now, asked=()):
+    """決定に記録を付ける。付けられるのは担当 child の名前で記録された物と、その担当が質問を送った物 (asked = asked_ids の id)"""
     with editing(dash) as rows:
         row = next((r for r in rows if r['id'] == rid), None)
         if row is None:
             raise KeyError(f'{rid} が作業の記録に無い')
         # 同じセッションを 2 つの担当の名前で持つことがある。その担当の名前ならどれでもよい
         mine = {child} if isinstance(child, str) else set(child or ())
-        if mine and row['child'] not in mine:
+        if mine and row['child'] not in mine and rid not in asked:
             raise KeyError(f'{rid} は {row["child"]} の決定 (記録できるのは自分の決定だけ)')
         row['mark'] = dict(mark, at=now)
     return row

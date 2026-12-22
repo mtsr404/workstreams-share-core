@@ -44,6 +44,43 @@ class Ledger(unittest.TestCase):
         cd.set_mark(self.dash, 'd0-child-a', 'child-a', {'kind': 'none', 'reason': '色の名前を聞いただけ'}, NOW)
         self.assertTrue(all(r.get('mark') for r in cd.read_rows(self.dash) if r['child'] == 'child-a'))
 
+    def asked(self, *pairs):
+        with open(os.path.join(self.dash, 'events.jsonl'), 'w', encoding='utf-8') as f:
+            for ref, child in pairs:
+                f.write(json.dumps({'op': 'add', 'kind': 'child_ask', 'key': 'msg:' + ref, 'child': child, 'body': '図の案'}) + '\n')
+
+    NONE = {'kind': 'none', 'reason': '色の名前を聞いただけ'}
+
+    def test_decision_kept_under_a_task_id_belongs_to_the_child_that_asked(self):
+        """担当の欄の無いチケットへの答えがタスクの id で記録され、担当が「自分の決定だけ」と断られた"""
+        self.asked(('m-7', 'child-a'), ('m-8', 'child-b'))
+        self.add(0, children=('T-map',)); self.add(1, children=('child-b',), question='item-x')
+        items = {'item-scale': {'reply_to': 'm-7'}, 'item-x': {'reply_to': 'm-7'}}
+        got = cd.asked_ids(cd.read_rows(self.dash), ['child-a'], {'child-a', 'child-b'}, items, self.dash)
+        self.assertEqual(got, {'d0-T-map'})  # 今いる担当の名前で記録された物は、その担当の物
+        with self.assertRaises(KeyError):
+            cd.set_mark(self.dash, 'd0-T-map', ['child-a'], self.NONE, NOW)
+        cd.set_mark(self.dash, 'd0-T-map', ['child-a'], self.NONE, NOW, asked=got)
+        self.assertIsNone(cd.asker_of({'reply_to': 'm-9'}, self.dash))
+        self.assertIsNone(cd.asker_of({}, self.dash))
+
+    def test_same_task_asked_by_two_children_is_split_by_row(self):
+        self.asked(('m-7', 'child-a'), ('m-8', 'child-b'))
+        self.add(0, children=('T-map',)); self.add(1, children=('T-map',), question='item-legend')
+        items, rows = {'item-scale': {'reply_to': 'm-7'}, 'item-legend': {'reply_to': 'm-8'}}, cd.read_rows(self.dash)
+        known = {'child-a', 'child-b'}
+        self.assertEqual(cd.asked_ids(rows, ['child-a'], known, items, self.dash), {'d0-T-map'})
+        self.assertEqual(cd.asked_ids(rows, ['child-b'], known, items, self.dash), {'d1-T-map'})
+        with self.assertRaises(KeyError):
+            cd.set_mark(self.dash, 'd1-T-map', ['child-a'], self.NONE, NOW, asked={'d0-T-map'})
+
+    def test_closed_child_keeps_its_own_decisions(self):
+        """閉じた担当の名前で記録された決定のうち、引き継いだ担当が自分で聞いた物だけを数える"""
+        self.asked(('m-1', 'child-old'), ('m-2', 'child-a'))
+        self.add(0, children=('child-old',)); self.add(1, children=('child-old',), question='item-legend'); self.add(2, children=('child-old',), question='item-none')
+        items = {'item-scale': {'reply_to': 'm-1'}, 'item-legend': {'reply_to': 'm-2'}, 'item-none': {}}
+        self.assertEqual(cd.asked_ids(cd.read_rows(self.dash), ['child-a'], {'child-a'}, items, self.dash), {'d1-child-old'})
+
     def test_summary_counts_marks(self):
         self.add(0)
         self.add(1, question='item-legend')

@@ -420,7 +420,8 @@ def relay(a):
     # 同じ答えが複数の担当の成果物に効くときは --child を重ねる。担当の質問への答えは返事 (reply) で 1 回だけ返す
     targets = ([a.child] if isinstance(a.child, str) else a.child) or [item.get('child') or item.get('task')]
     if coord_common.is_message_id(item.get('reply_to')):
-        targets = [item.get('child') or item.get('task')]
+        # 返事は質問を送った担当に届く。担当の欄が無いチケットは、送り主を引いて記録する (タスクの id で記録すると、その担当が決定に印を付けられない)
+        targets = [item.get('child') or coord_decisions.asker_of(item, _coord.DASH) or item.get('task')]
     else:
         unknown = [c for c in targets if c not in _coord.load_config()['children']]
         if unknown:

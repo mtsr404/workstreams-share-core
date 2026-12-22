@@ -14,12 +14,12 @@ import time
 import codehost
 import coord_checkpoints
 import layers
-from coord_common import DASH, STATE, ANSWERS, file_lock, read_json, write_json_atomic
+from coord_common import DASH, STATE, ANSWERS, file_lock, load_config, read_json, write_json_atomic
 
 RECENT_S = 24 * 3600
 SHOWN = 'ask-answers-shown.json'  # 担当に見せた答え {担当: [答えの id]}
 ORDER = 'merge-order.json'  # {"rows": [{"pr": "123", "state": "wait|go|done", "note": …}], "updated_at": …}。上から順
-WAITING = 'ask-waiting.json'  # 順番の前に一覧に出た承認のチケット {チケットの id: {child, pr, at}}
+TURN_TOLD = 'turn-told.json'  # 順番が来たと担当に通知したチケット {チケットの id: 時刻}
 STATES = ('wait', 'go', 'done')
 FAMILY_TAIL = re.compile(r'(?<=\d)[a-z]$|-\d$')  # 効果の集計 (effect.py) と同じ数え方
 COMMENT = 'コメント'  # 選択肢を選ばずに返したときに choices に入る言葉
@@ -156,8 +156,7 @@ def order_note(item):
 
 
 def note_order(item, published_at, is_merged=merged):
-    """一覧に出た承認のチケットが順番どおりだったかを 1 行残す (効果の集計が読む)。順番の表に無い PR は、順番どおりかが分からないので in_turn を null にする。
-    順番の前か、まだ表に無い PR は、順番が来たら担当へ通知するために覚える"""
+    """一覧に出た承認のチケットが順番どおりだったかを 1 行残す (効果の集計が読む)。順番の表に無い PR は、順番どおりかが分からないので in_turn を null にする"""
     if not ordered_item(item):
         return None
     pr, rows = pr_number(item.get('pr')), order_rows()
@@ -165,48 +164,48 @@ def note_order(item, published_at, is_merged=merged):
     row = {'item': item.get('id'), 'published_at': published_at, 'in_turn': not ahead(pr, rows, is_merged) if listed else None}
     with open(_path(ORDER_CHECKS), 'a', encoding='utf-8') as f:
         f.write(json.dumps(row, ensure_ascii=False) + '\n')
-    if pr and row['in_turn'] is not True and item.get('child'):
-        remember_waiting(item.get('id'), item['child'], pr)
     return row
 
 
-def remember_waiting(item_id, child, pr):
-    path = _path(WAITING)
-    with file_lock(path):
-        d = read_json(path, {})
-        d[item_id] = {'child': child, 'pr': pr_number(pr), 'at': time.strftime('%Y-%m-%d %H:%M:%S')}
-        write_json_atomic(path, d)
+def approvals_for(pr, state, answers):
+    """PR pr の承認のチケットへの、選択肢を選んだ本人の最後の答え (チケット, 答え)。無ければ None"""
+    items = {t.get('id'): t for k in ('questions', 'todo_waiting', 'todo') for t in state.get(k) or []
+             if isinstance(t, dict) and pr_number(t.get('pr')) == pr and ordered_item(t)}
+    return next(((items[a['question_id']], a) for a in reversed(answers) if isinstance(a, dict) and a.get('question_id') in items
+                 and [c for c in a.get('choices') or [] if c != COMMENT]), None)
 
 
-def forget_waiting(item_ids):
-    path = _path(WAITING)
-    with file_lock(path):
-        d = read_json(path, {})
-        write_json_atomic(path, {k: v for k, v in d.items() if k not in item_ids})
-
-
-def turns_come(send, is_merged=merged, state=None, answers=None):
-    """本人の答えが済み、順番の来た PR の担当へ通知する。通知したチケットの id。送れなければ次の回にもう一度送る。
-    答えの前と、順番の表に載る前は待つ。入った PR と、答えの無いまま一覧から消えたチケットは忘れる"""
-    waiting = read_json(_path(WAITING), {})
-    if not waiting:
+def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=None):
+    """順番の来た PR のうち、本人の答えが済んだものの担当へ 1 回だけ通知する。通知したチケットの id。送れなければ次の回にもう一度送る。
+    順番の表と答えから毎回引くので、表を書く前に答えたチケットも、窓口が手で出したチケット (担当の欄が無い) も漏れない。
+    担当を決められないチケットは、推測で送らず tell (件名, 本文) で窓口に渡す"""
+    rows = order_rows()
+    if not rows:
         return []
     state = read_json(STATE, {}) if state is None else state
     answers = read_json(ANSWERS, []) if answers is None else answers
-    on_list = {t.get('id') for k in ('todo', 'todo_waiting', 'todo_drafts') for t in state.get(k) or [] if isinstance(t, dict) and t.get('status', 'open') == 'open'}
-    picked = {a.get('question_id'): c for a in answers if isinstance(a, dict) for c in [[str(x) for x in a.get('choices') or [] if x != COMMENT]] if c}
-    rows, told, gone = order_rows(), [], []
-    for iid, w in waiting.items():
-        pr = w.get('pr')
-        if is_merged(pr) or (iid not in picked and iid not in on_list):
-            gone.append(iid)
-        elif iid in picked and any(pr_number(r.get('pr')) == pr for r in rows) and not ahead(pr, rows, is_merged):
-            if send(w.get('child'), f'順番が来た: {pr_word(pr)}',
-                    f"チケット {iid} への本人の選択は「{' / '.join(picked[iid])}」。承認の答えなら、{pr_word(pr)} を入れてよい (入れる先が締められている間は、外れるまで待つ)。承認でなければ何もしない"):
-                told.append(iid)
-    if told or gone:
-        forget_waiting(set(told + gone))
-    return told
+    children = set((load_config() or {}).get('children') or {}) if children is None else children
+    path, sent = _path(TURN_TOLD), []
+    told = read_json(path, {})
+    for r in rows:
+        pr = pr_number(r.get('pr'))
+        found = approvals_for(pr, state, answers) if r.get('state') != 'done' else None
+        if not found or found[0]['id'] in told or is_merged(pr) or ahead(pr, rows, is_merged):
+            continue
+        item, answer = found
+        child = next((c for c in [item.get('child'), *(answer.get('relayed_to') or []), item.get('task')] if c in children), None)
+        picked = ' / '.join(str(c) for c in answer['choices'] if c != COMMENT)
+        subject = f'順番が来た: {pr_word(pr)}'
+        if not child:
+            ok = tell(subject, f"チケット {item['id']} への本人の選択は「{picked}」。どの担当の PR か記録から決められないので、窓口が担当へ渡す")
+        else:
+            ok = send(child, subject, f"チケット {item['id']} への本人の選択は「{picked}」。承認の答えなら、{pr_word(pr)} を入れてよい (入れる先が締められている間は、外れるまで待つ)。承認でなければ何もしない")
+        if ok:
+            told[item['id']] = time.strftime('%Y-%m-%d %H:%M:%S')
+            sent.append(item['id'])
+    if sent:
+        write_json_atomic(path, told)
+    return sent
 
 
 def set_order(prs=(), pr=None, state=None, note=None):

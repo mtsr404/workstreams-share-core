@@ -768,10 +768,10 @@ def inbox_intake_loop():
 
 
 def order_turns():
-    """本人の答えが済んだ PR の順番が来たら、担当へ通知する (窓口には通知しない)"""
+    """本人の答えが済んだ PR の順番が来たら、担当へ通知する (担当を決められない PR だけ窓口へ)"""
     try:
         import coord_ask_gates
-        coord_ask_gates.turns_come(_sync_live.send_to_child)
+        coord_ask_gates.turns_come(_sync_live.send_to_child, _sync_live.notify_coordinator)
     except Exception as e:  # noqa: BLE001  通知できなくても監視は止めない
         print('order turns error', e, flush=True)
     return None
