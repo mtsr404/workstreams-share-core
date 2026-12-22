@@ -970,6 +970,8 @@ def merge_targets(command, patterns, unclear, repo=None, cwd=None, run=subproces
     順番の表のリポジトリ (repo: 値 ordered_merge_repo) でない PR は数えない。コマンドに書いたリポジトリ、無ければ cwd の origin で決め、
     どちらでも決まらないとき (変数・途中で場所が変わる・origin を読めない) は数える。別の PC のフックにもこの関数を写すので、ほかの関数を呼ばない"""
     repo, here = repo or {}, []
+    if repo:  # マージの本文と題に書いた番号と URL は、入れる PR ではない
+        command = re.sub(repo['command'], lambda c: re.sub(repo['prose'], ' ', c.group(0)), command)
 
     def other(name):
         return bool(name) and name.lower() != str(repo.get('name') or '').lower()
