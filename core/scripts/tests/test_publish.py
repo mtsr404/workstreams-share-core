@@ -276,7 +276,7 @@ class AddPublish(ItemCommands, unittest.TestCase):
         self.assertEqual(self.add(id='map-new')[0], 0)
         sent = []
         with mock.patch.object(coord, 'load_config', return_value={'children': {'kid': 'sid'}}), \
-                mock.patch.object(coord, 'deliver', side_effect=lambda c, f, t, q=False: sent.append((c, t)) or 0):
+                mock.patch.object(coord, 'deliver', side_effect=lambda c, f, t, q=False, **kw: sent.append((c, t)) or 0):
             self.assertEqual(self.publish('map-new', closes=['map-old'])[0], 0)
         self.assertEqual(self.read()['todo_waiting'], [])
         self.assertEqual(sent, [])

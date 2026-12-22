@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _base import TEMPLATE, hear, row, run, say, write  # noqa: E402
 import agent  # noqa: E402
 import coord_turn_rules as rules  # noqa: E402
+import coord_wake  # noqa: E402
 import runtime  # noqa: E402
 
 
@@ -130,7 +131,10 @@ class ChildStop(Transcript):
                 run('2015-04-10T10:00:02Z', self.ask_cmd),
                 say('2015-04-10T10:00:03Z', '窓口へ質問を送りました。答えが出てから差分を出します。')]
         self.assertIsNone(self.decide(*rows))
-        self.assertIsNotNone(self.decide(*rows, hear('2015-04-10T10:00:04Z', '窓口からです。その配色でよい'), say('2015-04-10T10:00:05Z', '描き始めます。')))
+        # 質問への返事だと示す行の無い連絡 (決まりの一斉連絡など) は返事と数えない
+        self.assertIsNone(self.decide(*rows, hear('2015-04-10T10:00:04Z', '窓口からです。図の余白は広めにとる'), say('2015-04-10T10:00:05Z', '窓口に聞いた配色が決まるまで、凡例には手を付けません。')))
+        answer = '窓口からです。その配色でよい\n\n' + coord_wake.reply_line(['msg_0a1b2c3d4e5f'])
+        self.assertIsNotNone(self.decide(*rows, hear('2015-04-10T10:00:04Z', answer), say('2015-04-10T10:00:05Z', '描き始めます。')))
 
     def test_background_work_running_lets_it_stop_until_its_notice(self):
         launch = run('2015-04-10T10:00:01Z', '', name='Agent', id='toolu_0002', run_in_background=True)

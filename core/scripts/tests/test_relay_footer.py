@@ -16,7 +16,7 @@ class RelayFooter(unittest.TestCase):
                 mock.patch.object(coord, 'load_config', return_value={'children': {'kid-a': 'sess-a'}}), \
                 mock.patch.object(coord, 'hold_if_gone', return_value=False), \
                 mock.patch.object(coord, 'reply_to_child', side_effect=lambda mid, text: sent.update(reply=text) or 0), \
-                mock.patch.object(coord, 'deliver', side_effect=lambda child, s, text, q: sent.update(send=text) or 0):
+                mock.patch.object(coord, 'deliver', side_effect=lambda child, s, text, q, **kw: sent.update(send=text) or 0):
             self.assertEqual(coord.carry({'reply_to': reply_to}, '答えの文', 41, 'kid-a'), 0)
         return sent
 

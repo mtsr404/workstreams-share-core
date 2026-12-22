@@ -140,7 +140,7 @@ class Commands(unittest.TestCase):
                   mock.patch.object(coord.coord_common, 'DASH', self.dash),
                   mock.patch.object(coord_night, 'NIGHT_DIR', os.path.join(self.dash, 'night')),
                   mock.patch.object(coord, 'load_config', side_effect=lambda: json.load(open(self.config))),
-                  mock.patch.object(coord, 'deliver', side_effect=lambda child, f, text, q: self.sent.append((child, text)) or 0)):
+                  mock.patch.object(coord, 'deliver', side_effect=lambda child, f, text, q, **kw: self.sent.append((child, text)) or 0)):
             p.start()
             self.addCleanup(p.stop)
 

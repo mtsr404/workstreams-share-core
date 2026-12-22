@@ -10,6 +10,8 @@ import runtime
 import coord_checkpoints
 import coord_decisions
 import coord_events
+import coord_flow
+import coord_wake
 from coord_common import (AUTO_HEAD, COORD_HEAD, LIVE, TODO_WAITING, auto_relay_child, auto_relay_note, file_lock, owner_words_text, pending_rules_for, relay_text,
                           secret_errors, with_coord_header, with_pending_rules, write_json_atomic)
 
@@ -76,7 +78,32 @@ def reply_line(how):
             f'済み・進捗だけなら送らず {report} "<何をした・次に何をする>" で残す')
 
 
-def deliver(child, file, text, interrupt=False):
+def deliver_answer_now(cfg, child, sid, raw):
+    """作業中の担当へ、本人の答えを送信キューに入れずに今送る (今のツールの呼び出しが終わった所で読まれる)。届けば True。
+    送信キューに残っている前の連絡は、同じ 1 通に古い順で入れる (答えだけが先に届き、前の連絡が答えを言い直したように読まれないように)。
+    担当の手が空いている・実行環境がこの送り方を持たない・届かなかったときは False (呼ぶ側がふつうの送りで届ける)"""
+    if not (_coord.read_json(LIVE, {}).get('children', {}).get(child) or {}).get('working'):
+        return False
+    held = coord_common.peek_outbox(child)
+    text = coord_common.outbox_body(held + [{'at': _coord.NOW(), 'text': raw}]) if held else raw
+    rules = pending_rules_for(_coord.read_json(_coord.STATE, {}), child)
+    body = with_reply_hint(with_coord_header(with_pending_rules(rules, text)), cfg)
+    subject = next((ln.strip() for ln in str(raw).splitlines() if ln.strip()), '')[:60]
+    code, out = runtime.send_between_steps(cfg, sid, body, subject=subject, sender=coord_flow.coordinator_handle(cfg.get('run_id')), tmp_dir=_coord.DASH)
+    if code != 0:
+        print(f'作業の途中で読ませる送りができなかったので、ふつうの送りで届ける: {str(out)[:200]}')
+        return False
+    print(out)
+    coord_common.drop_outbox(child, held)  # 送れてから消す (送る途中で止まっても行は残る)
+    coord_events.add('coord_send', child=child, body=str(raw)[:500], auto=True if os.environ.get('COORD_AUTO_SEND') else None, between_steps=True)
+    _coord.remember_sent(child, body)
+    if rules:
+        mark_rules_delivered(child, {x['id'] for x in rules})
+    return True
+
+
+def deliver(child, file, text, interrupt=False, owner_answer=False):
+    """担当へ送る。owner_answer は本人の答え・コメントを渡す文: 担当が作業中でも、手が空くのを待たせずに送る (deliver_answer_now)"""
     cfg = _coord.load_config()
     sid = cfg['children'].get(child)
     if not sid:
@@ -86,6 +113,8 @@ def deliver(child, file, text, interrupt=False):
         _coord.die(f'{child} へ送る本文が空なので送らなかった。--text か、内容のあるファイルを --file に書く')
     if _coord.hold_if_gone(cfg, child, sid, raw):
         return 4
+    if owner_answer and not interrupt and deliver_answer_now(cfg, child, sid, raw):
+        return 0
     if not interrupt and coord_common.hold_for_busy_child(child, raw, _coord.read_json(LIVE, {}).get('children', {})):
         coord_events.add('coord_send', child=child, body=str(raw)[:500], held=True)
         print(f'{child} は作業中で、もう 1 通積んである。送信キュー (dashboard/child-outbox/) に足した。手が空いたら監視が 1 通にまとめて届ける')
@@ -213,10 +242,12 @@ def send(a):
                 coord_route_rule.record(_coord.DASH, a.child, hit)
         except Exception as e:  # noqa: BLE001  決まりの注意が出せなくても送りは止めない
             print(f'送り先の決まりを見られなかった ({type(e).__name__}: {str(e)[:80]})')
+    if re_ids:
+        a.text += '\n\n' + coord_wake.reply_line(re_ids)  # 担当の止まる前のフックが、質問への返事だと見分ける
     facts = current_facts(a.text, [a.child])
     if facts:
         a.text = a.text + '\n\n' + facts  # 受けた担当が食い違いに気づける (止めない)
-    code = _coord.deliver(a.child, None, a.text, interrupt=bool(interrupt))
+    code = _coord.deliver(a.child, None, a.text, interrupt=bool(interrupt), owner_answer=bool(indexes or a.owner_words))
     if facts:
         print(facts.replace('\n', ' / '))  # 結果の最後の行にも出す (tail -1 で切っても残る)
     if code == 0 and (getattr(a, 'off_area', None) or '').strip():
@@ -365,7 +396,7 @@ def carry(item, text, idx, child):
             return 4
         return _coord.reply_to_child(item['reply_to'], text)
     # reply_to に担当の名前などが入った前からのチケットは、reply でなく担当へ送る
-    return _coord.deliver(child, None, text, False)
+    return _coord.deliver(child, None, text, False, owner_answer=True)
 
 
 def relay(a):
@@ -373,6 +404,8 @@ def relay(a):
     if layers.renamed_fields('item', item).get('reply_choice'):
         _coord.die(f"担当の画面に出た選択肢への答えは {runtime.word('choice_answer')} で返す")
     text = relay_text(item.get('title'), answer, a.note, getattr(a, 'added', None) or '')
+    if re_ids_of(a):
+        text += '\n\n' + coord_wake.reply_line(re_ids_of(a))
     # 同じ答えが複数の担当の成果物に効くときは --child を重ねる。担当の質問への答えは返事 (reply) で 1 回だけ返す
     targets = ([a.child] if isinstance(a.child, str) else a.child) or [item.get('child') or item.get('task')]
     if coord_common.is_message_id(item.get('reply_to')):

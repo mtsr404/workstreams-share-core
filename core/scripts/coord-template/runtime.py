@@ -312,6 +312,14 @@ def send_to_session(cfg, sid, body, queue=True, tmp_dir=None):
     return fn(cfg, sid, body, queue=queue, tmp_dir=tmp_dir) if fn else (1, '実行環境のアダプターが無いので担当のセッションへ送れない')
 
 
+def send_between_steps(cfg, sid, body, subject='', sender=None, tmp_dir=None):
+    """作業中の担当のセッション sid へ本文 body を送り、今の操作 (ツールの呼び出し) が終わった所で読ませる (ターンの終わりを待たない。操作は断ち切らない)。
+    subject は件名、sender は送り手のセッションの名前 (窓口)、tmp_dir は本文の一時ファイルの場所。(終わりの値, 出力の文)。届けば終わりの値は 0。
+    アダプターがこの送り方を持たなければ (None, 理由)。呼ぶ側はふつうの送り (send_to_session) を使う"""
+    fn = _fn('send_between_steps')
+    return fn(cfg, sid, body, subject=subject, sender=sender, tmp_dir=tmp_dir) if fn else (None, '実行環境のアダプターに、作業の途中で読ませる送り方が無い')
+
+
 def send_command_when_idle(cfg, sid, command, wait_s, log_file):
     """セッション sid の手が空くまで (wait_s 秒まで) 裏で待ち、エージェントのコマンド command (例: 会話を始め直す) を送る。
     待つのは裏のプロセスで、呼んだ側はすぐ戻る。結果は log_file (開いたファイル) に書く。(始めたか, 失敗の文)。アダプターが無ければ (False, 理由)"""

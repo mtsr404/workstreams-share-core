@@ -85,6 +85,24 @@ class Wake(unittest.TestCase):
         self.state['todo'] = [{'id': 'item-a', 'child': 'child-a', 'revised_at': '2015-03-27 18:00'}]
         self.assertEqual(self.due(T0 + 900), ([], []))  # 本人の一覧にチケットがある
 
+    def test_only_a_reply_to_the_question_answers_it(self):
+        # 本物の記録の形: 送った結果の文に質問の id があり、返信は件名が Re: <質問の件名> で届く
+        ask_id = 'msg_0a1b2c3d4e5f'
+        ask = [run(T0 - 600, runtime.send_line('ask', 'x', '枠の太さ', 'b'), id='toolu_q'),
+               {'type': 'user', 'timestamp': utc(T0 - 599), 'message': {'content': [
+                   {'type': 'tool_result', 'tool_use_id': 'toolu_q', 'content': f'messageId={ask_id}'}]}}]
+        mail = '──── From: COORD (status) ────\nSubject: Re: {}\n細い枠にする\n[Reply: x --id msg_ffffffffffff]\n────'
+        for text, answered in (('窓口からです。\n【待機中に増えた決まり】\n凡例は右に置く', False), (mail.format('色見本の報告'), False),
+                               (mail.format('枠の太さ'), True), ('窓口からです。細い枠にする\n\n' + coord_wake.reply_line([ask_id]), True)):
+            self.write(*ask, hear(T0 - 60, text), say(T0, '枠の太さを窓口に聞いています。'))
+            tail = coord_wake.transcript_tail(self.path)
+            self.assertEqual((bool(tail['asked']), bool(tail['heard']), bool(tail['answered'])), (True, True, answered), text)
+            # 作業中に届いた文は、利用者の発言でなく添付 (queued_command) の行で会話に入る
+            for prompt in (text, [{'type': 'text', 'text': text}]):
+                self.write(*ask, {'type': 'attachment', 'timestamp': utc(T0 - 60), 'attachment': {'type': 'queued_command', 'prompt': prompt}},
+                           say(T0, '枠の太さを窓口に聞いています。'))
+                self.assertEqual(bool(coord_wake.transcript_tail(self.path)['answered']), answered, text)
+
     def test_resumed_subagent_counts_as_background_work(self):
         # SendMessage で動かし直したサブエージェントの終わりを待つのは、バックグラウンドの作業として数える
         resume = run(T0 - 60, '', name='SendMessage', id='toolu_rs')

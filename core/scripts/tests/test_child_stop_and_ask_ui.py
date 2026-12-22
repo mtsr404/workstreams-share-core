@@ -2,6 +2,7 @@
 (coord_turn_rules.ask_ui_reason) のテスト。
 会話の記録の読み方と質問を送るコマンドの見分けはアダプターが持つ。ここでは試しのアダプター (一般の形の行をそのまま JSON にした記録・
 質問を送るコマンドは「SEND-QUESTION」) に置き換えて、コアの判断だけを確認する。本物の記録の形での確認はエージェントのアダプターのテストにある"""
+import itertools
 import json
 import os
 import shutil
@@ -16,7 +17,9 @@ TEMPLATE = os.path.join(HERE, '..', 'coord-template')
 sys.path.insert(0, HERE)
 sys.path.insert(0, TEMPLATE)
 from fakes import FakeLayers  # noqa: E402
+import coord_common  # noqa: E402
 import coord_turn_rules as rules  # noqa: E402
+import coord_wake  # noqa: E402
 import runtime  # noqa: E402
 
 # 試しのエージェント: 記録の 1 行は一般の形の行 (agent.transcript_row の形) をそのまま JSON にしたもの
@@ -55,7 +58,15 @@ def cmd(key, **kw):
 
 
 def pattern(key):
-    return {'ask_sent': r'SEND-QUESTION'}.get(key)
+    return {'ask_sent': r'SEND-QUESTION', 'message_id_written': r'm-\d+'}.get(key)
+
+
+def delivered_message(text):
+    head, _, body = text.partition('\n')
+    if not head.startswith('窓口からです。件名: '):
+        return None
+    subject = head.split('件名: ', 1)[1]
+    return {'subject': subject, 'body': body, 'text': body, 'is_reply': subject.startswith('Re:')}
 '''
 
 T0 = time.mktime((2015, 1, 5, 11, 0, 0, 0, 0, -1))
@@ -74,8 +85,12 @@ def hear(at, text):
     return row(at, 'user', {'type': 'text', 'text': text})
 
 
-def send_question(at):
-    return row(at, 'assistant', {'type': 'call', 'id': f'c{at}', 'name': 'tool', 'input': {}, 'command': 'SEND-QUESTION --body x'})
+def send_question(at, args='--body x'):
+    return row(at, 'assistant', {'type': 'call', 'id': f'c{at}', 'name': 'tool', 'input': {}, 'command': f'SEND-QUESTION {args}'})
+
+
+def question_sent(at, msg_id):
+    return row(at, 'user', {'type': 'result', 'call_id': f'c{at}', 'content': f'messageId={msg_id}', 'background': False})
 
 
 class Base(unittest.TestCase):
@@ -149,6 +164,7 @@ class ChildStop(Base):
         shutil.copy(os.path.join(TEMPLATE, 'coord_wake.py'), self.coord)
         self.state = {'children': [{'key': 'child-a', 'stage': '棚のラベルの作り直し'}], 'todo': [], 'todo_drafts': []}
         self.answers = []
+        self.nth = itertools.count(1)
 
     def decide(self, *rows_):
         path = os.path.join(self.coord, 't.jsonl')
@@ -198,7 +214,45 @@ class ChildStop(Base):
     def test_question_sent_and_not_answered_lets_it_stop(self):
         rows_ = [hear(T0, '窓口からです。この並べ方でよいかを本人に聞く'), send_question(T0 + 360), say(T0 + 370, '窓口に質問を出しました。返事が来たら push します。')]
         self.assertIsNone(self.decide(*rows_))
-        self.assertIsNotNone(self.decide(*rows_, hear(T0 + 960, '窓口からです。その並べ方でよい'), say(T0 + 1020, '承知です。')))
+        answer = hear(T0 + 960, '窓口からです。その並べ方でよい\n\n' + coord_wake.reply_line(['m-1']))
+        self.assertIsNotNone(self.decide(*rows_, answer, say(T0 + 1020, '承知です。')))
+
+    def after_question(self, *texts, args='--subject "棚の \\"上\\" の段の並べ方" --body x'):
+        """質問 m-7 を送った後に窓口から texts が届いて止まろうとしたときの、止める文 (止まってよければ None)"""
+        return self.decide(send_question(T0, args), question_sent(T0, 'm-7'), *[hear(T0 + 60 * i, t) for i, t in enumerate(texts, 1)],
+                           say(T0 + 900, f'並べ方の返事を窓口から待っています。({next(self.nth)} 回目)'))  # 同じ文で続けて止めると 3 度目は通すので、文を変える
+
+    def test_notice_after_the_question_is_not_its_answer(self):
+        notice = '窓口からです。\n【待機中に増えた決まり。今の作業から従ってください】\n棚の写真は横向きで撮る'
+        self.assertIsNone(self.after_question(notice))
+        self.assertIsNone(self.after_question('ダッシュボードからの自動通知です (本人の指示ではありません)。\n決まりが増えました'))
+        self.assertIsNone(self.after_question('窓口からです。別の棚の寸法を測っておいて\n\n' + coord_wake.reply_line(['m-6'])))  # 別の質問への返事
+        self.assertIsNone(self.after_question('窓口からです。件名: Re: 棚の寸法の報告\n受け取った寸法で進める'))  # 別の連絡への返信
+
+    def test_reply_to_the_question_is_its_answer(self):
+        for answer in ('窓口からです。左から並べる\n\n' + coord_wake.reply_line(['m-6', 'm-7']) + '\n\n【今の記録】\n- 棚: 作業中',
+                       '窓口からです。件名: Re: 棚の "上" の段の並べ方\n左から並べる'):
+            self.assertIsNotNone(self.after_question(answer), answer)
+            self.assertIsNotNone(self.after_question(answer, '窓口からです。棚の写真は横向きで撮る'), answer)  # 返事の後に一斉連絡が来ても、返事は届いたまま
+        # 質問の件名が会話の記録から読めないときは、返信なら返事とみなす (答えの届いた担当を止めたままにしない)
+        for args in ('--subject "$S" --body x', '--body x'):
+            self.assertIsNotNone(self.after_question('窓口からです。件名: Re: 棚の並べ方\n左から並べる', args=args), args)
+
+    def test_new_question_after_the_answer_waits_again(self):
+        self.assertIsNone(self.decide(send_question(T0), question_sent(T0, 'm-7'), hear(T0 + 60, '窓口からです。左から\n\n' + coord_wake.reply_line(['m-7'])),
+                                      send_question(T0 + 120), question_sent(T0 + 120, 'm-8'), say(T0 + 180, '次の質問の返事を窓口から待っています。')))
+
+    def test_outbox_sent_as_a_reply_counts_only_with_the_question_id(self):
+        # 送信キューの文は、担当の最新の質問への返信の形でまとめて届く
+        def outbox(text):
+            return '窓口からです。件名: Re: 棚の "上" の段の並べ方\n' + coord_common.outbox_body([{'text': text}])
+        self.assertIsNone(self.after_question(outbox('棚の写真は横向きで撮る')))
+        self.assertIsNotNone(self.after_question(outbox('左から並べる\n\n' + coord_wake.reply_line(['m-7']))))
+
+    def test_question_id_in_a_reply_line_is_not_a_heard_id(self):
+        # 返事の行の id は担当が出した質問のもの。窓口の通知を待つ欄 (waiting: 窓口 <届いた連絡の id>) の id に数えない
+        tail = coord_wake.transcript_tail(self.file(send_question(T0), question_sent(T0, 'm-7'), hear(T0 + 60, '窓口からです。m-5 を見て\n\n' + coord_wake.reply_line(['m-7']))))
+        self.assertEqual((tail['heard_ids'], tail['answered']), (['m-5'], T0 + 60))
 
     def test_own_item_in_owner_list_lets_it_stop_until_answered(self):
         self.state['todo'] = [{'id': 'item-a', 'child': 'child-a', 'revised_at': '2015-01-08 20:00'}]
@@ -223,7 +277,7 @@ class ChildStop(Base):
         self.assertIsNone(self.decide(*rows_))
 
     def test_question_still_open_at_the_coordinator_lets_it_stop(self):
-        rows_ = [send_question(T0), hear(T0 + 60, '窓口からです。棚の件を続けてください'), say(T0 + 900, '組み立てています。')]
+        rows_ = [send_question(T0), hear(T0 + 60, '窓口からです。棚の件を続けてください\n\n' + coord_wake.reply_line(['m-7'])), say(T0 + 900, '組み立てています。')]
         self.assertIsNotNone(self.decide(*rows_))
         with open(os.path.join(self.coord, 'dashboard', 'dep-asks.json'), 'w') as f:
             json.dump([{'child': 'child-a', 'subject': '棚の段階数を増やすか'}], f, ensure_ascii=False)

@@ -163,6 +163,40 @@ def coord_ack(text):
     return bool(ACK_BODY.match(d['body']))
 
 
+# 担当の質問への返事だと示す行。send・relay の --re が、送る文の終わりに付ける (coord_relay_cmd)。届いた文だけでは、どの質問への返事かが分からない
+REPLY_LINE = '【この連絡は、あなたの質問への返事: {ids}】'
+REPLY_LINE_FOUND = re.compile(r'^' + re.escape(REPLY_LINE).replace(re.escape('{ids}'), r'([^】\n]+)') + r'\s*$', re.M)
+# 送信キューの文をまとめた 1 通の頭 (coord_common.outbox_body と同じ。片方を替えたらもう片方も替える)。
+# 担当の最新の質問への返信の形で届くが、その質問への返事とは限らない
+OUTBOX_HEAD = re.compile(r'^\s*窓口からです。作業中に届いた連絡 \d+ 件をまとめて送る')
+SUBJECT_ARG = re.compile(r'--subject[=\s]+("(?:[^"\\]|\\.)*"|\'[^\']*\')')
+
+
+def reply_line(ids):
+    return REPLY_LINE.format(ids=' '.join(ids))
+
+
+def answers_ask(text, ask_id, command):
+    """窓口から届いた文 text が、担当が最後に送った質問への返事か。返事と数えるのは、質問の id を書いた送り (send・relay の --re) と、
+    その質問への返信 (reply。件名が質問の件名と同じ) だけ。決まりの一斉連絡や別の件の連絡を返事と数えると、
+    質問を出して待っている担当を止まる前のフックが差し戻し、同じ質問を送り直させる"""
+    ids = [i for found in REPLY_LINE_FOUND.findall(str(text or '')) for i in found.split()]
+    if ids:
+        return ask_id in ids if ask_id else True  # 質問の id が会話の記録から読めなければ、返事とみなす
+    d = delivered(text)
+    if not d.get('is_reply') or OUTBOX_HEAD.search(d['body']):
+        return False
+    asked = SUBJECT_ARG.findall(str(command or ''))
+    if not asked or any(q[0] == '"' and re.search(r'(?<!\\)[$`]', q) for q in asked):
+        return True  # 質問の件名が読めない (変数で書いた・件名の無い送り方)。返信なら返事とみなす
+    return plain_subject(d.get('subject')) in [plain_subject(re.sub(r'\\(.)', r'\1', q[1:-1]) if q[0] == '"' else q[1:-1]) for q in asked]
+
+
+def plain_subject(text):
+    """件名から頭の Re: と余分な空白を外す"""
+    return ' '.join(re.sub(r'^\s*(?:Re:\s*)+', '', str(text or '')).split())
+
+
 def transcript_rows(lines):
     """会話記録の行を一般の形の行にする (インターフェース agent.transcript_row)。読めない行は飛ばす"""
     for line in lines:
@@ -173,8 +207,9 @@ def transcript_rows(lines):
 
 def transcript_tail(path, tail_bytes=TAIL_BYTES):
     """会話記録から {text: 最後の本文, role: 最後の発言, at: その時刻, asked: 最後に質問を送った時刻, heard: 最後に窓口から届いた時刻,
+    answered: その質問への返事が届いた時刻 (answers_ask。届いていなければ 0),
     background: まだ終わりの通知が来ていないバックグラウンドの作業の数, scheduled: 自分を再開させる予約を入れた時刻 (入れていれば)}。下位のエージェントの行は見ない"""
-    out = {'text': '', 'role': None, 'at': 0, 'asked': 0, 'heard': 0, 'heard_text': '', 'background': 0, 'heard_ids': []}
+    out = {'text': '', 'role': None, 'at': 0, 'asked': 0, 'answered': 0, 'heard': 0, 'heard_text': '', 'background': 0, 'heard_ids': []}
     try:
         with open(path, 'rb') as f:
             f.seek(max(0, os.path.getsize(path) - tail_bytes))
@@ -184,10 +219,14 @@ def transcript_tail(path, tail_bytes=TAIL_BYTES):
     started, launched, finished, latest = {}, {}, set(), 0
     sent, heard_mark = ask_sent(), from_coord()
     msg_id = runtime.pattern('message_id_written')
+    ask = {}  # 最後に送った質問 {call: 呼び出しの id, id: 質問の id (送った結果の文から), command}
     for row in transcript_rows(lines):
         finished.update(row['finished'])
         if row['at']:
             latest = max(latest, row['at'])
+        queued = row.get('queued') or ''  # 作業中に届いてツールの合間に入った文 (role は無い)。質問への返事かだけを見る
+        if ask and not row['side'] and heard_mark.search(queued) and not coord_ack(queued) and answers_ask(queued, ask['id'], ask['command']):
+            out['answered'] = row['at'] or out['asked']
         if row['side'] or row['meta'] or row['role'] is None:
             continue
         role, at = row['role'], row['at']
@@ -198,18 +237,23 @@ def transcript_tail(path, tail_bytes=TAIL_BYTES):
                     out['scheduled'] = at
                 if sent.search(b.get('command') or ''):
                     out['asked'] = at
+                    ask = {'call': b.get('id'), 'id': None, 'command': b.get('command')}
                 started[b.get('id')] = at
             if role == 'assistant' and b['type'] == 'text' and b['text'].strip():
                 out['text'] = b['text']
             if role == 'user' and b['type'] == 'result' and b.get('call_id') in started and b.get('background'):
                 # 裏に回った作業。呼び出しの引数でなく、結果の文で見る (アダプターが background を付ける)
                 launched[b['call_id']] = started[b['call_id']]
+            if role == 'user' and b['type'] == 'result' and ask and b.get('call_id') == ask['call'] and msg_id:
+                ask['id'] = (re.findall(msg_id, str(b.get('content') or '')) or [None])[-1]
             body = b['text'] if b['type'] == 'text' else ''
             if role == 'user' and heard_mark.search(body) and not coord_ack(body) and 'CHILD-WAKE' not in body:
                 # 再開させる通知は答えではないので、窓口から届いた文に数えない (数えると前の「待って」が消え、再開させ続ける)
                 out['heard'], out['heard_text'] = at, body
+                if ask and answers_ask(body, ask['id'], ask['command']):
+                    out['answered'] = at
             if role == 'user' and body and msg_id:
-                out['heard_ids'] += [i for i in re.findall(msg_id, body) if i not in out['heard_ids']]  # 届いた連絡の inbox の id (返事の宛先)
+                out['heard_ids'] += [i for i in re.findall(msg_id, REPLY_LINE_FOUND.sub('', body)) if i not in out['heard_ids']]  # 届いた連絡の inbox の id (返事の宛先)
     out['background'] = len([i for i, t in launched.items() if t >= latest - BACKGROUND_WINDOW_S and i not in finished])
     return out
 
@@ -394,7 +438,7 @@ def may_stop(state, answers, child, tail, open_asks=(), now_s=None):
     later = later_marks(child)
     if later:
         return 'later', f"本人の決定に後で (later) の記録があり、{later[0].get('when')} まで待つ ({later[0].get('id')})"
-    if (tail['asked'] and tail['asked'] > tail['heard']) or any(a.get('child') == child for a in open_asks or ()):
+    if (tail['asked'] and tail['asked'] > tail.get('answered', tail['heard'])) or any(a.get('child') == child for a in open_asks or ()):
         return 'asked', f'窓口へ出した {ask_kind()} がまだ返っていない'
     if tail['background']:
         # バックグラウンドの作業が動いている間は、本人待ちの決まりより先に見る。「commit と PR は本人の答えが出てから」は作り終えた後の段階の話

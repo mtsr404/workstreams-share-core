@@ -19,6 +19,7 @@ from fakes import FakeLayers  # noqa: E402
 import layers  # noqa: E402
 import coord  # noqa: E402
 import coord_common  # noqa: E402
+import coord_wake  # noqa: E402
 import sync_live  # noqa: E402
 import runtime  # noqa: E402
 
@@ -149,10 +150,11 @@ class Commands(unittest.TestCase):
     def test_send_re_marks_the_question(self):
         args = argparse.Namespace(child='child-a', file=None, text='凡例は左下に置く。続けてください', queue=False, about='other',
                                   owner_words=None, design_approved=None, point=None, points_of=None, re=['m-000000000001'])
-        with mock.patch.object(coord, 'deliver', return_value=0), mock.patch.object(coord, 'DASH', self.dash), \
+        with mock.patch.object(coord, 'deliver', return_value=0) as deliver, mock.patch.object(coord, 'DASH', self.dash), \
                 contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
             coord.send(args)
         self.assertEqual(coord_common.read_child_asks()['m-000000000001']['via'], 'send')
+        self.assertIn(coord_wake.reply_line(['m-000000000001']), deliver.call_args[0][2])  # 担当の側で、どの質問への返事かを見分ける行
         args.re = ['bad']
         with contextlib.redirect_stderr(io.StringIO()) as err, mock.patch.object(coord, 'deliver', return_value=0) as deliver, \
                 self.assertRaises(SystemExit):

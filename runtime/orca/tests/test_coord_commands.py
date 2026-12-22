@@ -17,6 +17,35 @@ impl = layers.impl('runtime')
 CFG = {'children': {'worker-j': 'sid'}, 'orca_app': 'orca-app', 'chat_send': '/x/orca-chat-send.mjs', 'orca_cli': 'orca', 'run_id': 'run-0003'}
 
 
+class SendBetweenSteps(unittest.TestCase):
+    """作業中の担当へ、実行中の tool call が終わった所で読ませる送り (orchestration send)"""
+    def send(self, stdout='{"ok":true}', code=0):
+        seen = {}
+
+        def run(argv, **kw):
+            seen['argv'] = argv
+            with open(argv[argv.index('--body-file') + 1], encoding='utf-8') as f:
+                seen['body'] = f.read()
+            return mock.Mock(stdout=stdout, stderr='', returncode=code)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(subprocess, 'run', side_effect=run):
+            seen['code'], _ = runtime.send_between_steps(CFG, 'sid', '余白は `8px`', subject='余白の答え', sender='sess:coord', tmp_dir=d)
+            self.assertEqual(os.listdir(d), [])  # 本文の一時ファイルは残さない
+        return seen
+
+    def test_goes_by_mail_that_wakes_and_does_not_interrupt(self):
+        got = self.send()
+        argv = got['argv']
+        self.assertEqual((got['code'], got['body'], argv[1:3]), (0, '余白は `8px`', ['orchestration', 'send']))
+        value = lambda k: argv[argv.index(k) + 1]  # noqa: E731
+        self.assertEqual((value('--to'), value('--type'), value('--subject'), value('--from'), value('--run')),
+                         (impl.session_handle('sid'), 'handoff', '余白の答え', 'sess:coord', 'run-0003'))
+        self.assertNotIn('--interrupt', argv)
+
+    def test_refusal_is_a_failure(self):
+        self.assertNotEqual(self.send('{"ok":false}')['code'], 0)
+        self.assertNotEqual(self.send('', 1)['code'], 0)
+
+
 class SendToSession(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()

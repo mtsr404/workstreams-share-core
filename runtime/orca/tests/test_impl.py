@@ -87,10 +87,17 @@ class Words(unittest.TestCase):
 
 class OpenUrlTab(unittest.TestCase):
     def test_moves_to_the_worktree_before_switching_the_tab(self):
-        import inspect
-        src = inspect.getsource(impl.open_url_view)
-        self.assertIn('moved = move_view_to_worktree(call, wt, sel)', src)
-        self.assertLess(src.index('move_view_to_worktree(call'), src.index("'tab', 'switch'"))
+        from unittest import mock
+        calls = []
+
+        def call(cfg, *args, timeout=60):
+            calls.append(args[:2])
+            page = {'browserPageId': 'page-a', 'result': '{"href": "file:///w/a.html", "title": "a", "text": "a"}'}
+            return {'ok': True, 'result': {**page, 'tab': page, 'tabs': []}}
+        with mock.patch.object(impl, 'json_call', side_effect=call), mock.patch.object(impl, 'screen_url', return_value=None), mock.patch.object(impl.time, 'sleep'):
+            res = impl.open_url_view({}, '/w', '/w/a.html', True)
+        self.assertEqual((res['ok'], res['moved']), (True, 'activate'))
+        self.assertLess(calls.index(('worktree', 'activate')), calls.index(('tab', 'switch')))
 
     def test_move_view_always_activates(self):
         calls = []

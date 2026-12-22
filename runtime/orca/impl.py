@@ -297,6 +297,9 @@ def view_problems(st, key):
     return out
 
 
+PRESSES = [0]  # 開くボタンの押下の通し番号。後から別の押下が来たら、前の押下は画面を取り合わない
+
+
 def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
     """本人の画面の wt の worktree に path を開いて前に出し、「正しい画面が、ログイン済みで、前に出ている」ことを読んでから ok を返す。
     url は今の版の開く先 (ローカルのファイルなら更新時刻を付けた file://)。
@@ -304,7 +307,13 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
     - ログインの要る開く先 (direct でない) は、押すたびに引き渡しのスクリプトを通す (タブの使い回し・Basic 認証の渡し直し・ログイン・
       エラーの画面と expect の確認はスクリプトが持つ)。path の「|opt=…」などの指定は URL ではないので、ここで goto・tab create に使わない。
     - ログインの要らない開く先は、生きているタブを今の版で開き直し、開き直せなければ作り直す。
-    - worktree を移し (activate)、タブを --focus で前に出し、tab current がそのタブになるまで出し直す。最後にタブの内容を読む"""
+    - worktree を移し (activate)、タブを --focus で前に出し、tab current がそのタブになるまで出し直す。最後にタブの内容を読む
+    - 本人を確認の間待たせないよう、内容の確認の前に前へ出す (引き渡しのスクリプトも確認の前に前へ出すので、worktree はその前に移す)。
+      内容が正しくないと分かったら、この押下で作ったタブを閉じて前のタブへ戻し、何が出なかったかを error で返す
+    - 一度前に出した後にタブが無くなった (閉じられた) 回と、後から別の開くボタンが押された回は、そこで終える。前に出し直し続けると、
+      見終えたページを「開かなかった」と返し、後の押下と画面を取り合う (timing の gone・newer に残す)"""
+    PRESSES[0] += 1
+    press = PRESSES[0]
     timing, t0 = {}, time.time()  # 段階ごとの秒 (開くボタンの記録に残し、遅い段階を後から分ける)
 
     def lap(name, since):
@@ -323,11 +332,24 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
         # 同じ URL のタブのうち、 worktree で選ばれているタブを先に、内容が読めるタブ (一覧にだけ残るタブは読めない)
         same = sorted((t for t in ts if key in (t.get('url') or '')), key=lambda t: not t.get('active'))
         return next((t for t in same if probe_view(call, t['browserPageId'], sel_of(t)) is not None), None)
+    def run_handoff():
+        """引き渡しのスクリプトを通す。通らなければ返す結果、通れば None"""
+        t = time.time()
+        try:
+            r = subprocess.run([handoff or layers.tool('handoff'), '--worktree', wt, path], capture_output=True, text=True, timeout=180)
+        except (OSError, subprocess.SubprocessError) as e:
+            return {'ok': False, 'error': f'引き渡しのスクリプトを動かせない ({type(e).__name__})', 'closed_empty': closed}
+        if ok_mark not in r.stdout:
+            lap('handoff', t)
+            return {'ok': False, 'error': (r.stdout + r.stderr)[-400:], 'closed_empty': closed, 'timing': timing}
+        return None
     key = path.split('|', 1)[0]  # 引き渡しの指定は URL に出ないので外して比べる
     plain = (url or (key if key.startswith('http') else 'file://' + key)).split('|', 1)[0]
     ok_mark = _all_words().get('handoff_ok')  # 引き渡しのスクリプトの終わりの合図 (レイヤーの値 handoff)。無ければスクリプトを使わず、タブを直に作る
-    closed, live = [], []
+    closed, live, prev = [], [], None
     for t in tabs():
+        if t.get('active'):
+            prev = t
         if key not in (t.get('url') or ''):
             continue
         if probe_view(call, t['browserPageId'], sel_of(t)) is None:
@@ -337,16 +359,18 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
             live.append(t)
     reload_error = None
     handed = bool(ok_mark and not direct)
+    made = not live  # この押下でタブを作るか (内容が正しくなければ閉じる)。前からあった同じ URL のタブは閉じない
     lap('before', t0)
+    moved = None
+    if handed:
+        tm = time.time()
+        moved = move_view_to_worktree(call, wt, f'path:{wt}')
+        lap('move', tm)
     t1 = time.time()
     if handed:
-        try:
-            r = subprocess.run([handoff or layers.tool('handoff'), '--worktree', wt, path], capture_output=True, text=True, timeout=180)
-        except (OSError, subprocess.SubprocessError) as e:
-            return {'ok': False, 'error': f'引き渡しのスクリプトを動かせない ({type(e).__name__})', 'closed_empty': closed}
-        if ok_mark not in r.stdout:
-            lap('handoff', t1)
-            return {'ok': False, 'error': (r.stdout + r.stderr)[-400:], 'closed_empty': closed, 'timing': timing}
+        bad = run_handoff()
+        if bad:
+            return bad
         now = [t for t in tabs() if t['browserPageId'] not in closed]
         # 開いた先が別のパスへ移る (ログインの後の送信先など) と URL では見つからない。スクリプトは開いたタブを前に出して終わる。
         # 同じ URL のタブが複数あれば、スクリプトが前に出したタブを先に、内容が読めるタブを選ぶ (渡している間に一覧にだけ残るタブに
@@ -369,15 +393,19 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
             if not page:
                 return {'ok': False, 'error': 'タブを作れなかった' + (f' (前のタブも開き直せなかった: {reload_error})' if reload_error else ''), 'closed_empty': closed}
             hit, how = {'browserPageId': page, 'url': plain}, 'recreated' if reload_error or closed else 'direct'
+            made = True
     lap('handoff' if handed else 'tab', t1)
     t2 = time.time()
     page, sel = hit['browserPageId'], sel_of(hit)
-    moved = move_view_to_worktree(call, wt, sel)
-    st = probe_view(call, page, sel)
-    href = (st or {}).get('href') or hit.get('url')
+    moved = moved or move_view_to_worktree(call, wt, sel)
+    st, href = None, hit.get('url')
     front, r, seen, refound, remade = False, {}, None, False, False
+    ended = None  # 前に出した後に終えた訳 (gone: タブが閉じられた / newer: 後から別の押下が来た)
     for i in range(FRONT_TRIES):
         if i:
+            if 'shown' in timing and PRESSES[0] != press:
+                ended = 'newer'
+                break
             time.sleep(FRONT_WAIT_S)
             if i > 1:
                 move_view_to_worktree(call, wt, sel)  # worktree の切り替えが前のタブに戻したとき、もう一度移してから出す
@@ -386,6 +414,16 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
             # worktree を前に移すと、タブが別の id で出し直されたり消えたりする (作ったばかりのタブでも、引き渡しの後のタブでも)。
             # 同じ URL の読めるタブを探し直し、無ければログインの要らない開く先だけ、移した後に 1 回作り直す
             again = readable_same(tabs())
+            if not again and handed and 'shown' in timing:
+                ended = 'gone'
+                break
+            if not again and handed and not remade:
+                # まだ一度も前に出していないのに消えた。引き渡しをもう 1 回通して、開いたタブを使う
+                remade = True
+                bad = run_handoff()
+                if bad:
+                    return bad
+                again = readable_same(tabs())
             if not again and not handed and not remade:
                 remade = True
                 p2 = (call('tab', 'create', '--worktree', f'path:{wt}', '--url', plain).get('result') or {}).get('browserPageId')
@@ -393,6 +431,8 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
             if again:
                 page, sel, refound = again['browserPageId'], sel_of(again), True
                 r = call('tab', 'switch', '--page', page, '--worktree', sel, '--focus')
+        if r.get('ok') and 'shown' not in timing:
+            timing['shown'] = round(time.time() - t0, 1)  # 押してから最初に前へ出し終えるまで (引き渡しの回は、スクリプトの記録の shown の方が早い)
         cur = ((call('tab', 'current', '--worktree', sel).get('result') or {}).get('tab') or {})
         if r.get('ok') and cur.get('browserPageId') not in (None, page):
             # Orca の選んだタブが別なら、画面も出ていない。画面の URL 欄の読み取り (3〜5 秒) を省いて出し直す
@@ -403,18 +443,31 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
         lap('screen', t3)
         # タブの URL は出すたびに読み直す。ループの前に 1 回だけ読むと、その後にページが自分で URL を変えた回 (閉じたパネルの指定を URL から外す等) に、
         # 正しいタブが前に出ていても画面の URL と食い違って外れ続ける (「タブが前に出ていない」と出るのに、画面には同じページが出ている)
-        href = (probe_view(call, page, sel) or {}).get('href') or href
+        st = probe_view(call, page, sel) or st
+        href = (st or {}).get('href') or href
         # 画面の URL 欄を読めたらそれで決める。読めなければ Orca の選んだタブで決める (その時は front_seen が None)
         front = bool(r.get('ok')) and (same_page(seen, href) if seen else cur.get('browserPageId') == page)
         if front:
             break
-    st = probe_view(call, page, sel) or st
     lap('front', t2)
+    if ended:
+        # 引き渡しの回は内容をスクリプトが見ている。直に開いた回は、読めていた内容で決める
+        timing[ended] = timing['total'] = round(time.time() - t0, 1)
+        problems = view_problems(st, key) if st else []
+        return {'ok': not problems, 'how': how, 'url': (st or {}).get('href') or hit.get('url'), 'error': ' / '.join(problems) or None,
+                'moved': moved, 'sel': sel, 'reload_error': reload_error, 'closed_empty': closed, 'front': False, 'front_seen': seen,
+                'title': (st or {}).get('title'), 'refound': refound, 'timing': timing}
+    st = probe_view(call, page, sel) or st
     timing['total'] = round(time.time() - t0, 1)
     problems = ([] if r.get('ok') else [f"前に出せない ({r.get('error')})"])
     if r.get('ok') and not front:
         problems.append('タブが前に出ていない' + (f' (画面に出ているのは {seen})' if seen else ''))
-    problems += view_problems(st, key)
+    wrong = view_problems(st, key)
+    if wrong and made and call('tab', 'close', '--page', page, '--worktree', sel).get('ok'):
+        wrong.append('前に出したタブは閉じた')
+        if prev:
+            call('tab', 'switch', '--page', prev['browserPageId'], '--worktree', sel_of(prev))
+    problems += wrong
     return {'ok': not problems, 'how': how, 'url': (st or {}).get('href') or hit.get('url'), 'error': ' / '.join(problems) or None,
             'moved': moved, 'sel': sel, 'reload_error': reload_error, 'closed_empty': closed, 'front': front, 'front_seen': seen,
             'title': (st or {}).get('title'), 'refound': refound, 'timing': timing}
@@ -514,6 +567,30 @@ def send_to_session(cfg, sid, body, queue=True, tmp_dir=None):
     finally:
         os.unlink(body_file)
     return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def send_between_steps(cfg, sid, body, subject='', sender=None, tmp_dir=None):
+    """orchestration send --type handoff で送る。Orca は、作業中の担当に実行中の tool call が終わった直後に渡す (chat-send --queue はターンの終わり)。
+    status でなく handoff にするのは、送る間に手が空いた担当も起こすため (status は起こさない)。
+    別の機械の担当は、ふつうの送りがもう orchestration send (dispatch 宛て) なので同じ送りを使う。成否は終わりの値と --json の答えの ok で決める"""
+    r = _remote(cfg, sid)
+    if r:
+        return remote_send(cfg, r, body, tmp_dir=tmp_dir)
+    import tempfile
+    fd, body_file = tempfile.mkstemp(prefix='coord-send-', suffix='.txt', dir=tmp_dir)
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        f.write(body)
+    try:
+        run_id = str((cfg or {}).get('run_id') or '')
+        code, out, err = _run([cli(cfg), 'orchestration', 'send', '--to', session_handle(sid), '--type', 'handoff', '--subject', subject or '窓口からの連絡',
+                               '--body-file', body_file] + (['--run', run_id] if run_id else []) + (['--from', sender] if sender else []) + ['--json'], timeout=120)
+    finally:
+        os.unlink(body_file)
+    try:
+        ok = code == 0 and json.loads(out).get('ok') is True
+    except (ValueError, AttributeError):
+        ok = False
+    return (0 if ok else (code or 1)), (out + err).strip()
 
 
 def send_command(cfg, sid, command, timeout=30):

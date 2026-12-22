@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
             p = mock.patch.object(coord.coord_common, name, return_value=[])
             p.start()
             self.addCleanup(p.stop)
-        p = mock.patch.object(coord, 'deliver', side_effect=lambda child, f, text, q: self.sent.append((child, text)) or 0)
+        p = mock.patch.object(coord, 'deliver', side_effect=lambda child, f, text, q, **kw: self.sent.append((child, text)) or 0)
         p.start()
         self.addCleanup(p.stop)
         p = mock.patch.object(coord, 'die', side_effect=lambda msg: (_ for _ in ()).throw(SystemExit(msg)))

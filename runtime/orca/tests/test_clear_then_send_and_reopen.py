@@ -223,6 +223,28 @@ class Reopen(unittest.TestCase):
             res = impl.open_url_view({}, '/data-a', '/data-a/summary-a.html', True, url=self.URL)
         self.assertEqual((res['ok'], res['front'], len(reads)), (True, True, 1))
 
+    def test_new_tab_comes_front_before_its_contents_are_read(self):
+        # 本人から見える時刻を早めるため、作ったタブは内容の確認の前に前へ出す
+        res = self.run_open([])
+        read = next(i for i, c in enumerate(self.orca.calls) if c[0] == 'eval')
+        self.assertTrue(res['ok'])
+        self.assertLess(self.orca.calls.index(self.orca.opened('switch')[0]), read)
+        self.assertIn('shown', res['timing'])
+
+    def test_wrong_page_made_by_this_press_is_closed_and_the_old_tab_comes_back(self):
+        res = self.run_open([{'browserPageId': 'page-b', 'url': 'file:///other', 'active': True}],
+                            pages={'file:///data-a/summary-a.html': {'title': '401 Unauthorized'}})
+        self.assertFalse(res['ok'])
+        self.assertIn('401', res['error'])
+        self.assertIn('閉じた', res['error'])
+        self.assertEqual((list(self.orca.tabs), self.orca.active), (['page-b'], 'page-b'))
+
+    def test_wrong_page_in_a_tab_that_was_already_open_is_not_closed(self):
+        res = self.run_open([{'browserPageId': 'page-a', 'url': 'file:///data-a/summary-a.html'}],
+                            pages={'file:///data-a/summary-a.html': {'title': '401 Unauthorized'}})
+        self.assertFalse(res['ok'])
+        self.assertIn('page-a', self.orca.tabs)
+
     def test_seconds_of_each_stage_are_returned(self):
         # 開くボタンの記録 (open-log) に段階ごとの秒を残し、どこが遅いかを後から分ける
         res = self.run_open([{'browserPageId': 'page-a', 'url': 'file:///data-a/summary-a.html'}])
@@ -287,6 +309,77 @@ class ReopenWithLogin(unittest.TestCase):
         self.assertEqual(self.runs, [['/opt/handoff-a', '--worktree', '/data-a', self.TARGET]] * 3)
         self.assertFalse(self.orca.opened('goto') or self.orca.opened('create'))
         self.assertFalse(any('|opt=' in a for c in self.orca.calls for a in c))
+
+    def test_worktree_comes_front_before_the_handoff(self):
+        # スクリプトは内容の確認の前にタブを前に出すので、worktree を先に移しておかないと本人から見えない
+        moved = []
+
+        def handoff_run(argv, **kw):
+            moved.extend(c for c in self.orca.calls if c[:2] == ('worktree', 'activate'))
+            self.orca.tabs['page-a'] = {'url': self.URL, 'live': True}
+            self.orca.active = 'page-a'
+            return mock.Mock(stdout='HANDOFF_OK tabs=1', stderr='')
+        self.orca = FakeOrca()
+        with mock.patch.object(impl, 'json_call', side_effect=self.orca), mock.patch.object(impl.subprocess, 'run', side_effect=handoff_run), \
+                mock.patch.object(impl.time, 'sleep'), mock.patch.object(impl, 'screen_url', side_effect=self.orca.screen):
+            res = impl.open_url_view({}, '/data-a', self.TARGET, False, handoff='/opt/handoff-a', url=self.URL)
+        self.assertTrue(res['ok'])
+        self.assertEqual(len(moved), 1)
+        self.assertEqual(sum(c[:2] == ('worktree', 'activate') for c in self.orca.calls), 1)
+
+    def run_with(self, orca, screen=None):
+        self.orca = orca
+
+        def handoff_run(argv, **kw):
+            self.runs.append(argv)
+            orca.tabs[f'page-{len(self.runs)}'] = {'url': self.URL, 'live': True}
+            orca.active = f'page-{len(self.runs)}'
+            if getattr(orca, 'lose_first', False) and len(self.runs) == 1:
+                del orca.tabs['page-1']  # 渡した直後に消えた
+            return mock.Mock(stdout='HANDOFF_OK tabs=1', stderr='')
+        with mock.patch.object(impl, 'json_call', side_effect=orca), mock.patch.object(impl.subprocess, 'run', side_effect=handoff_run), \
+                mock.patch.object(impl.time, 'sleep'), mock.patch.object(impl, 'screen_url', side_effect=screen or orca.screen):
+            return impl.open_url_view({}, '/data-a', self.TARGET, False, handoff='/opt/handoff-a', url=self.URL)
+
+    def test_tab_closed_after_it_was_shown_is_not_a_failure(self):
+        # 前に出したページが確認の間に閉じられた。前は出し直し続けて「開かなかった」と返していた
+        orca = FakeOrca([{'browserPageId': 'page-b', 'url': 'https://other.example.test/', 'active': True}])
+
+        def owner_closes(cfg):
+            orca.tabs.pop('page-1', None)
+            orca.active = 'page-b'
+            return 'https://other.example.test/'
+        res = self.run_with(orca, owner_closes)
+        self.assertEqual((res['ok'], res['error']), (True, None))
+        self.assertIn('gone', res['timing'])
+        self.assertEqual(len(self.runs), 1)  # 閉じられたページを開き直さない
+        self.assertEqual(sum(c[:2] == ('worktree', 'activate') for c in orca.calls), 1)
+
+    def test_a_newer_press_is_not_fought_over_the_screen(self):
+        orca = FakeOrca([{'browserPageId': 'page-b', 'url': 'https://other.example.test/'}])
+
+        def newer(cfg):
+            impl.PRESSES[0] += 1
+            return 'https://other.example.test/'
+        res = self.run_with(orca, newer)
+        self.assertEqual((res['ok'], res['error']), (True, None))
+        self.assertIn('newer', res['timing'])
+        self.assertEqual(len(orca.opened('switch')), 1)
+
+    def test_tab_lost_before_it_was_shown_goes_through_the_handoff_again(self):
+        orca = FakeOrca([{'browserPageId': 'page-b', 'url': 'https://other.example.test/', 'active': True}])
+        orca.lose_first = True
+        orig_list = orca.__call__
+
+        def call(cfg, *args, timeout=60):
+            out = orig_list(cfg, *args, timeout=timeout)
+            if args[:2] == ('tab', 'list') and len(self.runs) == 1 and not getattr(orca, 'stale_listed', False):
+                orca.stale_listed = True
+                out['result']['tabs'].append({'browserPageId': 'page-1', 'url': 'https://moved.example.test/', 'active': True})
+            return out
+        res = self.run_with(type('Lost', (), {'__call__': staticmethod(call), 'tabs': orca.tabs, 'lose_first': True, 'screen': orca.screen,
+                                              '__setattr__': lambda s, k, v: setattr(orca, k, v)})())
+        self.assertEqual((res['ok'], res['error'], len(self.runs)), (True, None, 2))
 
     def test_symptom2_unreachable_tab_is_closed_before_the_handoff(self):
         # スクリプトは同じ URL のタブを使い回すので、届かないタブは渡す前に閉じる

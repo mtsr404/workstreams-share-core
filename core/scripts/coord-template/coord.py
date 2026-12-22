@@ -2184,7 +2184,7 @@ def main():
     x.add_argument('--owner-words', help='本人の言葉の原文。--text / --file は窓口の補足になり、欄を分けて送る')
     x.add_argument('--added', help='--owner-words と一緒に: 本人が言っていない、窓口が足した作業とその理由')
     x.add_argument('--answer', type=int, action='append', help=f'本人の答えを渡す文のとき: answers の番号。relay と同じく relayed_at と{layers.child_word()}の決定のタスクを付ける')
-    x.add_argument('--re', action='append', help=f"この連絡で片付ける{layers.child_word()}の{coord_common.spaced(runtime.word('ask_kind'))}の id ({runtime.word('message_id')})。CHILD-ASK-DUE で鳴らなくなる")
+    x.add_argument('--re', action='append', help=f"この連絡で片付ける{layers.child_word()}の{coord_common.spaced(runtime.word('ask_kind'))}の id ({runtime.word('message_id')})。CHILD-ASK-DUE で鳴らなくなり、文の終わりに質問への返事だと示す行が付く (無いと担当の止まる前のフックが返事と数えない)")
     x.add_argument('--area', help=f'新しい件を送るとき: その{layers.child_word()}の担当の範囲 (config の child_areas) のどれに当たるか')
     x.add_argument('--off-area', help=f'新しい件が{layers.child_word()}の担当の範囲の外のとき: 理由 (手が空いている以外)。off-area.jsonl に残る')
     x.add_argument('--note-checked', help='補足の確認の指摘が当たらないときの理由 (note-checks.jsonl に残る)')

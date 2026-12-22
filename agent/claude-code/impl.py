@@ -601,7 +601,15 @@ def transcript_row(line):
             blocks = [{'type': 'text', 'text': content if isinstance(content, str) else ''}]
     return {'id': row.get('uuid'), 'at': _row_time(row.get('timestamp')) if row.get('timestamp') else 0, 'role': role,
             'side': bool(row.get('isSidechain')), 'meta': bool(row.get('isMeta')), 'summary': bool(row.get('isCompactSummary')),
-            'blocks': blocks, 'finished': finished}
+            'blocks': blocks, 'finished': finished, 'queued': _queued_text(row.get('attachment'))}
+
+
+def _queued_text(attachment):
+    """作業中に届き、ツールの合間に会話へ入った文 (添付 queued_command)。無ければ空"""
+    if not isinstance(attachment, dict) or attachment.get('type') != 'queued_command':
+        return ''
+    prompt = attachment.get('prompt')
+    return prompt if isinstance(prompt, str) else ''.join(str(b.get('text') or '') for b in prompt or [] if isinstance(b, dict))
 
 
 def transcript_files(worktree_name, roots=None):

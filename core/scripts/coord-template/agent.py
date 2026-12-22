@@ -288,6 +288,7 @@ def transcript_row(line):
               {'type': 'result', 'call_id': 呼び出しの id, 'content': 結果の文, 'background': 呼び出しが裏に回ったと告げる結果か}・
               {'type': 'other'}。内容が 1 つの文だけの行は [{'type': 'text', 'text': その文}]
       finished: この行が「終わった」と告げる、裏に回った呼び出しの id の list
+      queued: 作業中に届き、ツールの合間に会話へ入った文 (role が None の行に付く。無ければ '' か欄が無い)
     アダプターが無ければ None (記録は読めない)"""
     fn = _fn('transcript_row')
     return fn(line) if fn else None

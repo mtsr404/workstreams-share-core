@@ -81,7 +81,7 @@ class SendAddsFacts(unittest.TestCase):
                     json.dump(obj, f)
             patches = [mock.patch.object(coord, k, v) for k, v in paths.items()] + [
                 mock.patch.object(coord, 'load_config', return_value={'children': {'worker-e': 'sid'}}),
-                mock.patch.object(coord, 'deliver', side_effect=lambda c, f, t, interrupt=False: sent.append(t) or 0),
+                mock.patch.object(coord, 'deliver', side_effect=lambda c, f, t, interrupt=False, **kw: sent.append(t) or 0),
                 mock.patch.object(cc, 'pr_state', side_effect=lambda n: PRS.get(n))]
             with contextlib.ExitStack() as st:
                 for p in patches:

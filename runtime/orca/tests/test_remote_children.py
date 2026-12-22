@@ -114,6 +114,14 @@ class RemoteRouting(unittest.TestCase):
         self.assertEqual(orca.bodies, ['窓口からです。\n手順 2 を進めてください'])
         self.assertFalse(any('orca-chat-send.mjs' in ' '.join(c) for c in orca.calls))
 
+    def test_send_between_steps_also_goes_to_the_dispatch(self):
+        orca = FakeOrca().patch(self)
+        code, _ = runtime.send_between_steps(CFG, TERM, '窓口からです。\n角を丸める', subject='角の答え', tmp_dir=tempfile.gettempdir())
+        self.assertEqual(code, 0)
+        argv = orca.made(['orchestration', 'send'])[0]
+        self.assertEqual(argv[argv.index('--to') + 1], f'dispatch:{DISPATCH}')
+        self.assertNotIn('--interrupt', argv)
+
     def test_send_follows_the_newest_dispatch_of_the_child(self):
         orca = FakeOrca().patch(self)
         orca.newest = 'ctx_followup0001'  # worker_done の後の送りで Orca が作った続きの仕事
