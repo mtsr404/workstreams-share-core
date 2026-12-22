@@ -2173,6 +2173,9 @@ def main():
         x.add_argument('--day', help='夜の回の日付 YYYY-MM-DD (既定は今日)'); x.set_defaults(fn=night)
 
     x = sub.add_parser('broadcast'); g = x.add_mutually_exclusive_group(required=True); g.add_argument('--file'); g.add_argument('--text')
+    g.add_argument('--list', action='store_true', help='配り終えていない決まりの id と、まだ添えていない担当を出す')
+    g.add_argument('--withdraw', metavar='ID', help='配った決まりを取り下げる (--why が要る)。まだ添えていない担当には届かない')
+    x.add_argument('--why', help='--withdraw の理由')
     x.add_argument('--to', nargs='+', help=f'送る{layers.child_word()}を絞る (既定は動いている{layers.child_word()}全部)')
     x.add_argument('--urgent', help=f'今すぐ作業中の{layers.child_word()}へ送るときの理由。既定は次の連絡に添える')
     x.add_argument('--area', nargs='+', help=f'この領域の{layers.child_word()}だけに配る (config の child_areas)')

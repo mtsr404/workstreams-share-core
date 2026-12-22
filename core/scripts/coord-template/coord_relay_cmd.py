@@ -182,7 +182,47 @@ def broadcast_targets(state, live, config):
         {k for k, v in live.items() if v.get('working')}
 
 
+def list_rules(state):
+    """配り終えていない決まりの一覧の文 (id・配った時刻・まだ添えていない担当・頭の 1 行)"""
+    out = []
+    for r in state.get('pending_rules') or []:
+        left = [c for c in r.get('targets') or [] if c not in (r.get('delivered') or [])]
+        head = next((ln.strip() for ln in str(r.get('text') or '').splitlines() if ln.strip()), '')
+        out.append(f"{r.get('id')}  {r.get('at')}  まだ {len(left)} 人 / {len(r.get('targets') or [])} 人{' (' + ', '.join(left) + ')' if left else ''}\n  {head[:100]}")
+    return '\n'.join(out) or '配り終えていない決まりは無い'
+
+
+def withdraw_rule(state, rule_id, why, now):
+    """決まりを取り下げ、理由と時刻を付けて rules_done へ移す (宛先と届いた担当はそのまま残す)。返す: 移した決まり。無ければ None"""
+    rules = state.get('pending_rules') or []
+    hit = next((r for r in rules if r.get('id') == rule_id), None)
+    if hit:
+        state['pending_rules'] = [r for r in rules if r is not hit]
+        state.setdefault('rules_done', []).append({**hit, 'closed_at': now, 'withdrawn': why})
+    return hit
+
+
+def withdraw(rule_id, why):
+    if not why:
+        _coord.die('--withdraw には、取り下げる理由を --why に書く')
+    with _coord.StateEdit() as s:
+        hit = withdraw_rule(s, rule_id, why, _coord.NOW())
+        listed = list_rules(s)
+    if not hit:
+        _coord.die(f'{rule_id} は配り終えていない決まりに無い (全員に届いて片付いた物は取り下げられない)。今ある物:\n{listed}')
+    got = hit.get('delivered') or []
+    print(f"{rule_id} を取り下げた。まだ添えていなかった {len([c for c in hit.get('targets') or [] if c not in got])} 人には届かない")
+    if got:
+        print(f"もう届いた {len(got)} 人 ({', '.join(got)}) は、取り下げを知らない。守られると困る決まりなら、訂正を broadcast --to で配る")
+
+
 def broadcast(a):
+    if getattr(a, 'list', False):
+        print(list_rules(_coord.read_json(_coord.STATE, {})))
+        return
+    if getattr(a, 'withdraw', None):
+        withdraw(a.withdraw, (getattr(a, 'why', None) or '').strip())
+        return
     text = a.text if a.text is not None else open(a.file, encoding='utf-8').read()
     errors = secret_errors(text)
     if errors:
