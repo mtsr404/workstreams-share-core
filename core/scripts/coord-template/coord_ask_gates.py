@@ -269,12 +269,23 @@ def _picked(answer):
 
 
 def _forget_turn(pr):
-    """承認を取り直す PR は、番が来たという前の通知を無かったことにする (新しい答えの後にもう一度通知する)"""
+    """承認を取り直す PR と順番を下げた PR は、番が来たという前の通知を無かったことにする (また番が来たらもう一度通知する)。
+    通知の名前は turn_notice が決めるので、PR の番号とチケットの id の両方を消す"""
     path = _path(TURN_TOLD)
+    names = {f'turn:{pr}', f'pr:{pr}', *approval_items(pr, read_json(STATE, {}))}
     with file_lock(path):
         told = read_json(path, {})
-        if told.pop(f'turn:{pr}', None):
-            write_json_atomic(path, told)
+        if names & set(told):
+            write_json_atomic(path, {k: v for k, v in told.items() if k not in names})
+
+
+def _lowered(old, new):
+    """並べ直して、前に別の済んでいない PR が入った PR の番号"""
+    def before(rows):
+        left = [pr_number(r['pr']) for r in rows if r.get('state') != 'done']
+        return {p: set(left[:i]) for i, p in enumerate(left)}
+    was = before(old)
+    return [p for p, ahead_now in before(new).items() if p in was and ahead_now - was[p]]
 
 
 def set_order(prs=(), pr=None, state=None, note=None):
@@ -287,7 +298,10 @@ def set_order(prs=(), pr=None, state=None, note=None):
             want = [pr_number(p) for p in prs]
             if not all(want) or len(set(want)) != len(want):
                 raise ValueError('PR は番号で、重ならないように並べる')
-            rows = [old.get(p) or {'pr': p, 'state': 'wait'} for p in want]
+            new = [old.get(p) or {'pr': p, 'state': 'wait'} for p in want]
+            for p in _lowered(rows, new):
+                _forget_turn(p)
+            rows = new
         if pr:
             row = next((r for r in rows if pr_number(r['pr']) == pr_number(pr)), None)
             if not row:

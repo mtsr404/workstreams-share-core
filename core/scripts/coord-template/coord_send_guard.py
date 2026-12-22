@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import time
 
@@ -964,18 +965,57 @@ def without_heredocs(command):
     return HEREDOC.sub(lambda m: m.group(0) if RUNS_BODY.search(m.group(1) + m.group(4)) else m.group(1) + m.group(4), command)
 
 
-def merge_order_refusal(command, session_id, find, is_merged=None):
+def merge_targets(command, patterns, unclear, repo=None, cwd=None, run=subprocess.run):
+    """PR を入れるコマンドの (PR の番号か組の並び, 番号を読めない書き方があるか)。1 つの呼び出しに並んだ物を全部見る。
+    順番の表のリポジトリ (repo: 値 ordered_merge_repo) でない PR は数えない。コマンドに書いたリポジトリ、無ければ cwd の origin で決め、
+    どちらでも決まらないとき (変数・途中で場所が変わる・origin を読めない) は数える。別の PC のフックにもこの関数を写すので、ほかの関数を呼ばない"""
+    repo, here = repo or {}, []
+
+    def other(name):
+        return bool(name) and name.lower() != str(repo.get('name') or '').lower()
+
+    def elsewhere():
+        if not here:
+            here.append(False)
+            if cwd and not re.search(r'\b(?:cd|pushd|popd)\b|\s-C\s|[A-Z]_REPO=', command):
+                try:
+                    url = run(['git', '-C', cwd, 'remote', 'get-url', 'origin'], capture_output=True, text=True, timeout=5).stdout or ''
+                except (OSError, subprocess.SubprocessError):
+                    url = ''
+                m = re.search(repo['origin'], url.strip())
+                here[0] = other(m.group(1) if m else '')
+        return here[0]
+
+    def ours(m):
+        if not repo:
+            return True
+        text = command[m.start():m.end() + re.search(r'[\n;&|]|\Z', command[m.end():]).start()]
+        names = [n for p in repo['written'] for n in re.findall(p, text)]
+        if names or re.search(repo['mark'], text):
+            return not names or not all(other(n) for n in names)
+        return not elsewhere()
+    found = [m.group(1) for p in patterns for m in re.finditer(p, command, re.M) if ours(m)]
+    return list(dict.fromkeys(found)), any(ours(m) for p in unclear for m in re.finditer(p, command, re.M))
+
+
+UNCLEAR_MERGE = 'どの PR を入れるコマンドか読めないので、順番を見られない。PR の番号を変数でなく数字で、1 行に書いて流し直す'
+
+
+def merge_order_refusal(command, session_id, find, is_merged=None, cwd=None):
     """担当が、順番の表 (窓口の coord.py merge-order) で自分の番の来ていない PR を入れるコマンド (レイヤーの値 ordered_merge_commands。
-    最初の括弧が PR の番号) を止める。マージのスクリプトは順番の表を見ないので、順番はここで守る"""
+    最初の括弧が PR の番号) と、番号の読めない書き方 (値 ordered_merge_unclear) を止める。マージのスクリプトは順番の表を見ないので、順番はここで守る"""
     if sends_to_people(command):
         return None
     command = without_heredocs(command or '')
-    pr = next((m.group(1) for p in layer_patterns('ordered_merge_commands') for m in [re.search(p, command, re.M)] if m), None)
-    found = find(session_id) if pr and session_id else None
+    prs, unclear = merge_targets(command, layer_patterns('ordered_merge_commands'), layer_patterns('ordered_merge_unclear'),
+                                 layers.value('ordered_merge_repo'), cwd)
+    found = find(session_id) if (prs or unclear) and session_id else None
     if not found:
         return None
+    if unclear:
+        return UNCLEAR_MERGE
     import coord_ask_gates
-    return coord_ask_gates.turn_refusal(pr, os.path.join(found[0], 'dashboard'), is_merged)
+    return next((why for why in (coord_ask_gates.turn_refusal(pr, os.path.join(found[0], 'dashboard'), is_merged) for pr in prs) if why), None)
 
 
 # ---- 窓口の画面と一覧 ----
@@ -1066,7 +1106,7 @@ def before_run(command, session_id, cwd=None, transcript_path=None):
                   or worktree_create_refusal(command, session_id) or workspace_placement_refusal(command, session_id, cwd)
                   or empty_body_file_refusal(command, cwd)
                   or parallel_launch_refusal(command, cwd)
-                  or merge_order_refusal(command, session_id, find_child)
+                  or merge_order_refusal(command, session_id, find_child, cwd=cwd)
                   or denial_misread_refusal(command, transcript_path, session_id, find_child))
     except Exception:  # noqa: BLE001  確認できなければ止めない
         reason = None

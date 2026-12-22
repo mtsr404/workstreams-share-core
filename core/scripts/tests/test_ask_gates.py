@@ -169,6 +169,25 @@ class Order(Base):
             self.assertEqual(self.turn(old, [yes('a'), yes('b')]), ['b'])  # 前の答えでは 11 に戻らない
             self.assertEqual(self.turn({'questions': [*old['questions'], item('a2', '11')]}, [yes('a'), yes('b'), yes('a2', '2015-04-15')]), ['a2'])
 
+    def test_pr_moved_down_is_told_again_when_its_turn_comes_back(self):
+        """落ちて順番を下げた PR に、2 回目の通知が出なかった"""
+        ledger = {'a': [{'id': f'P-{pr}', 'pr': f'#{pr}', 'mover': {'kind': 'child', 'name': 'child-a'}} for pr in ('11', '12', '13')]}
+        p = mock.patch.object(g, 'STATE', os.path.join(self.dir, 'state.json'))
+        p.start()
+        self.addCleanup(p.stop)
+        for state, name in (({'ledger': ledger}, 'pr:11'), ({'ledger': ledger, 'questions': [{'id': 'a', 'pr': '11', 'approval': 'print'}]}, 'a')):
+            g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {})
+            g.write_json_atomic(g.STATE, state)
+            answers = [{'question_id': 'a', 'choices': ['刷る']}]
+            g.set_order(['11', '12', '13'])
+            self.assertEqual(self.turn(state, answers), [name])
+            g.set_order(['11', '13', '12'])  # 後ろだけを並べ直しても、もう一度は送らない
+            self.assertEqual(self.turn(state, answers), [])
+            g.set_order(['12', '11', '13'])
+            self.assertEqual(self.turn(state, answers), ['pr:12'])
+            self.assertTrue(g.turn_refusal('11', self.dir, lambda p: False))
+            self.assertEqual(self.turn(state, answers, merged=['12']), [name])
+
     def test_a_turn_taken_back_while_sending_is_not_restored(self):
         g.set_order(['11', '12'])
         g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {'turn:12': '前'})
