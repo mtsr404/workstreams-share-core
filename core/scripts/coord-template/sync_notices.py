@@ -1041,6 +1041,7 @@ def wake_children(config, state, live_children, asks, now_s, send=None, notify=N
     本人が「やめる」と決めた後に止めた担当は再開させず、カードの閉じ忘れを窓口へ 1 行で上げる。
     1 つの worktree に並行のセッションがあり、最後に話したもの以外が 30 分以上止まっていれば、再開させず窓口へ 1 行で上げる (PARALLEL-SESSION)。
     worktree の形の崩れ (既定のブランチ (main_branches) やマージ済みのブランチのまま手が空いている・孫の worktree ・セッションが 2 つ以上。製品の流れに固有の崩れはレイヤーの登録 WORKSPACE_SHAPE_CHECKS) も 1 行で上げる (WORKSPACE-SHAPE)。
+    マージ済みのブランチのままだけは、残りの仕事のある担当へ直接送り、2 時間たっても直らないときに上げる。
     再開させたこと・上げたことは events に child_wake で残す。返す: (再開させた担当, 上げた担当)"""
     send = send or _sync_live.send_to_child
     notify = notify or _sync_live.notify_coordinator
@@ -1069,7 +1070,12 @@ def wake_children(config, state, live_children, asks, now_s, send=None, notify=N
     except Exception as e:  # noqa: BLE001  送れなくても再開させる・形の監視は止めない
         print('compact error', e, flush=True)
     closed = {c.get('key') for c in (state or {}).get('children') or [] if c.get('phase') == 'done'}
-    for child, problems in (coord_wake.shape_due(config, ps, now_s, seen, idle, closed=closed) if ps is not None else []):
+    direct = []
+    shapes = coord_wake.shape_due(config, ps, now_s, seen, idle, closed=closed, has_work=coord_common.has_work(state or {}), direct=direct) if ps is not None else []
+    for child, text in direct:
+        ok = send(child, 'WORKSPACE-SHAPE', text)
+        coord_events.add('child_wake', now_s=now_s, child=child, verdict='shape_direct', reason='マージ済みのブランチのまま', sent=bool(ok))
+    for child, problems in shapes:
         notify(f'WORKSPACE-SHAPE {child}', f"{child} の worktree の形が崩れている: {'・'.join(problems)}。直す (ブランチを {coord_common.layer_value('BASE_BRANCH', None) or '作業の元のブランチ'} から切り直す・孫の worktree は窓口の子にする・セッションを 1 つにまとめる)")
         coord_events.add('child_wake', now_s=now_s, child=child, verdict='shape', reason='・'.join(problems))
     for child, sid, minutes in coord_wake.parallel_due(config, now_s, seen, agents=agents):

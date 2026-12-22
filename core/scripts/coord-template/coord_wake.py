@@ -756,7 +756,10 @@ def parallel_due(config, now_s, seen, paths_of=None, agents=None):
 
 # ---- 担当の worktree の形 ----
 # マージ済みのブランチ・main・master のブランチのまま手が空く (製品の流れの崩れはレイヤーの登録 WORKSPACE_SHAPE_CHECKS)、孫の worktree を作る (別のリポジトリでも同じリポジトリでも)、セッションが 2 つある。3 つのどれかがあれば窓口へ 1 行で上げる。PR は手の空いた担当のブランチだけ 6 時間に 1 回読む (コードホストの利用上限に当たる)
+# マージ済みのブランチのままの崩れは担当が自分で直せるので、残りの仕事のある担当へ直接送り、SHAPE_ESCALATE_S たっても直らないときだけ窓口へ上げる
 PR_CACHE_S = 6 * 3600
+SHAPE_ESCALATE_S = 2 * 3600
+MERGED_HEAD = 'マージ済みのブランチ ('
 MAIN_BRANCHES = ('main', 'master')  # git の既定のブランチの名前 (git はコアの前提)
 
 
@@ -800,7 +803,7 @@ def shape_problems(child, ps, idle, prs_of, default_of=lambda path: None):
             prs = prs_of(w['path'], branch) or []
             merged = [p for p in prs if p.get('state') == 'merged']
             if merged and not any(p.get('state') == 'open' for p in prs):
-                problems.append(f"マージ済みのブランチ ({branch}、{codehost.pr_mark()}{merged[0]['number']}) のまま手が空いている")
+                problems.append(f"{MERGED_HEAD}{branch}、{codehost.pr_mark()}{merged[0]['number']}) のまま手が空いている")
             # 製品の流れに固有の崩れ (PR の宛て先の決まりなど) は、レイヤーの登録 WORKSPACE_SHAPE_CHECKS が足す。
             # 関数は (worktree の行 (runtime.workspace_rows の形), ブランチの PR [{number, state, base}], default_of) → [崩れの文]。1 つが落ちてもほかを止めない
             for fn in layer_hooks('WORKSPACE_SHAPE_CHECKS'):
@@ -819,10 +822,34 @@ def shape_problems(child, ps, idle, prs_of, default_of=lambda path: None):
     return problems
 
 
-def shape_due(config, ps, now_s, seen, idle_of, run=subprocess.run, closed=()):
-    """窓口へ上げる、 worktree の形の崩れ [(担当, [崩れ])]。同じ崩れの組は 1 度だけ。"""
+def merged_shape_step(child, problem, now_s, sent, has_work, told_before):
+    """マージ済みのブランチのままの崩れ problem をどうするか: 'send' (担当へ直接送る)・'escalate' (直らないので窓口へ)・None (何もしない)。
+    sent は {担当: {'what', 'at', 'up'}}。担当が動いている間は崩れを見ないので、送った記録は動いても消さない (消すと、手が空くたびに送る)"""
+    if not has_work(child):
+        return None  # 残りの仕事の無い担当は、閉じる候補 (CLOSE-DUE) に出る
+    row = sent.get(child)
+    if not row or row.get('what') != problem:
+        sent[child] = {'what': problem, 'at': now_s, 'up': told_before}  # 前に窓口へ出した崩れは、窓口が担当へ渡している
+        return None if told_before else 'send'
+    if not row.get('up') and now_s - row['at'] >= SHAPE_ESCALATE_S:
+        row['up'] = True
+        return 'escalate'
+    return None
+
+
+def shape_text(problem, base):
+    """マージ済みのブランチのままの担当へ直接送る文。base は切り直す元のブランチ (読めなければ None)"""
+    return (f"あなたの worktree が、{problem.removesuffix(' のまま手が空いている')} のままです。次の作業の前に、{'origin/' + base if base else 'リポジトリの既定のブランチ'} から新しいブランチを切って移ってください。"
+            '先に、コミットしていない変更と push していないコミットが無いことを確認し、あれば消さずに新しいブランチへ移してください。別の worktree やセッションは足しません。返信は要りません。')
+
+
+def shape_due(config, ps, now_s, seen, idle_of, run=subprocess.run, closed=(), has_work=None, direct=None):
+    """窓口へ上げる、 worktree の形の崩れ [(担当, [崩れ])]。同じ崩れの組は 1 度だけ。
+    has_work(担当) (残りの仕事があるか) と direct (list) を渡すと、マージ済みのブランチのままの崩れは窓口へ上げず、
+    担当へ直接送る (担当, 文) を direct に足す。直らないときだけ窓口へ上げる"""
     cache = seen.setdefault('prs', {})
     told = seen.setdefault('shape', {})
+    sent = seen.setdefault('shape_sent', {})
 
     def prs_of(path, branch):
         hit = cache.get(f'{path}:{branch}')
@@ -848,6 +875,18 @@ def shape_due(config, ps, now_s, seen, idle_of, run=subprocess.run, closed=()):
         if child == config.get('auditor') or child in closed:
             continue
         problems = shape_problems(child, ps, idle_of(child), prs_of, default_of)
+        merged = next((p for p in problems if p.startswith(MERGED_HEAD)), None) if direct is not None else None
+        if merged:
+            before = (told.get(child) or '').split(' / ')
+            step = merged_shape_step(child, merged, now_s, sent, has_work, merged in before)
+            problems = [p for p in problems if p != merged]
+            if merged in before:
+                told[child] = ' / '.join(p for p in before if p != merged)
+            if step == 'send':
+                path = next(w['path'] for w in workspace_rows(ps) if w['name'] == child)
+                direct.append((child, shape_text(merged, default_of(path))))
+            elif step == 'escalate':
+                out.append((child, [f'{merged} (担当へ直接送って {SHAPE_ESCALATE_S // 3600} 時間たっても直っていない)']))
         key = ' / '.join(sorted(problems))
         if not problems:
             told.pop(child, None)

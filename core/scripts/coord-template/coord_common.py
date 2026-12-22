@@ -603,6 +603,13 @@ def child_task_holders(state):
             if isinstance(r, dict) and isinstance(r.get('mover'), dict) and r['mover'].get('kind') == 'child' and r['mover'].get('name')}
 
 
+def has_work(state):
+    """担当に残りの仕事があるかを答える関数: 開いたタスクの動かす人か、一覧・待ち・下書きのチケットか点検に載っていれば True"""
+    (listed, checks), holders = waits_shown(state), child_task_holders(state)
+    listed = listed | {t.get('child') for t in state.get(TODO_WAITING) or [] if isinstance(t, dict) and t.get('child')}
+    return lambda key: key in holders or key in listed or key in checks
+
+
 def close_candidates(state, live_children, now_s, open_heads=None, branches=None):
     """仕事の無い担当 (= 閉じる候補) を名前の順で返す。live_children は config.json の children (まだ閉じていない担当) の状態。
     仕事の無い担当: 開いたタスクの動かす人でなく、一覧・待ち・下書きのチケットにも点検にも無く、開いた PR も無い担当
@@ -610,16 +617,15 @@ def close_candidates(state, live_children, now_s, open_heads=None, branches=None
     open_heads: 開いた PR の head のブランチの集合、branches: 担当 → worktree のブランチ。open_heads が None (読めなかった) なら PR は見ない。
     外す担当 (安全な側): 常駐の担当・口を出さない担当・動いている・許可を待っている・10 分以内に動いた・カードが本人待ち・一時停止。
     未コミット・push していないコミットは coord.py audit (close_report) が閉じる前に確認する"""
-    (listed, checks), standing = waits_shown(state), standing_children()
-    listed = listed | {t.get('child') for t in state.get(TODO_WAITING) or [] if isinstance(t, dict) and t.get('child')}
-    holders, cards, out = child_task_holders(state), {c.get('key'): c for c in state.get('children') or [] if isinstance(c, dict)}, []
+    busy, standing = has_work(state), standing_children()
+    cards, out = {c.get('key'): c for c in state.get('children') or [] if isinstance(c, dict)}, []
     for key in sorted(live_children or {}):
         live, card = live_children.get(key) or {}, cards.get(key) or {}
         if key in standing or not live or live.get('error') or live.get('working') or live.get('blocked') or layers.renamed_fields('live', live).get('pending_in_session'):
             continue
         if now_s - (live.get('last_at_ms') or now_s * 1000) / 1000 < CLOSE_GRACE_S:
             continue
-        if key in holders or key in listed or key in checks:
+        if busy(key):
             continue
         stage = str(card.get('stage') or '')
         if stage.startswith(CLOSE_KEEP_STAGES) or card.get('phase') == 'human_waiting' or CARD_WAITS_OWNER.search(stage):
