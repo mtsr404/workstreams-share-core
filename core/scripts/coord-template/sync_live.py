@@ -745,6 +745,11 @@ from sync_notices import (  # noqa: E402,F401
     close_notification,
     compact_waiting_children,
     deliver_to_auditor,
+    deliver_to_steward,
+    deliver_to_steward_now,
+    flush_steward_digest,
+    steward_digest_wait_s,
+    steward_receiver,
     draft_notification,
     due_notifications,
     improve_stall_notification,
@@ -874,6 +879,7 @@ if __name__ == '__main__':
             print('stats error', e, flush=True)
         try:
             flush_coord_digest(time.time())
+            flush_steward_digest(time.time())
         except Exception as e:
             print('digest error', e, flush=True)
         try:  # 「窓口とのやりとり」の組を、窓口の会話記録の続きから足す

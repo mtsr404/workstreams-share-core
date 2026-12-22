@@ -497,6 +497,15 @@ class DraftCheckedBeforeSending(WithRuntime):
         self.assertIsNone(guard.draft_refusal(self.cmd(self.draft), 'sid-other', self.find, check=lambda d, p: ['x']))  # 担当でない
         self.assertIsNone(guard.draft_refusal(self.cmd(self.draft, 'run-a1'), 'sid-child', self.find, check=lambda d, p: ['x']))  # ほかの窓口
 
+    def test_work_the_child_can_do_is_not_asked_of_the_coordinator(self):
+        ask = lambda body, sid='sid-child': guard.self_service_refusal(f'msg send --to run:run-c3 --type question --subject s --body "{body}"', sid, self.find)  # noqa: E731
+        self.assertIsNone(ask('窓口に頼むこと: 試し刷りを流してください'))  # 値が無ければ止めない
+        with FakeLayers(runtime={'impl': RUNTIME}, project={'layer.json': {'self_service_work': ['試し刷り'], 'self_service_refusal_note': '試し刷りは代行しない。'}}):
+            self.assertIn('試し刷りは代行しない', ask('窓口に頼むこと: 試し刷りを流してください'))
+            for body in ('窓口に頼むこと: 試し刷りを流してよいか決めてください', '試し刷りを流した', '窓口に頼むこと: 試し刷りを流してください\n担当でできない理由: 紙が無い'):
+                self.assertIsNone(ask(body), body)
+            self.assertIsNone(ask('窓口に頼むこと: 試し刷りを流してください', 'sid-other'))
+
     def test_draft_question_is_sent_through_the_checkpoint_when_live(self):
         """route が live なら、下書き付きの質問は手で送らず coord-checkpoint ask へ。ほかの種類・ほかの置き場・live でない窓口は通す"""
         path = '/w/child/.scratch/coord-points/legend.json'

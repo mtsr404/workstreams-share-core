@@ -143,7 +143,8 @@
 | `STALLED <担当>`・`CHILD-IDLE-DUE` | 担当が止まっている・手が空いた |
 | `CHILD-ASK-DUE` | 担当の question に 30 分返していない (`coord.py child-asks`) |
 | `DRAFT-DUE` | 下書きのまま 30 分。`todo publish` か `todo close` |
-| `TODO-WAITING-DUE`・`OWNER-WORK-DUE`・`ANSWER-PENDING-DUE`・`OWNER-ASK-DUE`・`LEDGER-DUE`・`CHECK` | 待ちのチケット・本人の作業・未処理の答え・本人の指摘・作業の記録・点検の時刻 |
+| `TODO-WAITING-DUE`・`OWNER-WORK-DUE`・`ANSWER-PENDING-DUE`・`CHECK` | 待ちのチケット・本人の作業・未処理の答え・点検の時刻 |
+| `LEDGER-DUE`・`LEDGER-NEGLECT`・`OWNER-ASK-DUE`・`COORD-LEDGER-DUE`・`MOVER-DUE`・`WAIT-LOOK` | 作業の記録・本人の指摘・待つものの見直し。作業の記録の担当 (config の `ledger_steward`) が受ける。いなければ窓口 |
 | `INTAKE-DUE` | 毎日の入口の読み直しがまだ |
 | `TOPIC-RAISE`・`TOPIC-INCLUDE`・`TOPIC-RESEARCH`・`TOPIC-BUNDLE`・`TOPIC-COMMENT`・`TOPIC-UNDO` `<月>/<日> のトピック <番号>` | 本人が「議事録のトピック」で押した・コメントした・取り消した。コマンドの番号は `<日付>/<番号>` (例 `2015-03-30/8`。本人や一覧に見せる文での書き方は coordinator-rules.md の「本人への報告」)。作業にしたら `coord.py topics routed <番号>... --to "<先>"` (まとめたら `--bundle "<まとめの名前>"`)、詳細調査の結果は `coord.py topics result <番号> --text "…" --by "<担当>"` (要点は 1 行に 1 つ、改行で区切る)、コメントへの答えは `coord.py topics reply <番号> --text "…" --by "<書いた人>"` (返すまでそのトピックは本人の画面から隠れる) |
 | `NIGHT-TIDY-REPORT <日付>` | 夜の整理 (references/night-tidy.md) の結果。本文の `todo add --from-child` で結果のチケットを出し、担当が下書きした件は点検して出す |

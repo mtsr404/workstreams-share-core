@@ -323,7 +323,7 @@ def decision(command, session_id, find=find_child, save=save_report, now=None, r
         if draft:
             return draft, None
     if is_send(m, 'status', 'question'):
-        stop = written_text_refusal(command, session_id, find)
+        stop = self_service_refusal(command, session_id, find, cwd=cwd) or written_text_refusal(command, session_id, find)
         if stop:
             return stop, None
     if m and m['verb'] == 'reply':
@@ -676,6 +676,30 @@ def draft_refusal(command, session_id, find, check=draft_errors, cwd=None):
         return None
     return ('チケットの下書きが、窓口が一覧に出すときのチェックを通らない。直してから送る (coord-checkpoint check <名前> で同じチェックを掛けられる):\n  '
             + '\n  '.join(errors[:8]))
+
+
+COORD_ASK_LINE = re.compile(r'窓口に頼むこと\s*[:：]\s*([^\n]+)')
+SELF_SERVICE_ASK = re.compile(r'(?:し|流し|回し|起動し|実行し)て(?:ほしい|欲しい|ください|下さい|もらえ|くれ)|(?:流す|回す|起動する|実行する)\s*[。、]?\s*(?:通ったら|$)')
+SELF_CANNOT = re.compile(r'担当でできない理由\s*[:：]\s*\S')
+COORD_JUDGES = re.compile(r'よいか|決めて|判断して|順番|[A-Z] か [A-Z] を返')
+
+
+def self_service_refusal(command, session_id, find, cwd=None):
+    """担当が自分で流せる作業 (どの作業かはレイヤーの値 self_service_work の正規表現の並び) を窓口に頼む連絡を止める。
+    判断を頼む文・担当でできない理由を書いた文・本人の言葉を渡す文・監査役など (rate_limited) は通す"""
+    work = layer_patterns('self_service_work')
+    found = find(session_id) if work and session_id else None
+    if not found or not to_coordinator(command, found[1]) or found[2] in rate_limited(found[1]):
+        return None
+    text = message_text(command, cwd=cwd, own=True) or ''
+    if SELF_CANNOT.search(text) or OWNER_WORDS.search(text):
+        return None
+    for line in COORD_ASK_LINE.findall(text):
+        if any(re.search(w, line) for w in work) and SELF_SERVICE_ASK.search(line) and not COORD_JUDGES.search(line):
+            return (layers.note('self_service_refusal', 'この作業は窓口が代行しない。') + '自分で流し、結果も自分で見る (窓口に結果を送らない)。'
+                    '自分ではできない事情があるなら、本文に「担当でできない理由: <何が無い・何に断られた>」の 1 行を書けば通る。'
+                    'ほかの頼みが一緒なら、その行だけ残して送り直す')
+    return None
 
 
 DIRECT_DRAFT = re.compile(r'/\.scratch/coord-points/([^/]+)\.json$')

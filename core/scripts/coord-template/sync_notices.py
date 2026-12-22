@@ -173,7 +173,7 @@ def due_notifications(state, notified, now_s, now_str, pr=None):
         kept.append((sec, r))
     rows = kept
     # 本人の指摘の追跡は、まだのタスク (30 分を超えたもの) を古い順に出し、作業中のタスクは件数だけにする。
-    # 作業の記録の担当でなく窓口へ届ける (件名が LEDGER-DUE でないので、担当へ送る send_to_child に回らない)
+    # 受けるのは作業の記録の担当 (STEWARD_SUBJECTS)。いなければ窓口
     stale, working = owner_asks_due(state, now_s, now_str)
     if (stale or working) and now_s - notified.get('owner_asks_s', 0) >= LEDGER_RENOTIFY_S:
         notified['owner_asks_s'] = now_s
@@ -767,6 +767,16 @@ def inbox_intake_loop():
         time.sleep(INBOX_INTAKE_S)
 
 
+def order_turns():
+    """本人の答えが済んだ PR の順番が来たら、担当へ通知する (窓口には通知しない)"""
+    try:
+        import coord_ask_gates
+        coord_ask_gates.turns_come(_sync_live.send_to_child)
+    except Exception as e:  # noqa: BLE001  通知できなくても監視は止めない
+        print('order turns error', e, flush=True)
+    return None
+
+
 def shadow_routes(notified, now_s, wait=False):
     """振り分けを 1 つずつ流す。もう流れていれば、監視の 1 周は待たずに飛ばす (次の周で拾う)"""
     if not ROUTE_LOCK.acquire(blocking=wait):
@@ -1102,6 +1112,102 @@ def undelivered_notice(notice, child):
             f'{child} へ送れなかったので窓口へ回した。{child} の{runtime.word("session_place")}が動いているかを見て送り直すか、窓口が代わりに見る。\n\n{body}')
 
 
+# 作業の記録と本人の要求の見直しの通知。窓口でなく作業の記録の担当 (config の ledger_steward) が受け、本人の判断が要る物だけを窓口へ送る
+STEWARD_SUBJECTS = ('LEDGER-NEGLECT', 'OWNER-ASK-DUE', 'COORD-LEDGER-DUE', 'MOVER-DUE', 'WAIT-LOOK',
+                    'REQUEST-GAPS', 'REQUEST-STALLED', 'REQUEST-UNSORTED', 'ROWS-PR-MERGED', 'STALLED-ROWS')
+
+
+def steward_receiver(subject, config):
+    """件名 subject の通知を受ける作業の記録の担当。受けない通知か、担当がいなければ None (窓口が受ける)"""
+    name = (config or {}).get('ledger_steward')
+    return name if name and str(subject).startswith(STEWARD_SUBJECTS) and name in ((config or {}).get('children') or {}) else None
+
+
+def steward_body(body):
+    return (f'{body}\nあなた (作業の記録の担当) が 1 件ずつ片付ける。窓口への途中の報告は要らない。'
+            f'本人の判断が要る物と、担当どうしで決められない物だけ、材料を揃えて {_ask_kind()} で窓口へ送る')
+
+
+STEWARD_DIGEST_S = 1800  # 作業の記録の担当へは 30 分に 1 通へまとめる
+STEWARD_DIGEST_TOTAL = 12000  # 1 通の長さの上限。超えた分は次の 1 通へ回す
+# タスク・依頼の id で始まる行。id の前の「- 」「[区分] 」「済んだと返した: 」「ledger:」は飛ばす
+ROW_LINE = re.compile(r'^\s*(?:-\s+)?(?:\[[^\]]*\]\s*)?(?:[^\s:：]{1,12}[:：]\s*)?([A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)+)(?=[\s:：(]|$)')
+
+
+def steward_digest_path():
+    return os.path.join(_sync_live.DASH, 'steward-digest.json')
+
+
+def steward_digest_wait_s(now_s):
+    """次のまとめが出るまでの秒数 (前に出してから 30 分たっていれば 0)"""
+    return max(0, STEWARD_DIGEST_S - (now_s - float((_sync_live.read_json(steward_digest_path(), {}) or {}).get('last_sent_s') or 0)))
+
+
+def steward_digest_text(items):
+    """溜めた通知を 1 通の文に。同じタスク・依頼の行は最初の 1 回だけ載せ、ほかの通知にも出たときは通知の種類を行の終わりに足す。片付け方の文も同じものは 1 回"""
+    parts, at, seen = [], {}, set()
+    for it in items:
+        kind, lines = it['subject'].split(' ')[0], []
+        for line in str(it['body']).splitlines():
+            m = ROW_LINE.match(line)
+            if m and m.group(1) in at:
+                place, n, kinds = at[m.group(1)]
+                if kind not in kinds:
+                    kinds.append(kind)
+                    place[n] += f' (ほかの通知: {kind})'
+            elif m:
+                lines.append(line)
+                at[m.group(1)] = (lines, len(lines) - 1, [kind])
+            elif line.strip() and line not in seen:
+                seen.add(line)
+                lines.append(line)
+        parts.append((f"[{it['at']}] {it['subject']}", lines))
+    return '\n\n'.join('\n'.join([head] + lines) for head, lines in parts if lines)
+
+
+def flush_steward_digest(now_s):
+    """溜めた通知を 1 通にまとめて作業の記録の担当へ送る。30 分たっていなければ送らない。送れなければ、同じ 1 通を届かなかったと分かる件名で窓口へ。
+    担当がいなくなっていれば 1 件ずつ窓口へ"""
+    digest = _sync_live.read_json(steward_digest_path(), {}) or {}
+    items = digest.get('items') or []
+    if not items or steward_digest_wait_s(now_s):
+        return None
+    take = 1
+    while take < len(items) and len(steward_digest_text(items[:take + 1])) <= STEWARD_DIGEST_TOTAL:
+        take += 1
+    subject = f"作業の記録のまとめ {take} 件: " + ' / '.join(sorted({it['subject'].split(' ')[0] for it in items[:take]}))
+    name = steward_receiver(items[0]['subject'], _sync_live.load_config())
+    if not name:
+        for it in items[:take]:
+            _sync_live.notify_coordinator(it['subject'], it['body'])
+    else:
+        body = steward_digest_text(items[:take])
+        if not _sync_live.send_to_child(name, subject, steward_body(body)):
+            _sync_live.notify_coordinator(*undelivered_notice((subject, body), name))
+    _sync_live.write_json_atomic(steward_digest_path(), {'items': items[take:], 'last_sent_s': now_s})
+    return subject
+
+
+def deliver_to_steward(subject, body):
+    """作業の記録の担当への通知を溜める (30 分に 1 通。flush_steward_digest が送る)。担当がいなければ窓口へ"""
+    if not steward_receiver(subject, _sync_live.load_config()):
+        return _sync_live.notify_coordinator(subject, body)
+    digest = _sync_live.read_json(steward_digest_path(), {}) or {}
+    digest.setdefault('items', []).append({'at': time.strftime('%H:%M'), 'subject': subject, 'body': body})
+    _sync_live.write_json_atomic(steward_digest_path(), digest)
+    return True
+
+
+def deliver_to_steward_now(subject, body):
+    """急ぎの通知 (2 回目の放置) を、溜めずに作業の記録の担当へ送る。担当がいなければ窓口へ、送れなければ届かなかったと分かる件名で窓口へ。送れたか"""
+    name = steward_receiver(subject, _sync_live.load_config())
+    if not name:
+        return _sync_live.notify_coordinator(subject, body)
+    if _sync_live.send_to_child(name, subject, steward_body(body)):
+        return True
+    return _sync_live.notify_coordinator(*undelivered_notice((subject, body), name))
+
+
 def deliver_to_auditor(notice, auditor):
     """監査役・作業の記録の担当などの担当が受ける通知 (手が空いた担当・使用量・作業の記録の見直し) をその担当へ送る。送れなければ届かなかったと分かる件名で窓口へ"""
     if auditor and _sync_live.send_to_child(auditor, *notice):
@@ -1270,6 +1376,7 @@ def notify_due(live_children=None):
              ('collect_owner_words', collect_owner_words(notified, now_s), None),
              ('absorb_row_reports', absorb_row_reports(notified, now_s), None),
              ('shadow_routes', shadow_routes(notified, now_s), None),
+             ('order_turns', order_turns(), None),
              ('remind_unmarked_decisions', remind_unmarked_decisions(state, notified, now_s), None),
              ('words_followup', words_followup(state, config, notified, now_s), None),
              ('close_notification', close_notification(state, live_children or {}, notified, now_s), None),
@@ -1289,7 +1396,9 @@ def notify_due(live_children=None):
         notified['child_ask_poll_s'] = now_s
         core += [('inbox_notifications', m, to) for m, to in inbox_notifications(config, state, notified, now_s)]
     for notice, to in place_layer_notices(core, layered):
-        if notice:
+        if notice and not to and steward_receiver(notice[0], config):
+            deliver_to_steward(*notice)
+        elif notice:
             deliver_to_auditor(notice, to)
     # 監視の読んだ時刻 (child_ask_poll_s・minutes_poll_s) も残す。通知が無い回も書かないと、毎分コードホストと記録を読み直す
     if json.dumps(notified, sort_keys=True) != before:

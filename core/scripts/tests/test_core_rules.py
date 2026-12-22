@@ -525,6 +525,7 @@ class ImplNames(unittest.TestCase):
 
 # 「#」で始まる形を作ってよい関数 {(モジュール, 関数): 理由}
 PR_MARK_OK = {
+    ('coord_ask_gates', 'merged'): '作業の記録の中の形「#<番号>」で PR の事実を引く',
     ('coord_common', 'add_pr_rows'): '作業の記録の中の形 #<番号> (コアの内部の形) で、タスクを持っている PR を集める',
     ('coord_common', 'pr_ref'): '作業の記録の中の形 #<番号>・<別名>#<番号> を作る (コアの内部の形)',
     ('coord_common', 'text_pr_refs'): '文の PR を作業の記録の中の形で返す',

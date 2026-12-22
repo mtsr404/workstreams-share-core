@@ -38,8 +38,9 @@ class Cli(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def ask(self, row, told=(), route='live', sent=True):
+    def ask(self, row, told=(), route='live', sent=True, stop=None):
         """coord-checkpoint ask を流す。(終わりの番号, 出力, 窓口へ送った引数)"""
+        import coord_ask_gates
         import coord_route
         path = os.path.join(self.root, '.scratch', 'coord-points', 'legend.json')
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -48,6 +49,7 @@ class Cli(unittest.TestCase):
         config = {'run_id': 'run-a', 'route': route, 'children': {'child-a': 'sess-a'}}
         with mock.patch.object(coord_checkpoint, 'find_child', return_value=(self.coord, config, 'child-a')), \
                 mock.patch.object(coord_checkpoint, 'cmd_check', return_value=0), mock.patch.dict(os.environ), \
+                mock.patch.object(coord_ask_gates, 'recent_answers', return_value=[]), mock.patch.object(coord_ask_gates, 'answered_gate', return_value=(bool(stop), stop or '')), \
                 mock.patch.object(coord_route, 'submit', return_value=(row, list(told))) as submit, \
                 mock.patch.object(coord_checkpoint.runtime, 'notify', return_value=(sent, 'msg_1')) as notify, \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
@@ -76,6 +78,14 @@ class Cli(unittest.TestCase):
         self.assertIn(coord_wake.CHECKPOINT_SENT, out)
         self.assertEqual(coord_wake.CHECKPOINT_SENT, coord_checkpoint.ASK_SENT)
         self.assertEqual(self.ask({'acted': 'error', 'act_note': '読めない'}, sent=False)[0], 1)
+
+    def test_ask_shows_recent_answers_and_the_order_without_the_coordinator(self):
+        code, out, notify = self.ask({}, stop='24 時間以内の本人の答え')
+        self.assertEqual((code, notify, self.submitted), (1, None, None))
+        self.assertIn('24 時間以内の本人の答え', out)
+        with mock.patch('coord_ask_gates.order_note', return_value='順番の表'):  # 順番の前でも止めない
+            code, out, notify = self.ask({'acted': 'published', 'id': 'legend'}, ['一覧に出した (legend)'])
+        self.assertEqual((code, notify, '順番の表' in out), (0, None, True))
 
     def test_ask_only_prints_the_command_when_the_route_is_not_live(self):
         code, _, notify = self.ask({}, route='shadow')

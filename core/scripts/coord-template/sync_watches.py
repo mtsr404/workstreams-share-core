@@ -10,6 +10,7 @@ import coord_flow
 import coord_busy
 import coord_wake
 import coord_common
+import coord_route
 import ledger_central
 from coord_common import (AUTO_HEADER, HERE, LIVE as OUT, file_lock, inbox_messages)
 
@@ -110,7 +111,9 @@ def record_busy(now_s, inbox=None, unread_reports=None, send=None):
     rows, superseded = coord_busy.queue_rows(now_s, config.get('run_id'), messages, answers, state, done, coord_common.child_handles(config))
     if superseded:
         coord_common.mark_child_asks(superseded, 'superseded', note='同じ担当の同じチケットの新しい版が届いた (列は最新の版だけ渡す)')
-    coord_busy.write_queue(rows, now_s)
+    # スクリプトがこれから振り分ける下書きは渡さない (窓口は 10 分まで片付けられないので、渡すとフックが同じ件を繰り返す)
+    not_yet = coord_route.waiting_drafts(messages, config, now_s)
+    coord_busy.write_queue([r for r in rows if r['id'] not in not_yet], now_s)
     remote_card_now(config, messages)
     # 詰まりは監査役が先に見る (窓口へは送らない。窓口の待ちを増やすだけになる)
     auditor = config.get('auditor')
@@ -220,7 +223,7 @@ def close_merged_pr_rows(now_s=None, pr=None, notify=None, told_path=None):
         told.update({f'{d[0]}|{d[1]}': now_s for d in done})
         _sync_live.write_json_atomic(told_path, dict(sorted(told.items(), key=lambda kv: kv[1])[-500:]))
     if done:
-        (notify or _sync_live.notify_coordinator)(f'ROWS-PR-MERGED {len(done)} 件', '\n'.join(
+        (notify or _sync_live.deliver_to_steward)(f'ROWS-PR-MERGED {len(done)} 件', '\n'.join(
             f"{rid}: {label} {'が入った。待ちが外れたので始められる (閉じていない)' if closed == 'start' else 'が入ったので閉じた' if closed else 'が入った。直しのタスクなので確認待ち (元の会話で流し直して ledger done --verified)'}" for rid, label, closed in done)
             + '\n誤って閉じたタスクは ledger_done から ledger add で戻す')
     return done
@@ -374,12 +377,20 @@ def watch_neglect(live_children, now_s=None, notify=None):
     # 見直しの時刻がまだ先の待ちの放置 (中央の rewakeAfter) は、最初の 1 回だけ通知、見直しの時刻までは起こし直さない (窓口を重くしない)
     again = [r for r in rows if str(r.get('id')) not in fresh_ids and now_s - float(told.get(str(r.get('id')), 0)) >= NEGLECT_REWAKE_S
              and not str(r.get('rewakeAfter') or '') > now]
-    send = notify or _sync_live.notify_coordinator
+    send = notify or _sync_live.deliver_to_steward  # 作業の記録の担当へのまとめに入れる (担当がいなければ窓口へ)
+    # まとめに入れた通知は、まとめが出る時刻から 30 分を数える (届いてすぐに 2 回目の通知が重ならないように)
+    told_s = now_s + (0 if notify else _sync_live.steward_digest_wait_s(now_s))
+    urgent_path = os.path.join(dash, 'neglect-urgent.json')  # 2 回目の放置を急ぎで送ったタスク。3 回目からはまとめに入れる
+    urgent = {i for i in _sync_live.read_json(urgent_path, []) or [] if i in open_ids}
     if new and send(f'LEDGER-NEGLECT 新しく放置になったタスク {len(new)} 件 (全部で {len(rows)} 件)', neglect_body(new)):
         ledger_central.neglect_told(dash, [r['id'] for r in new], now)
-        told.update({str(r['id']): now_s for r in new})
-    if again and send(f'LEDGER-NEGLECT {NEGLECT_REWAKE_S // 60} 分たっても放置のままのタスク {len(again)} 件 (全部で {len(rows)} 件)', neglect_body(again)):
-        told.update({str(r['id']): now_s for r in again})
+        told.update({str(r['id']): told_s for r in new})
+    second = [r for r in again if str(r.get('id')) not in urgent]
+    for part, send_part, at in ((second, notify or _sync_live.deliver_to_steward_now, now_s), ([r for r in again if r not in second], send, told_s)):
+        if part and send_part(f'LEDGER-NEGLECT {NEGLECT_REWAKE_S // 60} 分たっても放置のままのタスク {len(part)} 件 (全部で {len(rows)} 件)', neglect_body(part)):
+            told.update({str(r['id']): at for r in part})
+            urgent |= {str(r['id']) for r in part}
+    _sync_live.write_json_atomic(urgent_path, sorted(urgent))
     if told != before:
         _sync_live.write_json_atomic(rewake_path, told)
     return new

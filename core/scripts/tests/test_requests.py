@@ -98,9 +98,16 @@ class Close(unittest.TestCase):
 
 
 class CloseFinished(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.from_file = os.path.join(tempfile.mkdtemp(), 'from.json')
+        cr.write_json_atomic(self.from_file, {'at': at(50)})
+        patcher = mock.patch.object(cr, 'FINISH_FROM_FILE', self.from_file)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def row(self, tasks, kind='依頼', hours=2):
         data = blank()
-        data['finish_from'] = at(50)
         r = cr.new(data, '棚のラベル', kind, ['w-a'], tasks, NOW - hours * 3600)
         r['touched_at'] = at(hours)
         return data, r
@@ -174,7 +181,7 @@ class CloseFinished(unittest.TestCase):
 
     def test_evidence_before_the_start_is_left_alone(self):
         data, r = self.row(['ledger:L1'])
-        data['finish_from'] = at(0.5)
+        cr.write_json_atomic(self.from_file, {'at': at(0.5)})
         cr.close_finished(data, {'ledger_done': [{'id': 'L1', 'verified': 'x', 'closed_at': at(3)}]}, [], lambda p: {}, NOW)
         self.assertEqual(r['state'], 'open')
 
@@ -184,9 +191,22 @@ class CloseFinished(unittest.TestCase):
 
 
 class RemainingTask(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.from_file = os.path.join(tempfile.mkdtemp(), 'from.json')
+        cr.write_json_atomic(self.from_file, {'at': at(50)})
+        patcher = mock.patch.object(cr, 'FINISH_FROM_FILE', self.from_file)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_finish_from_is_kept_in_its_own_file(self):
+        import json
+        cr.write_json_atomic(self.from_file, {})
+        first = cr.finish_from(NOW)
+        self.assertEqual((cr.finish_from(NOW + 999), json.load(open(self.from_file))['at']), (first, first))
+
     def test_one_task_is_made_once_for_a_new_remaining_request(self):
         data = blank()
-        data['finish_from'] = at(50)
         r = cr.new(data, '棚のラベル', '依頼', ['w-a'], ['item:a'], NOW - 9000)
         report = [{'id': r['id'], 'class': 'remaining', 'last_s': NOW - 3600, 'what': '', 'basis': []}]
         calls = []
@@ -194,7 +214,8 @@ class RemainingTask(unittest.TestCase):
         self.assertEqual(cr.add_remaining_tasks(data, report, NOW, run=lambda a: calls.append(a) or True), [])
         self.assertIn('--request', calls[0])
         report[0]['last_s'] = NOW - 99 * 3600  # 今ある分 (finish_from より前) には作らない
-        r.pop('remaining_task')
+        self.assertIn(f"ledger:remain-{r['id']}", cr._shape(data)['rows'][0]['tasks'])  # requests.json に残る形 (_shape が未知のキーを落とす)
+        r['tasks'].remove(f"ledger:remain-{r['id']}")
         self.assertEqual(cr.add_remaining_tasks(data, report, NOW, run=lambda a: True), [])
 
 

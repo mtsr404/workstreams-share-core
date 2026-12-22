@@ -467,6 +467,7 @@ GO_WORDS = re.compile(r'進める|入れる|作る|やる|採用|この計画|�
 STOP_CHOICE = re.compile(r'(やらない|作らない|入れない|いらない|要らない|取り下げる?)')  # 選んだ選択肢がこの語だけのとき (「入れない: 新しい棚を待つ」のように続きがあれば判定できない)
 FINISH_FILE = os.path.join(DASH, 'requests-finish.json')  # 開いたままでタスクが全部閉じた依頼の 3 分け (証拠あり・残りあり・判定できない)
 FINISH_WAIT_S = 30 * 60
+FINISH_FROM_FILE = os.path.join(DASH, 'requests-finish-from.json')  # 自動で閉じ始めた時刻 (requests.json は未知のキーを落とすので別のファイル)
 HISTORY_FILE = os.path.join(DASH, 'quiet-history.jsonl')  # 放置の件数の記録 (1 時間に 1 行)
 
 
@@ -547,12 +548,20 @@ def finish_report(data, state, answers, pr):
     return out
 
 
+def finish_from(now_s=None):
+    """自動で閉じる・タスクを作るのを始めた時刻 (最初に呼んだ時刻を FINISH_FROM_FILE に残す。これより前に証拠が出た依頼には当てない)"""
+    got = (read_json(FINISH_FROM_FILE, {}) or {}).get('at')
+    if not got:
+        got = _fmt(now_s or time.time())
+        write_json_atomic(FINISH_FROM_FILE, {'at': got})
+    return got
+
+
 def close_finished(data, state, answers, pr, now_s):
     """依頼のタスクが全部閉じ、最後のタスクに済んだ証拠があるときだけ、最後のタスクと一緒に済みにする。閉じた要求を返す。
-    証拠が無い (unknown)・作る前 (remaining) は閉じない。今ある分には当てない: data['finish_from'] より後に証拠が出た依頼だけ。
+    証拠が無い (unknown)・作る前 (remaining) は閉じない。今ある分には当てない: finish_from (FINISH_FROM_FILE) より後に証拠が出た依頼だけ。
     旧い呼び名 (頼み) の依頼も拾う。質問は答えで閉じるので対象外"""
-    data.setdefault('finish_from', _fmt(now_s))
-    start, done = _sec(data['finish_from']), []
+    start, done = _sec(finish_from(now_s)), []
     by = {x['id']: x for x in finish_report(data, state, answers, pr)}
     for r in data['rows']:
         x = by.get(r['id'])
@@ -583,21 +592,21 @@ def _run_coord(args):
 
 
 def add_remaining_tasks(data, report, now_s, run=None):
-    """「残りがある」依頼にタスクを 1 つ自動で作る (依頼に 1 回だけ。row['remaining_task'] に id を残す)。今ある分 (finish_from より前) には作らない"""
-    start, made = _sec(data.get('finish_from') or _fmt(now_s)), []
+    """「残りがある」依頼にタスクを 1 つ自動で作る (依頼に 1 回だけ。coord.py ledger add --request が結んだタスク remain-<依頼 id> が要求の tasks に残る)。今ある分 (finish_from より前) には作らない"""
+    start, made = _sec(finish_from(now_s)), []
     for x in report:
         r = find(data, x['id'])
-        if x['class'] != 'remaining' or not r or r.get('remaining_task') or x['last_s'] < start:
+        if x['class'] != 'remaining' or not r or f"ledger:remain-{r['id']}" in r['tasks'] or x['last_s'] < start:
             continue
         task_id = f"remain-{r['id']}"
         if (run or _run_coord)(remaining_args(r, task_id)):
-            r['remaining_task'] = task_id
+            r['tasks'].append(f'ledger:{task_id}')  # coord.py ledger add --request が結ぶ物と同じ (記録は requests.json の tasks に残る)
             made.append(task_id)
     return made
 
 
 def stall_task_args(row, why):
-    """同じ依頼の「動いていない」の通知が 2 回目になったときに足すタスクの coord.py ledger add の引数。steward_child (config) があればその担当、無ければ窓口。
+    """同じ依頼の「動いていない」の通知が 2 回目になったときに足すタスクの coord.py ledger add の引数。ledger_steward (config) があればその担当、無ければ窓口。
     閉じるまで消えない (手を打った内容が残るまで)"""
     steward = str((load_config() or {}).get('ledger_steward') or '')
     return ['ledger', 'add', '--section', 'unassigned', '--status', '未着手', '--id', f"stall-{row['id']}", '--request', row['id'],
@@ -741,11 +750,6 @@ def refresh(now_s=None, pr=None):
     write_json_atomic(FINISH_FILE, {'at': _fmt(now_s), 'rows': report})
     record_quiet_history(split['ids'], sum(r['state'] == 'open' for r in data['rows']), now_s)
     made = add_remaining_tasks(load(), report, now_s)  # coord.py ledger add が要求を書くので、Edit のロックの外で流す
-    if made:
-        with Edit() as d2:
-            for x in report:
-                if f"remain-{x['id']}" in made and find(d2, x['id']):
-                    find(d2, x['id'])['remaining_task'] = f"remain-{x['id']}"
     return data, unsorted(data, words, read_json(coord_owner_words.TRACE, {}), now_s), quiet
 
 

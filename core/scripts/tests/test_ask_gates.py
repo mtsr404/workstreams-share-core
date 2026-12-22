@@ -1,0 +1,162 @@
+"""coord-checkpoint ask の 2 つの確認: 24 時間以内の本人の答えを見せる・窓口が決めた、PR を入れる順番を見せる (coord_ask_gates)"""
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, '..', 'coord-template'))
+from fakes import FakeLayers  # noqa: E402
+import coord_ask_gates as g  # noqa: E402
+import coord_route  # noqa: E402
+
+NOW = time.mktime((2015, 4, 15, 12, 0, 0, 0, 0, -1))
+
+
+def at(hours_ago):
+    return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(NOW - hours_ago * 3600))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.dir = t.name
+        p = mock.patch.object(g, 'DASH', t.name)
+        p.start()
+        self.addCleanup(p.stop)
+
+
+class RecentAnswers(Base):
+    STATE = {'todo': [{'id': 'legend-900a', 'title': '凡例の色', 'task': 'F-map'}],
+             'questions': [{'id': 'scale-901', 'title': '縮尺', 'task': 'F-map'}, {'id': 'frame-902', 'title': '枠', 'task': 'child-a'}]}
+
+    def found(self, name, item, answers):
+        return [r['item'] for r in g.recent_answers(name, item, 'child-a', self.STATE, answers, NOW)]
+
+    def test_picked_answers_of_the_family_stop_and_the_task_only_shows(self):
+        answers = [{'question_id': 'legend-900a', 'at': at(30), 'choices': ['赤']}, {'question_id': 'legend-900a', 'at': at(2), 'choices': ['青']},
+                   {'question_id': 'scale-901', 'at': at(1), 'choices': ['右下']}, {'question_id': 'frame-902', 'at': at(1), 'choices': ['細く']}]
+        self.assertEqual(self.found('legend-900b', {}, answers), ['legend-900a'])  # 24 時間より前は見ない
+        rows = g.recent_answers('compass-903', {'task': 'F-map'}, 'child-a', self.STATE, answers, NOW)
+        self.assertEqual([(r['item'], r['stops']) for r in rows], [('legend-900a', False), ('scale-901', False)])
+        self.assertEqual(self.found('compass-903', {'task': 'child-a'}, answers), [])  # タスクの欄が担当の名前だけなら、タスクでは当てない
+
+    def test_a_comment_only_answer_is_a_request_to_remake(self):
+        for choices in ([], ['コメント']):
+            self.assertEqual(self.found('legend-900b', {}, [{'question_id': 'legend-900a', 'at': at(2), 'choices': choices, 'note': '青がいい'}]), [])
+
+    def test_family(self):
+        self.assertEqual(g.family('legend-900b'), g.family('legend-900'))
+        self.assertNotEqual(g.family('login-form'), g.family('login-fork'))
+        self.assertNotEqual(g.family('legend-900b'), g.family('legend-901'))
+
+    def test_the_words_are_shown_once_before_the_line_is_accepted(self):
+        row = {'id': 7, 'item': 'legend-900a', 'title': '凡例の色', 'at': at(2), 'choices': ['この案'], 'note': '青がいい', 'stops': True}
+        gate = lambda rows, line=None: g.answered_gate('child-a', 'legend-900b', rows, line)  # noqa: E731
+        stop, text = gate([row], '濃さ')  # 見せる前に 1 行だけ付けても通さない
+        self.assertTrue(stop)
+        self.assertIn('> 青がいい', text)
+        self.assertIn('この案', text)
+        self.assertTrue(gate([row], ' ')[0])
+        self.assertEqual(gate([row], '濃さ'), (False, ''))
+        self.assertTrue(gate([row, {**row, 'id': 8}], '濃さ')[0])  # 後から来た答えはもう一度見せる
+        self.assertEqual(gate([]), (False, ''))
+
+    def test_other_items_of_the_task_are_shown_once_and_do_not_stop(self):
+        row = {'id': 9, 'item': 'scale-901', 'title': '縮尺', 'at': at(1), 'choices': ['右下'], 'note': '', 'stops': False}
+        stop, text = g.answered_gate('child-a', 'compass-903', [row], None)
+        self.assertEqual((stop, '右下' in text), (False, True))
+        self.assertEqual(g.answered_gate('child-a', 'compass-903', [row], None), (False, ''))
+
+
+class Order(Base):
+    def setUp(self):
+        super().setUp()
+        fl = FakeLayers(project={'layer.json': {'ordered_approvals': ['print'], 'ordered_item_words': ['印刷に回す']}})
+        fl.__enter__()
+        self.addCleanup(fl.__exit__, None, None, None)
+        self.merged = set()
+
+    def ahead(self, pr):
+        return [r['pr'] for r in g.ahead(pr, g.order_rows(), lambda p: p in self.merged)]
+
+    def test_ahead_is_everything_before_that_is_not_finished(self):
+        g.set_order(['#11', 'https://example.test/pull/12', '13'])
+        self.assertEqual((self.ahead('11'), self.ahead('12'), self.ahead('99')), ([], ['11'], []))
+        self.merged.add('11')
+        self.assertEqual((self.ahead('12'), self.ahead('13')), ([], ['12']))
+        g.set_order(pr='13', state='go')
+        self.assertEqual(self.ahead('13'), [])
+
+    def test_order_is_shown_only_for_listed_approvals(self):
+        note = lambda pr, **kw: g.order_note({'pr': pr, 'approval': 'print', **kw})  # noqa: E731
+        self.assertEqual(note('12'), '')  # 表が無い
+        g.set_order(['11', '12'])
+        self.assertIn('← このチケット', note('#12'))
+        self.assertEqual(note('99'), '')
+        self.assertEqual(note('12', approval='design', title='凡例の形'), '')
+        self.assertTrue(note('12', approval='design', options=[{'label': 'この形で印刷に回す'}]))
+
+    def test_new_order_keeps_the_state_and_refuses_bad_rows(self):
+        g.set_order(['11', '12'])
+        g.set_order(pr='11', state='done')
+        self.assertEqual([(r['pr'], r['state']) for r in g.set_order(['12', '11'])], [('12', 'wait'), ('11', 'done')])
+        for prs in (['11', '11'], ['色']):
+            with self.assertRaises(ValueError):
+                g.set_order(prs)
+        with self.assertRaises(ValueError):
+            g.set_order(pr='77', state='go')
+
+    def test_published_approvals_are_logged_for_the_count(self):
+        g.set_order(['11', '12'])
+        note = lambda pr, **kw: g.note_order({'id': f'i{pr}', 'pr': pr, 'approval': 'print', **kw}, '2015-04-13 06:00:01', lambda p: False)  # noqa: E731
+        note('11'), note('12'), note('99')
+        self.assertIsNone(note('12', approval='design'))
+        with open(os.path.join(self.dir, g.ORDER_CHECKS), encoding='utf-8') as f:
+            self.assertEqual([(r['item'], r['in_turn']) for r in map(json.loads, f)], [('i11', True), ('i12', False), ('i99', None)])
+
+    def test_child_is_told_when_an_answered_pr_gets_its_turn(self):
+        g.set_order(['11', '12'])
+        for pr in ('11', '12', '99'):
+            g.note_order({'id': f'i{pr}', 'pr': pr, 'approval': 'print', 'child': 'child-a'}, '2015-04-13 06:00:01', lambda p: False)
+        kept = lambda: sorted(g.read_json(os.path.join(self.dir, g.WAITING), {}))  # noqa: E731
+        self.assertEqual(kept(), ['i12', 'i99'])  # 初めから順番の来ている PR は覚えない
+        state = {'todo': [{'id': 'i12'}, {'id': 'i99'}]}
+        yes = [{'question_id': i, 'choices': ['刷る']} for i in ('i12', 'i99')]
+        sent = []
+
+        def turn(answers, merged=(), ok=True, state=state):
+            return g.turns_come(lambda *a: sent.append(a) or ok, lambda p: p in merged, state, answers)
+        self.assertEqual(turn(yes), [])  # 順番の前と、表に無い PR
+        self.assertEqual(turn([], merged=['11']), [])  # 答えの前
+        self.assertEqual(turn([{'question_id': 'i12', 'choices': [g.COMMENT]}], merged=['11']), [])
+        self.assertEqual(sent, [])
+        self.assertEqual(turn(yes, merged=['11'], ok=False), [])  # 届かなければ次の回に送る
+        self.assertEqual(turn(yes, merged=['11'], state={}), ['i12'])  # 答えたチケットは一覧から消えている
+        self.assertEqual((sent[-1][0], '刷る' in sent[-1][2]), ('child-a', True))
+        self.assertEqual(turn(yes, merged=['11']), [])
+        g.set_order(['11', '99'])
+        self.assertEqual(turn(yes, merged=['11']), ['i99'])  # 後から表に載った PR
+
+    def test_withdrawn_and_merged_items_are_forgotten(self):
+        g.remember_waiting('gone', 'child-a', '12')
+        g.remember_waiting('in', 'child-a', '13')
+        self.assertEqual(g.turns_come(self.fail, lambda p: p == '13', {'todo': [{'id': 'in'}]}, []), [])
+        self.assertEqual(g.read_json(os.path.join(self.dir, g.WAITING), None), {})
+
+    def test_approval_before_its_turn_still_goes_to_the_list(self):
+        draft = os.path.join(self.dir, 'legend-900b.json')
+        with open(draft, 'w', encoding='utf-8') as f:
+            json.dump({'item': {'title': '凡例', 'pr': '12', 'approval': 'print'}}, f, ensure_ascii=False)
+        g.set_order(['11', '12'])
+        r = coord_route.route({'kind': 'child_ask', 'child': 'child-a', 'body': f'チケット: {draft}'}, {}, {'children': {}}, check=lambda i: [])[0]
+        self.assertEqual(r, 'list')
+
+
+if __name__ == '__main__':
+    unittest.main()

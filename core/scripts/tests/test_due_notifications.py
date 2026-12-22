@@ -1,6 +1,7 @@
 """sync_live.due_notifications のテスト: 見直しの時刻を過ぎたタスクと点検を、窓口への通知にまとめる"""
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -56,6 +57,93 @@ class DueNotifications(unittest.TestCase):
         _, body = sync_live.due_notifications({'ledger': {'found': rows}}, {}, NOW_S, NOW)[0]
         self.assertIn('ほか 3 件', body)
         self.assertNotIn('row-13', body)
+
+
+class StewardTakesTheReviewNotices(unittest.TestCase):
+    """作業の記録と要求の見直しの通知は、窓口でなく作業の記録の担当が受ける。担当がいない・届かないときだけ窓口へ"""
+    CONFIG = {'ledger_steward': 'keeper-a', 'children': {'keeper-a': 's1'}}
+
+    def test_only_the_review_notices_go_to_the_steward(self):
+        for subject in ('LEDGER-NEGLECT 新しく', 'OWNER-ASK-DUE まだ', 'COORD-LEDGER-DUE 1 件', 'MOVER-DUE 無し', 'WAIT-LOOK w1'):
+            self.assertEqual(sync_live.steward_receiver(subject, self.CONFIG), 'keeper-a', subject)
+            self.assertIsNone(sync_live.steward_receiver(subject, {'ledger_steward': 'keeper-a', 'children': {}}), subject)
+        for subject in ('WAIT-ARRIVED w1', 'WAIT-EXPIRED w1', 'CHILD-GONE x', 'ANSWER-PENDING-DUE'):
+            self.assertIsNone(sync_live.steward_receiver(subject, self.CONFIG), subject)
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        p = mock.patch.object(sync_live, 'DASH', t.name)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def deliver(self, config, send_ok=True, now=False):
+        sent, told = [], []
+        with mock.patch.object(sync_live, 'load_config', return_value=config), \
+                mock.patch.object(sync_live, 'send_to_child', side_effect=lambda *a: sent.append(a) or send_ok), \
+                mock.patch.object(sync_live, 'notify_coordinator', side_effect=lambda *a: told.append(a) or True):
+            fn = sync_live.deliver_to_steward_now if now else sync_live.deliver_to_steward
+            self.assertTrue(fn('MOVER-DUE 無し 1 件', '動かない: item-a'))
+        return sent, told
+
+    def test_delivery_and_fallback(self):
+        sent, told = self.deliver(self.CONFIG, now=True)
+        self.assertEqual((sent[0][:2], told), (('keeper-a', 'MOVER-DUE 無し 1 件'), []))
+        self.assertIn('本人の判断が要る物', sent[0][2])
+        sent, told = self.deliver({'children': {}})
+        self.assertEqual((sent, told), ([], [('MOVER-DUE 無し 1 件', '動かない: item-a')]))
+        sent, told = self.deliver(self.CONFIG, send_ok=False, now=True)
+        self.assertIn('keeper-a に届かず', told[0][0])
+        self.assertEqual(self.deliver(self.CONFIG), ([], []))  # 急ぎでない通知は溜めるだけ
+
+    def flush(self, now_s, config=None, ok=True):
+        sent, told = [], []
+        with mock.patch.object(sync_live, 'load_config', return_value=config or self.CONFIG), \
+                mock.patch.object(sync_live, 'send_to_child', side_effect=lambda *a: sent.append(a) or ok), \
+                mock.patch.object(sync_live, 'notify_coordinator', side_effect=lambda *a: told.append(a) or True):
+            sync_live.flush_steward_digest(now_s)
+        return sent, told
+
+    def test_digest_is_one_message_per_30_minutes_with_each_row_once(self):
+        with mock.patch.object(sync_live, 'load_config', return_value=self.CONFIG):
+            sync_live.deliver_to_steward('LEDGER-NEGLECT 1 件', 'row-a-1 [found] 動いていない\n片付け方の文')
+            sync_live.deliver_to_steward('COORD-LEDGER-DUE 2 件', '[found] row-a-1 (状態): 題\n[found] row-b-2 (状態): 題\n片付け方の文')
+            sync_live.deliver_to_steward('MOVER-DUE 1 件', '済んだと返した: row-b-2 (child-b)')
+        sent, _ = self.flush(NOW_S)
+        self.assertEqual(len(sent), 1)
+        text = sent[0][2]
+        self.assertEqual([text.count(w) for w in ('row-a-1', 'row-b-2', '片付け方の文')], [1, 1, 1])
+        self.assertIn('動いていない (ほかの通知: COORD-LEDGER-DUE)', text)
+        self.assertNotIn('MOVER-DUE 1 件\n\n', text)
+        self.deliver(self.CONFIG)
+        self.assertEqual(self.flush(NOW_S + 1799), ([], []))
+        self.assertEqual(len(self.flush(NOW_S + 1800)[0]), 1)
+        self.assertEqual(self.flush(NOW_S + 9999), ([], []))  # 空なら送らない
+
+    def test_digest_that_cannot_be_delivered_goes_to_the_coordinator(self):
+        self.deliver(self.CONFIG)
+        self.assertIn('keeper-a に届かず', self.flush(NOW_S, ok=False)[1][0][0])
+        self.deliver(self.CONFIG)
+        self.assertEqual(self.flush(NOW_S + 1800, config={'children': {}}), ([], [('MOVER-DUE 無し 1 件', '動かない: item-a')]))
+
+    def test_long_digest_leaves_the_rest_for_the_next_one(self):
+        with mock.patch.object(sync_live, 'load_config', return_value=self.CONFIG):
+            for i in range(3):
+                sync_live.deliver_to_steward(f'STALLED-ROWS {i}', f'row-{i}-1 ' + '長' * 7000)
+        self.assertEqual(['row-0' in self.flush(NOW_S)[0][0][2], 'row-1' in self.flush(NOW_S + 1800)[0][0][2]], [True, True])
+
+    def test_notify_due_sends_the_coordinators_rows_to_the_steward(self):
+        rows = {'ledger': {'found': [{**row('item-a', '2003-04-05 06:07'), 'mover': {'kind': 'coord'}}]}}
+        sent, told, kept = [], [], []
+        with mock.patch.object(sync_live, 'read_json', side_effect=lambda p, d: rows if p == sync_live.STATE else {}), \
+                mock.patch.object(sync_live, 'load_config', return_value=self.CONFIG), \
+                mock.patch.object(sync_live, 'send_to_child', side_effect=lambda *a: sent.append(a) or True), \
+                mock.patch.object(sync_live, 'notify_coordinator', side_effect=lambda *a: told.append(a)), \
+                mock.patch.object(sync_live, 'write_json_atomic', side_effect=lambda p, d: kept.extend(d['items']) if p.endswith('steward-digest.json') else None), \
+                mock.patch.object(sync_live, 'layer_notices', return_value=[]):
+            sync_live.notify_due()
+        self.assertIn('COORD-LEDGER-DUE 1 件', [i['subject'] for i in kept])
+        self.assertFalse([t for t in told if 'LEDGER' in t[0]])
 
 
 class LedgerStewardRouting(unittest.TestCase):

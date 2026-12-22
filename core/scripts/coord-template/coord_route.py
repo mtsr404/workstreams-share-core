@@ -62,10 +62,70 @@ def overlapping_children(text, child, areas, state):
     return out
 
 
+REMOTE_DRAFTS = os.path.join(DASH, 'fetched-drafts')  # 別の PC の担当の下書きと図のコピー。この下に、元の絶対パスのまま置く
+
+
+def remote_copy(path):
+    return os.path.join(REMOTE_DRAFTS, str(path).lstrip('/'))
+
+
+def _inside(path, root):
+    return isinstance(path, str) and '\n' not in path and os.path.isabs(path) and os.path.normpath(path).startswith(root.rstrip('/') + '/')
+
+
+def local_draft(path, child, config, fetch=None):
+    """下書き path をこの PC で読めるパス。別の PC の担当 (config の child_hosts) の下書きは、下書きが指す図・ファイルと一緒にコピーし、
+    コピーの中のパスもコピー先に書き換える。コピーするのはその担当の worktree の下の物だけ。読めなければ None。
+    取り寄せるのはレイヤーの関数 fetch_remote_files(担当, [絶対パス], 置く所) → 取れたか"""
+    if os.path.isfile(path):
+        return path
+    root = str(((config.get('child_hosts') or {}).get(child) or {}).get('path') or '')
+    fetch = fetch or layers.impl_value('fetch_remote_files')
+    if not root or not callable(fetch) or not _inside(path, root) or not fetch(child, [os.path.normpath(path)], REMOTE_DRAFTS):
+        return None
+    local = remote_copy(os.path.normpath(path))
+    try:
+        with open(local, encoding='utf-8') as f:
+            data = json.load(f)
+        at = os.path.getmtime(local)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if not isinstance(data.get('item'), dict):
+        data = {'item': data}  # coord-checkpoint の無い PC の担当は、欄を包まずに書く
+    files = set()
+
+    def walk(v, change):
+        if isinstance(v, dict):
+            return {k: walk(x, change) for k, x in v.items()}
+        if isinstance(v, list):
+            return [walk(x, change) for x in v]
+        return change(v) if isinstance(v, str) else v
+
+    def note(v):
+        full = v if os.path.isabs(v) else os.path.join(root, v) if '/' in v and len(v) < 400 and '\n' not in v and '://' not in v else ''
+        if full and _inside(full, root):
+            files.add(os.path.normpath(full))
+        return v
+    walk(data, note)
+    if files:
+        fetch(child, sorted(files), REMOTE_DRAFTS)  # 無い物は後のチェックが「ファイルが無い」と言う
+    data = walk(data, lambda v: remote_copy(os.path.normpath(v)) if _inside(v, root) and os.path.exists(remote_copy(os.path.normpath(v))) else v)
+    for kind in layers.KINDS:  # coord-checkpoint が担当の側で書き足す欄 (計画の要約など) を、ここで書き足す
+        for fill in getattr(layers.impl(kind), 'DRAFT_FILLS', ()) or ():
+            layers.guarded(fill, '下書きの書き足し')(data['item'])
+    with open(local, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.utime(local, (at, at))  # 書き直したかを元のファイルの時刻で見る (same_draft_settled)
+    return local
+
+
 def absolute_paths(item, draft):
     """下書きの図・動画の相対パスを、担当の worktree (下書きのある .scratch の上) から解決する。
-    担当は自分の worktree でチェックするので、窓口の場所から見ると相対パスは無いことになる"""
-    root = draft.split('/.scratch/')[0] if '/.scratch/' in draft else os.path.dirname(draft)
+    担当は自分の worktree でチェックするので、窓口の場所から見ると相対パスは無いことになる。
+    別の PC の担当の下書きのコピーは窓口の .scratch の中にあるので、最後の .scratch で区切る"""
+    root = draft.rsplit('/.scratch/', 1)[0] if '/.scratch/' in draft else os.path.dirname(draft)
 
     def fix(p):
         p = str(p or '')
@@ -93,24 +153,27 @@ def route(ev, state=None, config=None, check=None):
         return 'deliver', f'担当 {own} へその場で届ける', {'to': own}
     if kind == 'child_ask':
         m = DRAFT_PATH.search(_text(ev.get('subject'), ev.get('body')))
-        if not m or not os.path.isfile(m.group(1)):
+        if not m:
             return 'coord', '下書き (チケット: <ファイル>) の無い質問', {}
+        path = local_draft(m.group(1), ev.get('child'), config)
+        if not path:
+            return 'coord', f'下書き {m.group(1)} がこの PC から読めない', {}
         try:
-            with open(m.group(1), encoding='utf-8') as f:
+            with open(path, encoding='utf-8') as f:
                 item = {'child': ev.get('child'), **((json.load(f) or {}).get('item') or {})}
         except (OSError, ValueError):
             return 'coord', '下書きが読めない', {}
-        item = absolute_paths(item, m.group(1))
+        item = absolute_paths(item, path)
         errors = (check or _publish_check)(item)
         if errors:
-            return 'back', 'チェックで止まる: ' + ' / '.join(str(e)[:60] for e in errors[:2]), {'draft': m.group(1), 'errors': len(errors)}
+            return 'back', 'チェックで止まる: ' + ' / '.join(str(e)[:60] for e in errors[:2]), {'draft': path, 'errors': len(errors)}
         same = [t['id'] for t in state.get('todo') or [] if (t.get('child') or t.get('task')) == ev.get('child') and t.get('status', 'open') == 'open'
                 and t.get('kind') == 'question']
         text = _text(item.get('title'), item.get('decide'), item.get('why'))
         over = overlapping_children(text, ev.get('child'), config.get('child_areas'), state)
         if over:
-            return 'coord', 'ほかの担当の範囲にかかる: ' + ', '.join(over), {'draft': m.group(1)}
-        return 'list', 'チェックを通る。担当の言葉のまま一覧へ' + (f' (同じ担当の開いた質問 {len(same)} 件は担当が閉じるか置き換える)' if same else ''), {'draft': m.group(1), 'same_child_open': same}
+            return 'coord', 'ほかの担当の範囲にかかる: ' + ', '.join(over), {'draft': path}
+        return 'list', 'チェックを通る。担当の言葉のまま一覧へ' + (f' (同じ担当の開いた質問 {len(same)} 件は担当が閉じるか置き換える)' if same else ''), {'draft': path, 'same_child_open': same}
     if kind == 'child_flag':
         if FLAG_COORD.search(_text(ev.get('subject'), ev.get('body'))):
             return 'coord', '担当が止まった・範囲・窓口への依頼を書いた', {}
@@ -244,7 +307,7 @@ def same_draft_settled(asked, messages, marks):
             continue
         if (message_time_s(m) or 0) < (asked_s or 0):
             try:
-                if os.path.getmtime(draft) > (item_time_s(mark, 'at') or 0):
+                if os.path.getmtime(draft if os.path.exists(draft) else remote_copy(draft)) > (item_time_s(mark, 'at') or 0):
                     continue
             except OSError:
                 pass
@@ -367,7 +430,7 @@ def act(row, state, run=None, replied=None):
     return {}
 
 
-def submit(child, draft, run=None, messages=None, marks=None, now_s=None):
+def submit(child, draft, run=None, messages=None, marks=None, now_s=None, note=None):
     """担当の下書きを、担当の coord-checkpoint ask がその場で一覧へ出す (route・act は監視がinbox の質問に使うものと同じ)。(記録の行, 担当へ伝える文)。
     質問を窓口の inboxへ送ってから監視が出すと、窓口が先に読んで手で出してしまい、二重の手間になる。
     出せたかは settled(row) で見る。出せなければ呼ぶ側が理由を付けて窓口へ送る"""
@@ -388,7 +451,8 @@ def submit(child, draft, run=None, messages=None, marks=None, now_s=None):
             told.append(args[args.index('--text') + 1])
             return 0, ''
         return run(args)
-    row = {'ev': f'direct-{int(now_s)}-{child}', 'at': stamp, 'kind': 'child_ask', 'child': child, 'item': None, 'msg_id': None, 'direct': True}
+    row = {'ev': f'direct-{int(now_s)}-{child}', 'at': stamp, 'kind': 'child_ask', 'child': child, 'item': None, 'msg_id': None, 'direct': True,
+           **({'undecided': str(note)[:300]} if note else {})}
     try:
         r, why, extra = route({'kind': 'child_ask', 'child': child, 'body': asked['body']}, state, config)
         row.update(route=r, why=why, routed_at=stamp, **extra)
@@ -414,6 +478,62 @@ def left_to_coordinator(row):
     if on_list(row) or row.get('acted') == 'back':
         return ''
     return str(row.get('act_note') or row.get('why') or '理由が分からない')
+
+
+DRAFT_WAIT_S = 600  # スクリプトがこの時間たっても動かしていない下書きは、窓口が受けてよい (スクリプトが止まっても質問を埋もれさせない)
+
+
+def draft_waiting(asked, child, config, rows=None, now_s=None):
+    """手で送られた下書き付きの質問 (inbox の 1 通) で、スクリプトがまだ振り分けていない物か。窓口が先に返事をすると act が引き、
+    窓口が手で出すことになるので、窓口のコマンドがこれを見て止める。待たせる理由の文、窓口が受けてよければ空"""
+    from coord_common import message_time_s, read_jsonl
+    m = DRAFT_PATH.search(_text(asked.get('subject'), asked.get('body')))
+    if not m or not (os.path.isfile(m.group(1)) or child in (config.get('child_hosts') or {})):
+        return ''
+    now_s = time.time() if now_s is None else now_s
+    asked_s = message_time_s(asked)
+    if not asked_s or now_s - asked_s >= DRAFT_WAIT_S:
+        return ''
+    rows = read_jsonl(SHADOW)[-2000:] if rows is None else rows
+    if any(r.get('msg_id') == asked.get('id') for r in rows):
+        return ''  # もう振り分けた (一覧に出した・返した・窓口に回した)
+    left = int((DRAFT_WAIT_S - (now_s - asked_s)) // 60) + 1
+    return (f"質問 {asked.get('id')} の下書きは、{layers.scripts_word()}が 1 分以内に一覧に出す。窓口は返事も取り込みもしない。"
+            f"窓口が受ける話なら coord.py route hold <担当> --reason \"<理由>\" で止めてから受ける。{left} 分たっても動かなければ窓口が受けてよい")
+
+
+def waiting_drafts(messages, config, now_s=None):
+    """inbox の質問のうち、スクリプトがまだ振り分けていない下書きの id (窓口のキューに出さない。10 分たっても動かなければ出る)"""
+    import coord_common
+    if (config or {}).get('route') != 'live':
+        return set()
+    names, holds, rows = coord_common.child_handles(config), read_json(HOLDS, {}) or {}, coord_common.read_jsonl(SHADOW)[-2000:]
+    return {m['id'] for m in messages or [] for child in [names.get(m.get('from_handle'))]
+            if m.get('id') and m.get('type') == 'question' and child and child not in holds and draft_waiting(m, child, config, rows, now_s)}
+
+
+def early_touch(ids=(), draft=None, config=None, messages=None, rows=None, now_s=None):
+    """窓口が片付けよう・取り込もうとしている質問のうち、スクリプトの番の物の理由の文 (無ければ空)。
+    確認できないとき (inbox が読めない・route が live でない・スクリプト自身の呼び出し) は止めない"""
+    if os.environ.get('COORD_ROUTE_SEND') or os.environ.get('COORD_AUTO_SEND') or not (ids or draft):
+        return ''
+    try:
+        import coord_common
+        config = load_config() if config is None else config
+        if (config or {}).get('route') != 'live':
+            return ''
+        if messages is None:
+            messages, _ = coord_common.inbox_messages(config, 200, None, 15)
+        names, holds = coord_common.child_handles(config), read_json(HOLDS, {}) or {}
+        for m in messages or []:
+            child = names.get(m.get('from_handle'))
+            hit = m.get('id') in ids or (draft and os.path.abspath(draft) in drafts_in(m))
+            why = draft_waiting(m, child, config, rows, now_s) if hit and m.get('type') == 'question' and child and child not in holds else ''
+            if why:
+                return why
+    except Exception as e:  # noqa: BLE001  確認できなくても窓口の手は止めない
+        print(f'下書きの順番を確認できなかった ({type(e).__name__}: {str(e)[:80]})')
+    return ''
 
 
 def auditor_item_ask(ev):

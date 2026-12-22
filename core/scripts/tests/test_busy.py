@@ -194,6 +194,37 @@ class Queue(unittest.TestCase):
         self.assertEqual(mark.call_args[0][:2], (['msg-old'], 'superseded'))
         self.assertEqual([r['id'] for r in json.load(open(os.path.join(d, 'coord-queue.json')))['rows']], ['msg-new'])
 
+    def queued(self, age_s, routed=(), holds=None, **config):
+        """下書き付きの質問 1 通と下書きの無い質問 1 通が届いているときに、窓口のキューに載る id"""
+        import coord_route
+        with tempfile.TemporaryDirectory() as d:
+            draft = os.path.join(d, 'legend-2.json')
+            open(draft, 'w').close()
+            messages = [{**self.ask(age_s, 'msg-draft'), 'body': f'チケット: {draft}'}, self.ask(age_s, 'msg-plain')]
+            with open(os.path.join(d, 'shadow.jsonl'), 'w', encoding='utf-8') as f:
+                f.writelines(json.dumps({'msg_id': m}) + '\n' for m in routed)
+            with open(os.path.join(d, 'holds.json'), 'w', encoding='utf-8') as f:
+                json.dump(holds or {}, f)
+            with mock.patch.object(sync_live, 'load_config', return_value={'run_id': RUN, 'route': 'live', **config}), \
+                 mock.patch.object(cb, 'BUSY', os.path.join(d, 'b.jsonl')), \
+                 mock.patch.object(coord_route, 'SHADOW', os.path.join(d, 'shadow.jsonl')), \
+                 mock.patch.object(coord_route, 'HOLDS', os.path.join(d, 'holds.json')), \
+                 mock.patch.object(sync_live, 'read_json', side_effect=lambda p, default: default), \
+                 mock.patch.object(sync_live.coord_common, 'read_child_asks', return_value={}), \
+                 mock.patch.object(sync_live.coord_common, 'child_handles', return_value={'h-c': 'child-c'}):
+                sync_live.record_busy(T0, inbox=lambda *a: (messages, None), unread_reports=lambda: {})
+            with open(os.path.join(d, 'coord-queue.json'), encoding='utf-8') as f:
+                return sorted(r['id'] for r in json.load(f)['rows'])
+
+    def test_draft_the_script_has_not_routed_is_not_handed_to_the_coordinator(self):
+        both = ['msg-draft', 'msg-plain']
+        self.assertEqual(self.queued(60), ['msg-plain'])
+        self.assertEqual(self.queued(599), ['msg-plain'])
+        self.assertEqual(self.queued(601), both)  # 10 分たっても動かなければ窓口が受ける
+        self.assertEqual(self.queued(60, routed=['msg-draft']), both)  # 振り分けて窓口に回った
+        self.assertEqual(self.queued(60, holds={'child-c': {'reason': '色を決め直す'}}), both)
+        self.assertEqual(self.queued(60, route='shadow'), both)
+
 
 if __name__ == '__main__':
     unittest.main()

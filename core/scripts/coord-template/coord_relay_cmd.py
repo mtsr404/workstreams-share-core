@@ -228,6 +228,11 @@ def send(a):
     if a.owner_words:
         _coord.check_note_or_die(a.owner_words + answered_item_context(indexes), coord_note, added, a.child, 'send', getattr(a, 'note_checked', None))
     re_ids = re_ids_of(a)
+    if re_ids and not indexes:  # 本人の答えを渡す文は止めない
+        import coord_route
+        early = coord_route.early_touch(ids=re_ids)
+        if early:
+            _coord.die('送らなかった: ' + early)
     interrupt = (getattr(a, 'interrupt', None) or '').strip()
     if interrupt:
         coord_events.add('coord_interrupt', child=a.child, reason=interrupt[:200])
@@ -363,6 +368,10 @@ def child_asks(a):
             _coord.die(f"id は {runtime.word('message_id')} の形: {' '.join(bad)}")
         if len(str(a.note or '').strip()) < coord_common.CHILD_ASK_NOTE_MIN:
             _coord.die(f'--note に、どう片付けたか (一覧のチケット・{layers.child_word()}への連絡・答えた内容など) を {coord_common.CHILD_ASK_NOTE_MIN} 字以上書く')
+        import coord_route
+        early = coord_route.early_touch(ids=a.ids)
+        if early:
+            _coord.die('記録しなかった: ' + early)
         coord_common.mark_child_asks(a.ids, 'done', note=a.note)
         print(f'{len(a.ids)} 件の質問を片付けたと記録した: {a.note}')
         return

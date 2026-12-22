@@ -450,6 +450,21 @@ class WatchNeglect(FreshCentral, unittest.TestCase):
         self.assertIn('30 分たっても放置のまま', self.sent[1][0])
         self.assertIn('waiter', self.sent[1][1])
 
+    def test_only_the_second_notice_is_sent_to_the_steward_at_once(self):
+        """作業の記録の担当には、2 回目の放置だけ先に送り、1 回目と 3 回目からは 30 分のまとめに入れる。1 回目はまとめが出る時刻から 30 分を数える"""
+        at0 = time.mktime(time.strptime(NOW, '%Y-%m-%d %H:%M'))
+        with open(os.path.join(self.dir, 'steward-digest.json'), 'w') as f:
+            json.dump({'last_sent_s': at0 - 600}, f)  # 次のまとめは 20 分後
+        kept, now = [], []
+        with mock.patch.object(sync_live, 'DASH', self.dir), \
+                mock.patch.object(sync_live, 'deliver_to_steward', lambda s, b: kept.append(s) or True), \
+                mock.patch.object(sync_live, 'deliver_to_steward_now', lambda s, b: now.append(s) or True):
+            counts = []
+            for m in (0, 31, 49, 50, 79, 101):
+                sync_live.watch_neglect({'kid': {'gone': True}}, now_s=at0 + m * 60)
+                counts.append((len(kept), len(now)))
+        self.assertEqual(counts, [(1, 0), (1, 0), (1, 0), (1, 1), (1, 1), (2, 1)])
+
     def test_neglect_notice_is_not_held_for_the_digest(self):
         """放置の通知は 30 分のまとめに溜めず、すぐ窓口を起こす"""
         self.assertTrue('LEDGER-NEGLECT 新しく放置になったタスク 1 件'.startswith(sync_live.urgent_subjects()))

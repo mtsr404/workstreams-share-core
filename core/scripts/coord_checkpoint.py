@@ -7,6 +7,7 @@
                        レイヤーが下書きの欄を足していれば (登録 DRAFT_FIELDS)、その欄も --<欄> で書ける (何が要るかはレイヤーの決まり)
   coord-checkpoint check <名前>   (窓口が一覧に出すときと同じ検査。止めるものと注意を分けて出す)
   coord-checkpoint ask <名前>     (check を掛け、通ればその場で本人の一覧に出す。出せないときだけ、理由を付けて窓口へ質問を送る)
+  coord-checkpoint order          (読むだけ。窓口が決めた、PR を入れる順番の表)
   coord-checkpoint crosscheck <名前>  (人に送る文: --item-file の sources_read・facts_table と acts の copy の文を、経緯を知らない読み手に突き合わせさせる)
   coord-checkpoint pull <チケットの id> [--field <欄>]...  (読むだけ。一覧の今のチケット (窓口が直した後の文・plan_summary の計画の要約など) を JSON で出す。
                        窓口の記録 (dashboard/state.json) を自分で開かない)
@@ -300,8 +301,17 @@ def cmd_ask(a, common, dash, root):
         print(f'{runtime.cmd("ask")} で、本文に「チケット: {path}」の 1 行を書いて送る', file=sys.stderr)
         return 0
     os.environ['COORD_AUTO_SEND'] = '1'  # ここから呼ぶ coord.py は窓口の返事に数えない
+    import coord_ask_gates
     import coord_route  # 窓口のフォルダの版 (load_common が道を通した)
-    row, told = coord_route.submit(a.child_key, path)
+    stop, seen = coord_ask_gates.answered_gate(a.child_key, a.name, coord_ask_gates.recent_answers(a.name, (read_file(path) or {}).get('item') or {}, a.child_key), a.undecided)
+    if seen:
+        print(seen)
+    if stop:
+        return 1
+    order = coord_ask_gates.order_note((read_file(path) or {}).get('item') or {})
+    if order:
+        print(order)
+    row, told = coord_route.submit(a.child_key, path, note=a.undecided)
     if told:
         print('\n'.join(told))
     why = coord_route.left_to_coordinator(row)
@@ -316,6 +326,13 @@ def cmd_ask(a, common, dash, root):
         print(f'一覧に出せず (理由: {why})、窓口へも送れなかった: {detail}', file=sys.stderr)
         return 1
     print(f'{ASK_SENT} (理由: {why})。{detail}')
+    return 0
+
+
+def cmd_order(a, common, dash, root):
+    """窓口が決めた順番の表を出す (読むだけ)"""
+    import coord_ask_gates
+    print(coord_ask_gates.order_text(coord_ask_gates.order_rows()))
     return 0
 
 
@@ -422,7 +439,9 @@ def main(argv=None):
     x.set_defaults(fn=cmd_list)
     x = sub.add_parser('check'); x.add_argument('name'); x.add_argument('--prior-ok', help=argparse.SUPPRESS); x.set_defaults(fn=cmd_check)
     x = sub.add_parser('ask', help='check を掛け、通ればその場で一覧に出す。出せないときだけ窓口へ質問を送る'); x.add_argument('name')
+    x.add_argument('--undecided', help='24 時間以内の本人の答えがあるとき: その答えで決まっていない点を 1 行で')
     x.add_argument('--prior-ok', help=argparse.SUPPRESS); x.set_defaults(fn=cmd_ask)
+    x = sub.add_parser('order', help='読むだけ: 窓口が決めた、PR を入れる順番の表を出す'); x.set_defaults(fn=cmd_order)
     x = sub.add_parser('crosscheck', help='人に送る文: 経緯を知らない item_reader に事実の表 (facts_table) と文 (acts の copy) を突き合わせさせる'); x.add_argument('name')
     x.set_defaults(fn=cmd_crosscheck)
     x = sub.add_parser('pull', help='読むだけ: 一覧の今のチケット (窓口が直した後の文・計画の要約 plan_summary など) を JSON で出す'); x.add_argument('id')

@@ -251,6 +251,11 @@ def todo_fill_tasks(a):
 
 
 def todo_add(a):
+    if getattr(a, 'from_child', None):
+        import coord_route
+        early = coord_route.early_touch(draft=a.from_child)
+        if early:
+            _coord.die('取り込まなかった: ' + early)
     with _coord.StateEdit() as s:
         ids = {t['id'] for k in ('todo', 'todo_drafts', 'questions', TODO_WAITING) for t in s.get(k, [])}
         if a.id in ids:
@@ -470,6 +475,11 @@ def todo_publish(a):
         t['why'] = why_with_decide(t)
         coord_common.wrap_item_text(t)
         t['published_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
+        try:
+            import coord_ask_gates
+            coord_ask_gates.note_order(t, t['published_at'])
+        except Exception as e:  # noqa: BLE001  記録できなくても出す
+            print(f'順番どおりかを残せなかった: {e!r}'[:200])
         try:  # 内容を作るのに使ったモデルを、出すときに拾う (監視も 1 分ごとに拾う)
             import coord_models
             # キーを握っているので、実行環境に聞かずに済むチケット (担当の下書きのファイルから worktree が分かる) だけ拾う。ほかは監視が 1 分以内に拾う
