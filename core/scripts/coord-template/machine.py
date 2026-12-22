@@ -5,7 +5,7 @@ PC ごとのやり方は PC のアダプター (layers/machine/impl.py) が持�
 (常駐の仕組みとコンテナは無いものとして扱い、URL は既定のブラウザで開く)。
 
 アダプターの形 (どれも省ける。省いたものは下の既定になる):
-- 定数: WORDS (呼び名。キーは word の docstring)・OS_SCHEMES・ABS_PATH_ROOTS・KIND_ALIASES・LEGACY (前の版との互換)
+- 定数: WORDS (呼び名。キーは word の docstring)・OS_SCHEMES・ABS_PATH_ROOTS・KIND_ALIASES・LEGACY (前のバージョンとの互換)
 - 関数: service_pid・service_last_exit・boot_time_s・open_url・reveal・open_file・container_cmd・container_ps_rows・container_stats_rows・
   listen_pids・process_cwd・app_path・copy_to_clipboard・pdf_to_png・screenshot・process_commands・process_environ・process_ages・process_started_s・launched_by_service・app_support_dir・release_free_memory・schedule_daily・unschedule_daily
   (このファイルの同じ名前の関数の形。何を渡し何が返るかは各関数の docstring)
@@ -91,7 +91,7 @@ def open_file(path):
 
 
 def kind_of(o):
-    """チケットの開く先 (open) の種類。前の版との互換: アダプターの KIND_ALIASES が、前の版のチケットに残る名前を一般の名前に読み替える"""
+    """チケットの開く先 (open) の種類。前のバージョンとの互換: アダプターの KIND_ALIASES が、前のバージョンのチケットに残る名前を一般の名前に読み替える"""
     k = str((o or {}).get('kind') or '')
     return (getattr(_pc(), 'KIND_ALIASES', {}) or {}).get(k, k)
 

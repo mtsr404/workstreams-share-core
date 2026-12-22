@@ -1,7 +1,7 @@
 """実行環境のアダプター: Orca。インターフェース runtime.py の関数を、Orca の CLI・本体・記録の形で実装する
 
-CLI の場所の順: 窓口の config.json の runtime_cli (前の版の orca_cli) > 環境変数 (layer.json の cli_env) > layer.json の cli。
-本体の場所: config の runtime_app (前の版の orca_app) > tools の orca-app (環境変数 COORD_TOOL_ORCA_APP・config の tools・個人のレイヤーの tools) > PC のアダプターの既定のフォルダ (インターフェース machine.app_path)。
+CLI の場所の順: 窓口の config.json の runtime_cli (前のバージョンの orca_cli) > 環境変数 (layer.json の cli_env) > layer.json の cli。
+本体の場所: config の runtime_app (前のバージョンの orca_app) > tools の orca-app (環境変数 COORD_TOOL_ORCA_APP・config の tools・個人のレイヤーの tools) > PC のアダプターの既定のフォルダ (インターフェース machine.app_path)。
 本人のタブに開く引き渡しのスクリプト (tools の handoff) の書き方と合図は、持ち主ごとに違うのでレイヤーの値 handoff に置く (どのレイヤーに置いてもよい。
 usage: 案内の文・ok: 終わりの合図・marks: 開いたと書いた跡)。無ければ、タブは tab create で開き、合図の語を持たない。
 本人の画面の使い方から来た言葉 (dashboard_pane など) は、レイヤーの値 runtime_words が足す (どのレイヤーに置いてもよい)。
@@ -302,11 +302,11 @@ PRESSES = [0]  # 開くボタンの押下の通し番号。後から別の押下
 
 def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
     """本人の画面の wt の worktree に path を開いて前に出し、「正しい画面が、ログイン済みで、前に出ている」ことを読んでから ok を返す。
-    url は今の版の開く先 (ローカルのファイルなら更新時刻を付けた file://)。
+    url は今の案の開く先 (ローカルのファイルなら更新時刻を付けた file://)。
     - 同じ URL のタブでも、eval が届かない物 (tab list にだけ残り、画面に無いタブ) は閉じて当たりにしない。
     - ログインの要る開く先 (direct でない) は、押すたびに引き渡しのスクリプトを通す (タブの使い回し・Basic 認証の渡し直し・ログイン・
       エラーの画面と expect の確認はスクリプトが持つ)。path の「|opt=…」などの指定は URL ではないので、ここで goto・tab create に使わない。
-    - ログインの要らない開く先は、生きているタブを今の版で開き直し、開き直せなければ作り直す。
+    - ログインの要らない開く先は、生きているタブを今の案で開き直し、開き直せなければ作り直す。
     - worktree を移し (activate)、タブを --focus で前に出し、tab current がそのタブになるまで出し直す。最後にタブの内容を読む
     - 本人を確認の間待たせないよう、内容の確認の前に前へ出す (引き渡しのスクリプトも確認の前に前へ出すので、worktree はその前に移す)。
       内容が正しくないと分かったら、この押下で作ったタブを閉じて前のタブへ戻し、何が出なかったかを error で返す
@@ -874,7 +874,7 @@ def new_workspace(command):
 def raw_worktree_note():
     return ('git worktree add は使わない。git で作った worktree は Orca がワークスペースとして本人の画面に出し、Orca の管理の外に残る。'
             'worktree が要るなら orca worktree create で作る (窓口から作る)。'
-            '別の版を見るだけなら git show <ref>:<path> か git archive <ref> | tar -x -C <フォルダ> を使う')
+            '別のコミットを見るだけなら git show <ref>:<path> か git archive <ref> | tar -x -C <フォルダ> を使う')
 
 
 def body_options():
@@ -1159,7 +1159,7 @@ DUE_NOTICES = (account_usage_notice, stale_account_notice, hook_restart_notice)
 
 
 def _window_note(row):
-    """使用率の欄の注の「 (週 12%)」。今の記録は used_pct と window、前の版の記録は weekly (週の使用率) を持つ。
+    """使用率の欄の注の「 (週 12%)」。今の記録は used_pct と window、前のバージョンの記録は weekly (週の使用率) を持つ。
     呼び名が記録に無ければエージェントの言葉 usage_window。使用率が無ければ注を付けない (None を画面に出さない)"""
     import agent
     pct = row.get('used_pct') if row.get('used_pct') is not None else row.get('weekly')

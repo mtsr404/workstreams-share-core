@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
-"""スキルを受け取った人が、共有のリポジトリの clone からスキルを入れ、毎日新しい版にそろえるスクリプト。
+"""スキルを受け取った人が、共有のリポジトリの clone からスキルを入れ、毎日新しいバージョンにそろえるスクリプト。
 
   python3 tools/install.py init --personal <個人のレイヤーのフォルダ> [--project <プロジェクトのレイヤーの clone>]
   python3 tools/install.py update [--apply] [--no-tests] [-j <並べる数>]
   python3 tools/install.py schedule [--at HH:MM]      毎日 update --apply を流すよう PC の常駐の仕組みに載せる (既定 08:30)
   python3 tools/install.py unschedule
-  python3 tools/install.py rollback                    1 つ前に入れた版へ戻す
+  python3 tools/install.py rollback                    1 つ前に入れたバージョンへ戻す
   python3 tools/install.py status
 
 init は設定 (<設定のフォルダ>/install.json) を書く。このスクリプトのあるリポジトリ (共通部分の clone) と、渡したプロジェクトのレイヤーの clone・
 個人のレイヤーのフォルダを覚える。個人のレイヤーのフォルダが無いか空なら、サンプル (examples/personal) をコピーする。
 設定のフォルダは環境変数 WORKSTREAMS_INSTALL_HOME (既定 ~/.workstreams-install)。
 
-update は既定で、することを並べるだけ。--apply で次を流す。どこかで落ちたら、そこで止まり、今入っている版はそのまま残る:
+update は既定で、することを並べるだけ。--apply で次を流す。どこかで落ちたら、そこで止まり、今入っているバージョンはそのまま残る:
   1. clone を取り直す (git pull --ff-only)。ローカルで変えた clone は取り直さずに止まる
-  2. 版 (clone の commit と個人のレイヤーの内容) が、今入っている版と同じなら何もしない (UPDATE_SAME)
+  2. バージョン (clone の commit と個人のレイヤーの内容) が、今入っているバージョンと同じなら何もしない (UPDATE_SAME)
   3. 新しいフォルダ (<設定のフォルダ>/builds/<時刻>) に組み立て (tools/assemble.py。アダプターは個人のレイヤーの adapters)、
      中央の記録の依存を入れ (npm ci)、組み立てたフォルダのコピーでテスト (**/tests/test_*.py) を流す
   4. スキルの場所 (個人のレイヤーの skill_dir) のリンクを新しいフォルダへ付け替える。その場所に本物のフォルダがあれば上書きせずに止まる。
-     前の版は 2 つまで残し、rollback で戻せる
+     前のバージョンは 2 つまで残し、rollback で戻せる
   5. フックを登録する (エージェントのアダプターの install_hooks。設定に無いものだけを足し、書く前の設定は記録する)
-  6. 窓口の登録簿 (個人のレイヤーの registry_dir) に登録された窓口ごとに、窓口のスクリプトを新しい版にそろえ (update-coord.sh --apply)、
+  6. 窓口の登録簿 (個人のレイヤーの registry_dir) に登録された窓口ごとに、窓口のスクリプトを新しいバージョンにそろえ (update-coord.sh --apply)、
      中央の記録のコードの場所を config.json に書き、起動し直す
 終わりの行: UPDATE_SAME・UPDATE_DRY_RUN・UPDATE_APPLIED・UPDATE_BUSY (ほかの update が流れている)・UPDATE_FAILED <理由>。
 UPDATE_APPLIED の後に窓口の更新で落ちた物があれば WARN の行を出し、終わりの値 1。
@@ -116,7 +116,7 @@ def check_node(cfg):
         raise Failed(f'node を動かせない ({node}): {e}。個人のレイヤーの layer.json の tools.node に Node.js {m.group(1)} 以上の場所を書く')
     got = re.match(r'v?(\d+)', out)
     if not got or int(got.group(1)) < int(m.group(1)):
-        raise Failed(f'node が古い ({node} は {out or "版を出さない"}。中央の記録は Node.js {m.group(1)} 以上が要る)。'
+        raise Failed(f'node が古い ({node} は {out or "バージョンを出さない"}。中央の記録は Node.js {m.group(1)} 以上が要る)。'
                      f'個人のレイヤーの layer.json の tools.node に Node.js {m.group(1)} 以上の場所を書く')
 
 
@@ -339,13 +339,13 @@ def cmd_update(a):
             print(f'  {k}: {src} ({n} commit 進む)' if n else f'  {k}: {src} (新しい commit は無い)')
         skill = skill_dir(cfg)
         fp = fingerprint(cfg)
-        print('== 2. 今入っている版と比べる')
+        print('== 2. 今入っているバージョンと比べる')
         linked = os.path.realpath(skill) if os.path.islink(skill) else None
         if not behind and fp == st.get('fingerprint') and linked and linked == os.path.realpath(st.get('current') or ''):
-            print(f'  同じ版 ({st["current"]})')
+            print(f'  同じバージョン ({st["current"]})')
             print('UPDATE_SAME')
             return 0
-        print(f'  新しい版にする (今: {st.get("current") or "入っていない"})')
+        print(f'  新しいバージョンにする (今: {st.get("current") or "入っていない"})')
         if os.path.lexists(skill) and not os.path.islink(skill):
             raise Failed(f'スキルの場所 {skill} に本物のフォルダかファイルがある。上書きしないので、退けてから流す')
         check_node(cfg)
@@ -392,7 +392,7 @@ def cmd_rollback(a):
     cfg, st = config(), state()
     prev = [p for p in st.get('previous') or [] if os.path.isdir(p)]
     if not prev:
-        sys.exit('戻す前の版が無い')
+        sys.exit('戻す前のバージョンが無い')
     try:
         skill = skill_dir(cfg)
         relink(skill, prev[0])

@@ -55,7 +55,7 @@ REPORT_NO_ASK = re.compile(r'(?:窓口に頼むこと|窓口の手)\s*[:：]\s*(
 
 LEDGER_TAG = re.compile(r'\[(?:タスク|台帳の行)\s+([A-Za-z][\w-]+)\]')
 COORD_HAND = re.compile(r'(?:窓口に頼むこと|窓口の手)\s*[:：](.*)', re.S)
-HAND_ITEM = re.compile(r'(?<![\w-])([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?![\w-])')  # 「窓口に頼むこと」に書いたチケットの id (英小文字と - の名前。末尾が数の版も含む)
+HAND_ITEM = re.compile(r'(?<![\w-])([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?![\w-])')  # 「窓口に頼むこと」に書いたチケットの id (英小文字と - の名前。末尾が数のバージョンも含む)
 
 
 def report_listed(r, state):
@@ -258,7 +258,7 @@ VERSION_TAIL = re.compile(r'-\d+$')
 
 
 def version_key(child, draft):
-    """同じ担当の同じチケットの版 (login-form-3.json と login-form-4.json) を 1 つにまとめるキー。下書きが無ければ None"""
+    """同じ担当の同じチケットのバージョン (login-form-3.json と login-form-4.json) を 1 つにまとめるキー。下書きが無ければ None"""
     if not draft:
         return None
     stem = os.path.splitext(os.path.basename(draft))[0]
@@ -266,7 +266,7 @@ def version_key(child, draft):
 
 
 def queue_rows(now_s, run_id, messages, answers, state=None, done=None, names=None):
-    """列の内容を渡す順に。(rows, superseded): superseded は新しい版がある古い質問の id (済みと記録してよい)"""
+    """列の内容を渡す順に。(rows, superseded): superseded は新しいバージョンがある古い質問の id (済みと記録してよい)"""
     rows = []
     for a in answers:
         t = answer_s(a)

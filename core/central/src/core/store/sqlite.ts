@@ -54,7 +54,7 @@ const SCHEMA = `
     data  TEXT NOT NULL
   ) STRICT;
 
-  -- 本人の要求 (出典 → 要求 → タスク → 結果)。前の版の中央はこの表を読まずに残す
+  -- 本人の要求 (出典 → 要求 → タスク → 結果)。前のバージョンの中央はこの表を読まずに残す
   CREATE TABLE IF NOT EXISTS request_books (
     book  TEXT PRIMARY KEY,
     data  TEXT NOT NULL

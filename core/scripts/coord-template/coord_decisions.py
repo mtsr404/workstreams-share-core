@@ -247,8 +247,8 @@ def remote_refs():
 
 
 def where_texts(path, cwd):
-    """入れた場所のファイルの内容の版 [ローカル, remote_refs() のブランチ…] のうち読めたもの (ブランチの版は git show で読む。git はコアの前提)。
-    このマシンの版だけを見ると、検証のブランチにだけ入った行 (担当のブランチはマージ済みで、窓口の worktree は古い) を引けない"""
+    """入れた場所のファイルの内容 [ローカル, remote_refs() のブランチ…] のうち読めたもの (ブランチの分は git show で読む。git はコアの前提)。
+    このマシンの内容だけを見ると、検証のブランチにだけ入った行 (担当のブランチはマージ済みで、窓口の worktree は古い) を引けない"""
     out = []
     full = os.path.expanduser(path)
     if not os.path.isabs(full) and cwd:

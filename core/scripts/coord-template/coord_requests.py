@@ -15,7 +15,7 @@ since が空の間は何もしない (request start で始める)。
 
 出典 (本人の言葉) → 要求 → タスク → 結果 の 4 段階:
 - 要求・結果・要求からタスクと出典への結び付きは、中央の記録 (SQLite) も持つ。requests.json は今の形のまま書き続け、書く前に中央と合わせる
-  (中央は要求を消させない。前の版のスクリプトに戻しても要求と結果が残る)
+  (中央は要求を消させない。前のバージョンのスクリプトに戻しても要求と結果が残る)
 - 結果の種類・証拠・本人に伝わった時刻はプログラムが記録から埋める (fill_results)。モデルが書くのは結果の文 (request result) だけ
 - 抜け 7 つ (分けていない出典・要求も理由も無いタスク・タスクも理由も無い要求・誰の番かが無いか古い要求・ほかを待つのに待つものが無い要求・証拠の無い結果・伝わっていない結果) を数え (gaps)、
   窓口の見回りに出す。足す・閉じるときには断らない
@@ -446,7 +446,7 @@ def waits_on_closed(state):
 
 
 def close_merged(data, state, pr, words_at, now_s):
-    """依頼の PR が全部入り、開いたタスクが無ければ済みにする。配る版に入るだけの PR (ships_later) は配り終えるまで済みにしない。閉じた要求を返す"""
+    """依頼の PR が全部入り、開いたタスクが無ければ済みにする。配るバージョンに入るだけの PR (ships_later) は配り終えるまで済みにしない。閉じた要求を返す"""
     done = []
     for r in data['rows']:
         if r['state'] != 'open' or r['kind'] != '依頼':
@@ -652,7 +652,7 @@ def pr_fact(ref, now_s=None, path=None, view=None):
     p = (view or codehost.pr_view)(n, repo=repo, fields='state,merged_at,updated_at,files') if repo else None
     if not p:
         return hit
-    later = tuple(layers.value('later_release_paths') or ())  # ここを変える PR は、入っただけでは使う人に届かない (配る版を出して済む)
+    later = tuple(layers.value('later_release_paths') or ())  # ここを変える PR は、入っただけでは使う人に届かない (配るバージョンを出して済む)
     fact = {'state': p.get('state'), 'merged_s': _utc(p.get('merged_at')), 'updated_s': _utc(p.get('updated_at')),
             'ships_later': bool(later) and any(str(f).startswith(later) for f in p.get('files') or []), 'read_s': now_s}
     write_json_atomic(path, {**read_json(path, {}), ref: fact})
@@ -695,7 +695,7 @@ def finish_error(row, evidence, state, pr):
         return f"開いたタスクが残っている: {' '.join(left)}"
     ev = str(evidence or '').strip()
     if len(ev) < 4:
-        return '--evidence に、入った PR・配った版・渡した物 (URL・チケット)・答えた時刻を書く'
+        return '--evidence に、入った PR・配ったバージョン・渡した物 (URL・チケット)・答えた時刻を書く'
     if row['kind'] == '依頼' and re.fullmatch(r'[0-9a-f]{7,40}', ev):
         return 'commit だけでは済みにしない。入った PR か、配った・渡した証拠を書く'
     m = re.fullmatch(r'(?:PR\s*)?([^\s#]*#\d+)', ev)

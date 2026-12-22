@@ -168,7 +168,7 @@ def item_listed_time_s(t):
 
 def listed_ask_ids(messages, state, names=None):
     """「チケット: <ファイル>」で送られた担当の質問のうち、窓口がそのチケットを一覧 (todo・下書き・待ち・閉じたチケット) に出したもの。
-    同じチケット: 担当のファイルの道が一致するか、窓口がコピーから出したときは同じ担当・同じ題。質問より前に出したチケット (同じ題の前の版) は数えない"""
+    同じチケット: 担当のファイルの道が一致するか、窓口がコピーから出したときは同じ担当・同じ題。質問より前に出したチケット (同じ題の前の案) は数えない"""
     names = names or {}
     items = [t for k in ('todo', 'todo_drafts', _coord_common.TODO_WAITING, 'questions') for t in state.get(k, []) if isinstance(t, dict)]
     out = set()

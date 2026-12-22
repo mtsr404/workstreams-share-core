@@ -385,7 +385,7 @@ def section(text, heading):
 
 def domain_excerpt(coord_dir):
     """config.json の domain_docs [{path, heading, git_ref?, file?}] のセクションを抜き書きして (本文, 全文の道の一覧) を返す。
-    git_ref があれば git を使って (git はコアの前提) リポジトリのその版から読む"""
+    git_ref があれば git を使って (git はコアの前提) リポジトリのそのコミットから読む"""
     import subprocess
     docs = (read_json(os.path.join(coord_dir, 'config.json'), {}) or {}).get('domain_docs') or []
     parts, paths = [], []
@@ -529,7 +529,7 @@ def queue_reason(rows):
 
 def coordinator_stop(coord_dir, now_s=None):
     """窓口が応答を終えようとしたとき、キュー (config の coord_queue が live) に件が残っていれば次の 1 件を渡す文。
-    config の flow (前の版との互換の値。legacy・events) は見ない: 今の窓口のスクリプトには作業列 (貸し出し) が無いので、どちらでも止めない"""
+    config の flow (前のバージョンとの互換の値。legacy・events) は見ない: 今の窓口のスクリプトには作業列 (貸し出し) が無いので、どちらでも止めない"""
     rows = live_queue(coord_dir, now_s)
     if rows:
         return remember_and_limit(coord_dir, f"queue:{rows[0]['kind']}:{rows[0]['id']}", queue_reason(rows))

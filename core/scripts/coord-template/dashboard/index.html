@@ -735,7 +735,7 @@ function modelTag(t) {
   const label = m.label || '拾っている途中';
   const head = label.split(' / ')[0];  // 本体のモデル。下請けだけ軽いモデルなのは普段どおりなので色を付けない
   const lite = (window.__meta && window.__meta.lite_models) || '';
-  const tip = m.since ? `このチケットの前の版から今の版まで (${new Date(m.since * 1000).toLocaleString('ja-JP')} 〜 ${new Date(m.until * 1000).toLocaleString('ja-JP')}) の${m.worktree ? ` ${m.worktree} の` : ''}会話の記録から拾った` : 'まだ読み込んでいない (監視のプロセスが 1 分ごとに読み込む)';
+  const tip = m.since ? `このチケットの前の案から今の案まで (${new Date(m.since * 1000).toLocaleString('ja-JP')} 〜 ${new Date(m.until * 1000).toLocaleString('ja-JP')}) の${m.worktree ? ` ${m.worktree} の` : ''}会話の記録から拾った` : 'まだ読み込んでいない (監視のプロセスが 1 分ごとに読み込む)';
   const sub = (label.split(' / ')[1] || '').replace(/^下請け /, '').replace(/ \(\d+ 本\)$/, '');
   const shown = head + (sub && !/なし/.test(sub) && sub !== head ? ` (下請け ${sub})` : '');
   return `<span class="model-tag${lite && new RegExp(lite).test(head) ? ' lite' : ''}${label === '不明' ? ' unknown' : ''}" title="${esc(label + ' / ' + tip)}">${esc(shown)}</span>`;

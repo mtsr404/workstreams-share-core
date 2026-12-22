@@ -13,11 +13,11 @@
 | `hook_restart.py` | `scripts/coord-template/layers/runtime/` | worktree の設定の書くときのチェックが担当のプロセスの起動より後に入ったら、切れ目で止めて起動し直させる (下の「設定の書き換えの後の起動し直し」) |
 | `orca_internal.mjs` | `scripts/coord-template/layers/runtime/` | 上の `.mjs` が共通に使う、本体の中のファイル (RuntimeClient・会話を書き換える内部のモジュール) の探し方と、選択肢への答えの指紋の作り方 |
 
-`.mjs` はどれも Orca の本体を node として動かし (`ELECTRON_RUN_AS_NODE=1 <本体> <.mjs> …`)、本体の中の RuntimeClient を使う。本体の中のファイルのフォルダは、環境変数 `ORCA_APP_RESOURCES_DIR` (本体の resources のフォルダ) があればそこ、無ければ動かした本体の実行ファイルの場所からアプリのバンドルの形 (バンドルが `Contents/Resources` を持つ OS では実行ファイルの隣の `../Resources`、Electron のほかの形では隣の `resources`) で引き、ふつうの node で動かしたときは Orca がセッションに入れる環境変数 `ORCA_CLI_BIN_DIR` から引く。どれからも引けなければ止まる。内部のファイルは Orca の版でフォルダが変わるので、並べたフォルダを新しい順に試し、無ければ `shared/` の下を同じ名前で探す。
+`.mjs` はどれも Orca の本体を node として動かし (`ELECTRON_RUN_AS_NODE=1 <本体> <.mjs> …`)、本体の中の RuntimeClient を使う。本体の中のファイルのフォルダは、環境変数 `ORCA_APP_RESOURCES_DIR` (本体の resources のフォルダ) があればそこ、無ければ動かした本体の実行ファイルの場所からアプリのバンドルの形 (バンドルが `Contents/Resources` を持つ OS では実行ファイルの隣の `../Resources`、Electron のほかの形では隣の `resources`) で引き、ふつうの node で動かしたときは Orca がセッションに入れる環境変数 `ORCA_CLI_BIN_DIR` から引く。どれからも引けなければ止まる。内部のファイルは Orca のバージョンでフォルダが変わるので、並べたフォルダを新しい順に試し、無ければ `shared/` の下を同じ名前で探す。
 
 別の実行環境で動かすときは、このフォルダと同じ形のアダプター (README・impl.py・layer.json・impl.sh) を作り、組み立てで `--runtime <パス>` に渡す。
 
-CLI の場所の順: 窓口の config.json の `runtime_cli` (前の版の `orca_cli`) > 環境変数 (layer.json の `cli_env`) > layer.json の `cli`。本体の場所: config の `runtime_app` (前の版の `orca_app`) > `layers.tool('orca-app')` (環境変数 `COORD_TOOL_ORCA_APP`・config の `tools`・個人のレイヤーの `tools`) > PC のアダプターの既定のフォルダ (口 `machine.app_path('Orca')`。macOS では `/Applications/Orca.app/Contents/MacOS/Orca`)。シェルの側 (`impl.sh`) は環境変数 `COORD_TOOL_ORCA_APP` を読み、空なら窓口の `.py` が上の順で決める。
+CLI の場所の順: 窓口の config.json の `runtime_cli` (前のバージョンの `orca_cli`) > 環境変数 (layer.json の `cli_env`) > layer.json の `cli`。本体の場所: config の `runtime_app` (前のバージョンの `orca_app`) > `layers.tool('orca-app')` (環境変数 `COORD_TOOL_ORCA_APP`・config の `tools`・個人のレイヤーの `tools`) > PC のアダプターの既定のフォルダ (口 `machine.app_path('Orca')`。macOS では `/Applications/Orca.app/Contents/MacOS/Orca`)。シェルの側 (`impl.sh`) は環境変数 `COORD_TOOL_ORCA_APP` を読み、空なら窓口の `.py` が上の順で決める。
 
 エージェントのアカウントごとの設定の保存先: Orca はアカウントを切り替えられるよう、アカウントごとに設定の保存先を分ける。layer.json の `agent_profiles` (エージェントの `accounts_key` ごとの `homes`・`id_pattern`。`homes` の `{app_support}` は Orca の設定の保存先で、PC のアダプターのインターフェース `machine.app_support_dir` で埋める) をインターフェース `runtime.agent_profiles` で渡し、エージェントのアダプターが会話の記録の保存先とプロセスのアカウントの見分けに使う。
 

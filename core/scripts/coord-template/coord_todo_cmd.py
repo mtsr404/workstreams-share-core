@@ -469,7 +469,7 @@ def todo_publish(a):
                        + f'\n  このチケットで置き換えるなら --closes {ids}、別の件なら --keeps {ids} --keep-reason "<両方に答えが要る理由>" を付けて出し直す')
         if versions:
             a.closes = named + versions
-            print(f"前の版を閉じる: {' '.join(versions)}")
+            print(f"前の案を閉じる: {' '.join(versions)}")
         t = drafts.pop(i)
         coord_common.mark_outgoing_shown(t)  # 人に送る文: 本人に見せた版の指紋を残す (次の版で前の版の誤りを書かせる)
         t['why'] = why_with_decide(t)

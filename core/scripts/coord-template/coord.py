@@ -1244,7 +1244,7 @@ def item_now(state, item_id):
         who = coord_common.item_child(closed)
         later = [t.get('id') for key in ('todo', coord_common.TODO_WAITING, 'todo_drafts') for t in state.get(key) or []
                  if isinstance(t, dict) and who and coord_common.item_child(t) == who]
-        return f"【今: 閉じた ({closed.get('status') or '-'})。同じ担当の開いたチケット: {', '.join(later) or 'なし'}。直しを頼む前に今の版を見る】"
+        return f"【今: 閉じた ({closed.get('status') or '-'})。同じ担当の開いたチケット: {', '.join(later) or 'なし'}。直しを頼む前に今の案を見る】"
     return '【今: どこにも無い】'
 
 
@@ -1589,7 +1589,7 @@ def outgoing_crosscheck(a):
         _, _, t = find_todo_or_draft(s, a.id)
         t['cross_check'] = out
     found = result.get('mismatches') or []
-    print(f"突き合わせた ({len(result.get('versions') or [])} 版目): 食い違い {len(found)} 件 → {out}")
+    print(f"突き合わせた ({len(result.get('versions') or [])} 回目の案): 食い違い {len(found)} 件 → {out}")
     for m in found:
         print(f"  [{m.get('kind')}] 「{m.get('quote')}」 {m.get('why') or ''}")
 
@@ -1971,7 +1971,7 @@ def queue(a):
 
 
 def ignored(x, *flags, store_true=()):
-    """前の版の窓口が打つ引数 (前の版との互換)。受けて何もしない"""
+    """前のバージョンの窓口が打つ引数 (前のバージョンとの互換)。受けて何もしない"""
     for f in flags:
         x.add_argument(f, help=argparse.SUPPRESS)
     for f in store_true:

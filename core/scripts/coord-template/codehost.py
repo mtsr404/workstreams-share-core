@@ -6,7 +6,7 @@ PR の機能は無いものとして扱う (問い合わせは None、URL は作
 
 答えの形 (一般の欄の名前。fields にもこの名前を渡す):
 - PR: number・state ('open'・'merged'・'closed')・merged_at (ISO の時刻か None)・base (入る先のブランチ)・head (PR のブランチ)・
-  head_sha (ブランチの先頭の版)・title・body (本文)・author (作った人の名前)・created_at・updated_at・draft (下書きか)・conflict (入る先のブランチと衝突しているか)・files (変えたファイルの道の並び)
+  head_sha (ブランチの先頭のコミット)・title・body (本文)・author (作った人の名前)・created_at・updated_at・draft (下書きか)・conflict (入る先のブランチと衝突しているか)・files (変えたファイルの道の並び)
 - ワークフローの回: workflow (名前)・status ('completed' ほか)・conclusion ('success'・'failure' ほか)・created_at・url・head_sha・head_branch
 - PR のチェック: name・result ('pass'・'fail'・'pending'・'skipping'・'cancel')
 
@@ -78,7 +78,7 @@ def run_view(run_id, run=subprocess.run, timeout=30, **opts):
 
 def branch_commits(path, branch, limit=300, run=subprocess.run, timeout=30):
     """worktree path のリポジトリで、コードホストのブランチ branch の最近のコミット (マージを除く、新しい順)
-    [{sha (短い版), day ('YYYY-MM-DD'), subject (題)}]。読めなければ None"""
+    [{sha (コミットの短い番号), day ('YYYY-MM-DD'), subject (題)}]。読めなければ None"""
     return _ask('branch_commits', path, branch, limit=limit, run=run, timeout=timeout) if path and branch else None
 
 

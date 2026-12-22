@@ -3,7 +3,7 @@
 窓口は動き出すと登録簿 (layers.registry_dir() の <run_id>.json) に 1 件を書く: coord_dir (窓口のフォルダ)・coordinator_session (窓口のセッション)・
 coordinator_worktree (窓口の worktree)、登録の時の担当の記録 children (coord_resources が書く)。担当は窓口のフォルダの config.json の children
 (名前 → セッション) に、監査役は config の auditor に載る。in_coordination・child_of は config の children を読む。child_role (選択肢のウィンドウを
-止めるフックが使う) だけは登録簿の記録の children を読む (前の版と同じ。登録の後に足した担当は、登録し直すまで child_role からは見えない)。
+止めるフックが使う) だけは登録簿の記録の children を読む (前のバージョンと同じ。登録の後に足した担当は、登録し直すまで child_role からは見えない)。
 セッションの id は実行環境が別の書き方で出すことがあるので、比べる前に runtime.session_key でそろえる。
 エージェントのフック (窓口の決まりを機械で確認するアダプター) は、ここを通して自分の役を知る。読めない登録は飛ばす。
 """
@@ -17,7 +17,7 @@ import runtime
 
 
 def script_fixers(config):
-    """窓口のスクリプトを直す担当の名前 (config の script_fixers。前の版の名前 tool_children も読む。README の「前の版との互換」)"""
+    """窓口のスクリプトを直す担当の名前 (config の script_fixers。前のバージョンの名前 tool_children も読む。README の「前のバージョンとの互換」)"""
     config = config or {}
     return set(config.get('script_fixers') or []) | set(config.get('tool_children') or [])
 

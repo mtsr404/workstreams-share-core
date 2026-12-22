@@ -31,7 +31,7 @@ def ignored():
 def other_prefixes():
     """本人以外から窓口に届いた連絡の頭。返事の区切りにする (この後の窓口の文は、本人への返事ではない)。
     頭の文はコアの監視・窓口が送る文の頭 (coord_common.AUTO_HEAD・COORD_HEAD・CHILD-WAKE と、窓口のスクリプトの通知)。
-    窓口のスクリプトの呼び名は layers.scripts_heads() (窓口がその語で書いた通知の頭に当てる。前の版の呼び名も含む。使う時に読む)"""
+    窓口のスクリプトの呼び名は layers.scripts_heads() (窓口がその語で書いた通知の頭に当てる。前のバージョンの呼び名も含む。使う時に読む)"""
     return ((AUTO_HEAD, 'CHILD-WAKE', COORD_HEAD, *layers.scripts_heads())
             + _prefixes('other'))
 

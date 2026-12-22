@@ -120,7 +120,7 @@ def pattern(key):
 def injected_prefixes(kind='injected_prefixes'):
     """実行環境が担当の会話に入れる文の頭 (本人の発言に数えない) の tuple。kind: injected_prefixes (会話の頭)・
     transcript_injected (会話の記録の頭)・transcript_injected_anywhere (記録の途中のどこか)。無ければ空。
-    会話の頭 (injected_prefixes) には、レイヤーの値 injected_prefixes_extra (実行環境の外、例えば前の版の窓口が担当へ送った文の頭) も足す"""
+    会話の頭 (injected_prefixes) には、レイヤーの値 injected_prefixes_extra (実行環境の外、例えば前のバージョンの窓口が担当へ送った文の頭) も足す"""
     fn = _fn('injected_prefixes')
     got = tuple(fn(kind) or ()) if fn else ()
     if kind == 'injected_prefixes':
@@ -271,9 +271,9 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
     direct: ログインの要らないページなら、ログインを済ませて開く仕組み (引き渡し) を通さない。
     handoff: 引き渡しのスクリプトの場所。省けばアダプターが決める。
     url: 開く URL (ローカルのファイルなら更新時刻を付けたもの)。新しく作る開く先はこの URL で開き、前から開いていたページ (how が switch) は
-    前の版のまま残らないよう、この URL で開き直してから前に出す。省けば path から作り、開き直さない。
+    前のバージョンのまま残らないよう、この URL で開き直してから前に出す。省けば path から作り、開き直さない。
     返す: {ok, how, url, error, moved, sel, reload_error, timing}。timing: 段階ごとの秒 {段階の名前: 秒, total: 全体} (省いてよい。ダッシュボードが開く記録に残す)。how: direct (作った)・handoff (引き渡しで作った)・switch (前から開いていたページ)・
-    reload (前から開いていたページを開き直した)・switch-stale (開き直せず前の版のまま前に出した。理由は reload_error)。アダプターが無ければ {ok: False, error}"""
+    reload (前から開いていたページを開き直した)・switch-stale (開き直せず前のバージョンのまま前に出した。理由は reload_error)。アダプターが無ければ {ok: False, error}"""
     fn = _fn('open_url_view')
     return fn(cfg, wt, path, direct, handoff, url=url) if fn else {'ok': False, 'error': '実行環境のアダプターが無いので本人の画面に開けない'}
 

@@ -14,7 +14,7 @@
 止めるのはまとまりの停止 (machine.container_cmd('stop_group')) だけ。データ (volume) は消さない。
 コンテナの仕組みはこの PC のインターフェース (machine.py) から、 worktree と本人の画面の開く先と inbox は実行環境のインターフェース (runtime.py) から引く。
 この PC がコンテナを使わなければ、使用量もまとまりも空を返す。
-status --json の出力のキー (stacks・project) は、各窓口にコピーした coord_common が読むので変えない (動いている前の版の窓口との互換)。
+status --json の出力のキー (stacks・project) は、各窓口にコピーした coord_common が読むので変えない (動いている前のバージョンの窓口との互換)。
 git を使う (register で worktree の根を git rev-parse で引く)。
 """
 import argparse, json, os, subprocess, sys, time

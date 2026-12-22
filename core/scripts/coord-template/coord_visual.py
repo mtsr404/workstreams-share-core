@@ -6,7 +6,7 @@
 
   coord_visual.py snap <index.html> <出力のフォルダ>        サンプルを撮る (<幅>.png を幅ごとに)
   coord_visual.py check <index.html> [--notify]            基準 (baseline_dirs) と比べ、差があれば前後の 1 枚を作る
-  coord_visual.py accept <index.html>                      今の見た目を基準にする (本人が良いと言った版で)
+  coord_visual.py accept <index.html>                      今の見た目を基準にする (本人が良いと言った案で)
 
 基準の画像 (<幅>.png) は、レイヤーの visual-baseline/ (値 visual_widths を置いたレイヤーの画面の幅の基準) を後ろの種類 (layers.KINDS の後ろ) から順に、
 コアの scripts/visual-baseline/ を最後に探す。accept はある中で最も後ろの種類のレイヤーへ、どれも無ければコアのフォルダへ書く。

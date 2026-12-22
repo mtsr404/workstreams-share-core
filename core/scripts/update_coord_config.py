@@ -2,7 +2,7 @@
 
   python3 update_coord_config.py <窓口の config.json> <スキルのフォルダ>
 
-シェルのヒアドキュメントで渡さない: bash の版によっては、ヒアドキュメントの一時ファイルを TMPDIR でなく決まったフォルダに作り、
+シェルのヒアドキュメントで渡さない: bash のバージョンによっては、ヒアドキュメントの一時ファイルを TMPDIR でなく決まったフォルダに作り、
 書ける所を限った囲い (比較の囲いなど) の中で落ちる (tests/test_shell_no_heredoc.py)。
 """
 import json

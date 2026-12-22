@@ -225,7 +225,7 @@ def _after_index(path, limit=2000):
 
 
 def after_text(word, limit=2000):
-    """発言の後に、同じ worktree の会話で AI が書いた本文 (返事)。ダッシュボードの答えの文は、渡した送り文と同じチケットの後の版"""
+    """発言の後に、同じ worktree の会話で AI が書いた本文 (返事)。ダッシュボードの答えの文は、渡した送り文と同じチケットの後の案"""
     if word.get('item'):
         return dashboard_after(word, limit)
     if not word.get('path') or not word.get('uuid'):
@@ -234,7 +234,7 @@ def after_text(word, limit=2000):
 
 
 def dashboard_after(word, limit=2000):
-    """ダッシュボードの答えの文の後: 窓口が担当へ渡した送り文 (本人の文の頭を含むもの) と、同じチケットの後の版の本文・返事・閉じた理由。
+    """ダッシュボードの答えの文の後: 窓口が担当へ渡した送り文 (本人の文の頭を含むもの) と、同じチケットの後の案の本文・返事・閉じた理由。
     これを渡さず確認すると、渡して作り直していた答えの文まで「残っている」に落ちる"""
     note = ''
     for i, a in enumerate(read_json(ANSWERS, [])):
@@ -257,7 +257,7 @@ def dashboard_after(word, limit=2000):
     for k in ('todo', 'todo_waiting', 'questions'):
         for t in state.get(k) or []:
             if t.get('id') == word['item'] and max(str(t.get('revised_at') or ''), str(t.get('closed_at') or ''), str(t.get('reply_at') or '')) >= word['at'][:16]:
-                out.append(f"[チケット {t['id']} の後の版] {_cut(t.get('why'), 500)} / 返事: {_cut(t.get('reply'), 200)} / 閉じた理由: {_cut(t.get('closed_note'), 200)}")
+                out.append(f"[チケット {t['id']} の後の案] {_cut(t.get('why'), 500)} / 返事: {_cut(t.get('reply'), 200)} / 閉じた理由: {_cut(t.get('closed_note'), 200)}")
     return '\n'.join(out)[:limit]
 
 

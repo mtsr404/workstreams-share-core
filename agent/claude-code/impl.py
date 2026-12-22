@@ -684,7 +684,7 @@ _MODEL_NAME = re.compile(r'claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?
 
 
 def model_label(model):
-    """claude-<種類>-<版> の形を「<種類> <版>」(例 Opus 5.5) にする。形の分からない名前はそのまま"""
+    """claude-<種類>-<バージョン> の形を「<種類> <バージョン>」(例 Opus 5.5) にする。形の分からない名前はそのまま"""
     m = _MODEL_NAME.search(str(model or ''))
     if not m:
         return str(model or '')

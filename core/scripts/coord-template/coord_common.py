@@ -120,7 +120,7 @@ def _mark_items(state):
 
 
 def marks_by_item(rows, state, children=None):
-    """フラグのファイルの内容 rows を {チケットの id: フラグ} に広げる。タスクのキーのフラグと、同じタスクのほかのチケットに付いた前の版のフラグの
+    """フラグのファイルの内容 rows を {チケットの id: フラグ} に広げる。タスクのキーのフラグと、同じタスクのほかのチケットに付いた前の案のフラグの
     いちばん新しいものを、そのタスクのチケット全部に付ける。タスクの無いチケットはチケットの id のフラグのまま"""
     rows = rows or {}
     names = child_names() if children is None else children
@@ -142,7 +142,7 @@ def marks_by_item(rows, state, children=None):
 
 
 def set_mark(path, state, item_id, row, children=None):
-    """チケット item_id のフラグを、そのタスクのキーに書く (row が None なら外す)。同じタスクのチケットに前の版が付けたフラグは消す。書いたキーを返す"""
+    """チケット item_id のフラグを、そのタスクのキーに書く (row が None なら外す)。同じタスクのチケットに前の案が付けたフラグは消す。書いたキーを返す"""
     names = child_names() if children is None else children
     items = _mark_items(state)
     item = next((t for t in items if t['id'] == item_id), {'id': item_id})
@@ -887,14 +887,14 @@ REPLACED_NOTE = '{} で置き換えた (todo publish --closes)'  # 置き換え�
 
 
 def replaced_items(state):
-    """置き換えて閉じたチケットの {古い id: 次の版の id}"""
+    """置き換えて閉じたチケットの {古い id: 次の案の id}"""
     pat = re.compile(r'(\S+)' + re.escape(REPLACED_NOTE.format('')))
     hits = [(t.get('id'), pat.match(str(t.get('closed_note') or ''))) for t in state.get('questions') or [] if isinstance(t, dict)]
     return {i: m.group(1) for i, m in hits if i and m}
 
 
 def item_versions(iid, replaced):
-    """チケット iid と、その後の版の id を新しいほうへ順に返す。担当のタスクの今の文には、担当が書いた時の古い id が残る"""
+    """チケット iid と、その後の案の id を新しいほうへ順に返す。担当のタスクの今の文には、担当が書いた時の古い id が残る"""
     out = [iid]
     while replaced.get(out[-1]) and replaced[out[-1]] not in out:
         out.append(replaced[out[-1]])
@@ -1862,7 +1862,7 @@ def cross_check_outgoing(item, out_path, run=None, now=None):
     if not versions or versions[-1].get('hash') != h:
         versions.append({'hash': h, 'at': now or time.strftime('%Y-%m-%d %H:%M')})
     result = {'hash': h, 'at': now or time.strftime('%Y-%m-%d %H:%M'), 'model': agent.model_of(CROSS_CHECK_MODEL), 'mismatches': hits, 'versions': versions,
-              'shown': list(prev.get('shown') or [])}  # 本人に見せた版は突き合わせ直しても引き継ぐ
+              'shown': list(prev.get('shown') or [])}  # 本人に見せた案は突き合わせ直しても引き継ぐ
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     write_json_atomic(out_path, result)
     return result
@@ -3408,7 +3408,7 @@ def near_same(a, b, ratio=NEAR_SAME_RATIO):
 
 def same_question(a, b):
     """2 枚のチケットが同じ質問の複製か。題・決めること・選択肢の名前が全部同じで、説明 (why) も同じか、id が末尾の -数字 だけ違う。
-    説明を直した別の版 (id の末尾が b・c) は、題と決めることが同じでも複製とみなさない"""
+    説明を直した別の案 (id の末尾が b・c) は、題と決めることが同じでも複製とみなさない"""
     form = lambda t: (t.get('kind'), _squash(t.get('title')), _squash(t.get('decide')),  # noqa: E731
                       [_squash(o.get('label') if isinstance(o, dict) else o) for o in t.get('options') or []])
     if not _squash(a.get('title')) or not _squash(a.get('decide')) or form(a) != form(b):
@@ -3455,13 +3455,13 @@ def other_task(a, b, children=None):
 
 
 def older_version(a, b, children=None):
-    """2 枚の id が末尾の版だけ違うか (guide-0327 と guide-0327b)。結ぶタスクか #番号が違えば、版とみなさない"""
+    """2 枚の id が末尾の案だけ違うか (guide-0327 と guide-0327b)。結ぶタスクか #番号が違えば、案とみなさない"""
     stem = lambda t: ID_VERSION.sub('', str(t.get('id') or ''))  # noqa: E731
     return bool(stem(a)) and stem(a) == stem(b) and not other_task(a, b, children) and not other_numbers(a, b)
 
 
 def publish_overlaps(state, item, skip=()):
-    """出すチケットと重なる、一覧・待ちの開いたチケット (前の版の id, 似ているチケット)。前の版は自動で閉じてよい。
+    """出すチケットと重なる、一覧・待ちの開いたチケット (前の案の id, 似ているチケット)。前の案は自動で閉じてよい。
     似ているだけのチケットは別の件のことがあるので閉じず、窓口に閉じるか残すかを書かせる。結ぶタスクが違えば似ていても数えない"""
     child, kids = item_child(item), child_names()
     near = {t['id'] for t in near_same_open_items(state, item, skip)}

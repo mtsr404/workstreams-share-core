@@ -16,7 +16,7 @@
 欄が多いときは --item-file に JSON で書く (引数と両方あれば引数が勝つ)。どの窓口の担当かは実行環境のセッションの id と窓口の登録簿から引く。
 引数の無い欄 (sources_read・facts_table・レイヤーの決まりが求める欄など) は --item-file の JSON の一番外の鍵に書く (例 {"facts_table": "<表のファイルの絶対パス>"})。
 下書きの形 ({"item": {...}}) で渡すときは、欄を全部 item の中に書く (item とほかの欄が一番上に混ざると止める)。
-crosscheck は、文か表を直して流し直す 2 版目から、why の 1 行目を「前の版の誤り: <どこを読み違えていたか>」にする (無いと止める)。
+crosscheck は、文か表を直して流し直す 2 回目の案から、why の 1 行目を「前の案の誤り: <どこを読み違えていたか>」にする (無いと止める)。
 git を使う (worktree の根を git rev-parse で引く)。
 """
 import argparse
@@ -361,11 +361,11 @@ def cmd_crosscheck(a, common, dash, root):
     with open(path, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
     found = result.get('mismatches') or []
-    print(f"突き合わせた ({len(result.get('versions') or [])} 版目): 食い違い {len(found)} 件 → {out}")
+    print(f"突き合わせた ({len(result.get('versions') or [])} 回目の案): 食い違い {len(found)} 件 → {out}")
     for m in found:
         print(f"  [{m.get('kind')}] 「{m.get('quote')}」 {m.get('why') or ''}")
     if len(result.get('versions') or []) >= 2:
-        print('前の版がある: 説明 (why) の 1 行目を「前の版の誤り: …」(言い回しだけなら「前の版からは言い回しだけ: …」) にする')
+        print('前の案がある: 説明 (why) の 1 行目を「前の案の誤り: …」(言い回しだけなら「前の案からは言い回しだけ: …」) にする')
     return 1 if found else 0
 
 
@@ -435,7 +435,7 @@ def main(argv=None):
     x.add_argument('--approval', action='append', help='本人に何を承認してもらうか (' + (f'このプロジェクトの種類: {approvals}' if approvals else '種類はレイヤーの値 approvals') + ')')
     x.add_argument('--evidence', action='append', help='確認した物 (パス・URL・PR・commit)。くり返せる')
     for f in ('--moment', '--base', '--owner-load-now', '--owner-load-after', '--decides-on', '--area', '--approval-reason'):
-        x.add_argument(f, action='append', help=argparse.SUPPRESS)  # 前の版の窓口が案内した引数。受けて使わない (動いている窓口の案内のままでも止めない)
+        x.add_argument(f, action='append', help=argparse.SUPPRESS)  # 前のバージョンの窓口が案内した引数。受けて使わない (動いている窓口の案内のままでも止めない)
     x.set_defaults(fn=cmd_list)
     x = sub.add_parser('check'); x.add_argument('name'); x.add_argument('--prior-ok', help=argparse.SUPPRESS); x.set_defaults(fn=cmd_check)
     x = sub.add_parser('ask', help='check を掛け、通ればその場で一覧に出す。出せないときだけ窓口へ質問を送る'); x.add_argument('name')
@@ -457,7 +457,7 @@ def main(argv=None):
 
 
 def _scrub(text):
-    """止める文から本人の原文の引用を外す (coord_common.scrub_owner_quotes。窓口のフォルダの版を load_common が先に読む)"""
+    """止める文から本人の原文の引用を外す (coord_common.scrub_owner_quotes。窓口のフォルダのバージョンを load_common が先に読む)"""
     try:
         import coord_common
         return coord_common.scrub_owner_quotes(text)

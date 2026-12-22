@@ -45,7 +45,7 @@ class Twins(unittest.TestCase):
         self.assertEqual(cc.close_answered_twins(s, 'map-legend-2', AT), ['map-legend'])
 
     def test_other_questions_stay(self):
-        for other in (ticket('map-legend-b', why='説明を直した別の版'), ticket('map-legend-2', decide='凡例を左上に置くか'),
+        for other in (ticket('map-legend-b', why='説明を直した別の案'), ticket('map-legend-2', decide='凡例を左上に置くか'),
                       ticket('map-legend-2', options=[{'label': '置く'}]), ticket('map-legend-2', kind='action')):
             s = {'todo': [ticket('map-legend'), other]}
             self.assertEqual(cc.close_answered_twins(s, 'map-legend', AT), [])

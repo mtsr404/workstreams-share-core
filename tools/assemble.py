@@ -14,7 +14,7 @@
   <フォルダ>/SKILL.md・references/・scripts/・central/      コア
   <フォルダ>/README.md                                        公開のリポジトリの README (アダプターとレイヤーの書き方・登録できる名前の一覧。コアのテストも読む)
   <フォルダ>/scripts/coord-template/layers/<種類>/           レイヤーの動くファイル (layer.json・values.d/ などの *.d/・*.py・*.sh・*.mjs)
-  <フォルダ>/SOURCE・layers/<種類>/SOURCE                     組み立てた元の場所と版 (commit の番号・commit していない変更の有無)
+  <フォルダ>/SOURCE・layers/<種類>/SOURCE                     組み立てた元の場所とバージョン (commit の番号・commit していない変更の有無)
   <フォルダ>/layers/<種類>/                                   レイヤーの文書 (README・rules/・lexicon.json・history/・tests/・hooks/ など)
 """
 import argparse
@@ -53,7 +53,7 @@ def is_run_file(name, full):
 
 
 def write_source(dest, src):
-    """どの版から組み立てたかを dest/SOURCE に残す: 元の場所・commit の番号・commit していない変更の有無"""
+    """どのバージョンから組み立てたかを dest/SOURCE に残す: 元の場所・commit の番号・commit していない変更の有無"""
     def git(*args):
         try:
             r = subprocess.run(['git', '-C', src, *args], capture_output=True, text=True)
@@ -62,7 +62,7 @@ def write_source(dest, src):
         return r.stdout.strip() if r.returncode == 0 else None
     commit = git('rev-parse', 'HEAD')
     changed = git('status', '--porcelain', '--', '.') if commit else None
-    state = 'git の版が無い' if not commit else f"commit {commit} (commit していない変更: {'分からない' if changed is None else 'あり' if changed else 'なし'})"
+    state = 'git のコミットが無い' if not commit else f"commit {commit} (commit していない変更: {'分からない' if changed is None else 'あり' if changed else 'なし'})"
     with open(os.path.join(dest, 'SOURCE'), 'w', encoding='utf-8') as f:
         f.write(f'{src}\n{state}\n')
 

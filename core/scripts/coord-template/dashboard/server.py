@@ -361,7 +361,7 @@ class Handler(SimpleHTTPRequestHandler):
             shown = replace_owner_names({'state': view, 'answers': shown_answers, 'live': read_json(LIVE, {}), 'lowered': coord_common.marks_by_item(read_json(LOWERED, {}), state), 'priority': coord_common.marks_by_item(read_json(coord_common.PRIORITY, {}), state)})
             shown['answers_total'], shown['done_count'] = answers_total, done_count
             shown['live_age_s'] = live_age_s()
-            if isinstance((shown['live'] or {}).get('children'), dict):  # 前の版が書いた欄の名前を今の名前で渡す (値 old_field_names)
+            if isinstance((shown['live'] or {}).get('children'), dict):  # 前のバージョンが書いた欄の名前を今の名前で渡す (値 old_field_names)
                 shown['live']['children'] = {k: layers.renamed_fields('live', v) for k, v in shown['live']['children'].items()}
             for k in ('todo', 'questions'):
                 if k in shown['state']: shown['state'][k] = with_item_files(with_copy_texts(shown['state'][k]))
@@ -438,7 +438,7 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith('/api/stats'):
             # 統計のページ (stats.html) の数。sync_live が 10 分ごとに stats.json に積む
             stats = read_json(os.path.join(HERE, 'stats.json'), {})
-            if 'tiles' not in stats:  # 前の版が積んだ stats.json (積み直しの前) でも、レイヤーの欄を出す
+            if 'tiles' not in stats:  # 前のバージョンが積んだ stats.json (積み直しの前) でも、レイヤーの欄を出す
                 stats['tiles'] = coord_stats.layer_tiles(load_config() or {}, time.time())
             # 本人の差し戻し (一覧のチケットへのコメントを、経緯を知らない下位のエージェントが coord.py rejections で分けたもの)。答えのたびに変わるので、ここで作る
             stats['rejections'] = coord_rejections.summary()

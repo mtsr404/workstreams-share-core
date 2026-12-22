@@ -103,8 +103,10 @@ class Gate(Base):
         self.write('text.md', TEXT + '\n(二つ目の版)')
         _, result = self.crosscheck(item)
         self.assertEqual(len(result['versions']), 3)
-        self.assertIn('前の版の誤り', cc.outgoing_text_errors(item)[0])
-        item['why'] = h() + ' 決めること: Eさんに返すか\n\n前の版の誤り: 第 1 版は掲示板の書き込みを読まずに、候補の日が 1 つだと書いていた'
+        self.assertIn('前の案の誤り', cc.outgoing_text_errors(item)[0])
+        item['why'] = h() + ' 決めること: Eさんに返すか\n\n前の案の誤り: 1 回目の案は掲示板の書き込みを読まずに、候補の日が 1 つだと書いていた'
+        self.assertEqual(cc.outgoing_text_errors(item), [])  # 頭の見出しの行 (publish が足す) を除いた最初の行を見る
+        item['why'] = h() + ' 決めること: Eさんに返すか\n\n前の版の誤り: 第 1 版は掲示板の書き込みを読まずに、候補の日が 1 つだと書いていた'  # 前の書き方の下書きも受ける
         self.assertEqual(cc.outgoing_text_errors(item), [])  # 頭の見出しの行 (publish が足す) を除いた最初の行を見る
         item['why'] = '前の版からは言い回しだけ: 結びの一文を短くした'
         self.assertEqual(cc.outgoing_text_errors(item), [])

@@ -499,7 +499,7 @@ def owner_endorsement_errors(item, owner_notes):
         return any(seg[i:i + 10] in body for i in range(max(1, len(seg) - 9)))
     missing = [m.group(0).strip() for m in ENDORSE_CAVEAT.finditer(hit[1]) if not covered(m.group(0))]
     if missing:
-        return [f'{ENDORSE_MARK}: 本人は同じ発言で「{missing[0][:60]}」とも言っている。良しとした所だけを引かず、この留保も本文に書いて、今の版が答えているかを書く'
+        return [f'{ENDORSE_MARK}: 本人は同じ発言で「{missing[0][:60]}」とも言っている。良しとした所だけを引かず、この留保も本文に書いて、今の案が答えているかを書く'
                 + layers.note('owner_endorsement_errors')]
     return []
 
@@ -892,11 +892,11 @@ FACT_CERTAINTY = ('確か', '推測', '未確認')
 
 
 def revision_head(why):
-    """説明の 1 行目が「前の版の誤り:」か「前の版からは言い回しだけ:」か。todo publish が頭に足す「決めること」の見出しの行と空行は飛ばす
+    """説明の 1 行目が「前の案の誤り:」か「前の案からは言い回しだけ:」か。todo publish が頭に足す「決めること」の見出しの行と空行は飛ばす。前に「前の版の…」と書いた下書きも受ける
     (1 行目に書いても、出すときに見出しの行が足されて下がる)"""
     mark = re.escape(layers.heading_mark())
     lines = [ln for ln in str(why or '').splitlines() if ln.strip() and not re.match(r'^\s*' + mark + r'\s*決めること', ln)]
-    return bool(lines) and bool(re.search(r'^\s*(' + mark + r'\s*)?(前の版の誤り|前の版からは言い回しだけ)\s*[:：]\s*\S', lines[0]))
+    return bool(lines) and bool(re.search(r'^\s*(' + mark + r'\s*)?(前の[案版]の誤り|前の[案版]からは言い回しだけ)\s*[:：]\s*\S', lines[0]))
 
 
 def facts_table_rows(text):
@@ -919,7 +919,7 @@ def facts_table_rows(text):
 
 
 def outgoing_text_errors(item):
-    """人に送る文のチケットに、読んだ範囲・事実の表・今の文と表での突き合わせ (食い違い無し)・2 版目からの前の版の誤りが無ければ注意を返す (止めるかはチェックの名前で coord_findings が決める。ここでは止めない)"""
+    """人に送る文のチケットに、読んだ範囲・事実の表・今の文と表での突き合わせ (食い違い無し)・2 回目の案からの前の案の誤りが無ければ注意を返す (止めるかはチェックの名前で coord_findings が決める。ここでは止めない)"""
     if not _coord_common.is_outgoing(item):
         return []
     lack = []
@@ -951,7 +951,7 @@ def outgoing_text_errors(item):
     # 本人に見せた版 (shown) と今の文が違うときだけ、前の版の誤りを書かせる。出す前の修正の繰り返し (突き合わせ直し) は数えない
     shown = [h for h in (result.get('shown') or []) if h != result.get('hash')] if isinstance(result, dict) else []
     if shown and not revision_head(item.get('why')):
-        lack.append('前の版がある: 説明 (why) の 1 行目を「前の版の誤り: <前の版のどこが・何を読み違えていたか>」にする。言い回しだけの直しなら「前の版からは言い回しだけ: <何を>」')
+        lack.append('前の案がある: 説明 (why) の 1 行目を「前の案の誤り: <前の案のどこが・何を読み違えていたか>」にする。言い回しだけの直しなら「前の案からは言い回しだけ: <何を>」')
     if not lack:
         return []
     return [f'{OUTGOING_MARK}: 人に送る文は、相手とのやりとりを原文で読み、事実ごとに出典を付け、経緯を知らない item_reader に突き合わせてから出す。足りないもの: '
@@ -1032,8 +1032,8 @@ def remake_after_comment_errors(item, answers):
 
 
 def appended_rewrite_warnings(old_why, new_why, min_kept=0.6):
-    """説明 (why) の書き直しが前の版への継ぎ足しになっているか。前の版の文 (「あなたの…に答えて」の頭書きを除く) の
-    6 割以上がそのまま残り、新しい版のほうが長ければ注意を出す (止めない)。チケットは継ぎ足しでなく丸ごと作り直す"""
+    """説明 (why) の書き直しが前の案への継ぎ足しになっているか。前の案の文 (「あなたの…に答えて」の頭書きを除く) の
+    6 割以上がそのまま残り、新しい案のほうが長ければ注意を出す (止めない)。チケットは継ぎ足しでなく丸ごと作り直す"""
     lines = lambda t: [x.strip() for x in str(t or '').splitlines() if len(x.strip()) >= 12 and not x.strip().startswith('あなたの')]
     old, new = lines(old_why), str(new_why or '')
     if len(old) < 2 or len(new) <= len(str(old_why or '')):
@@ -1041,7 +1041,7 @@ def appended_rewrite_warnings(old_why, new_why, min_kept=0.6):
     kept = [x for x in old if x in new]
     if len(kept) / len(old) < min_kept:
         return []
-    return [f'説明の書き直しが前の版への継ぎ足しになっている (前の版の文 {len(old)} 行のうち {len(kept)} 行がそのまま残り、長くなった)。'
+    return [f'説明の書き直しが前の案への継ぎ足しになっている (前の案の文 {len(old)} 行のうち {len(kept)} 行がそのまま残り、長くなった)。'
             '本人の質問に答えるなら、答えを先頭に置いて説明を一から書き直す' + layers.note('appended_rewrite_warnings')]
 
 
@@ -1554,7 +1554,7 @@ def gray_text_sentences(text):
 
 
 def how_without_old_tails(how):
-    """how から、前の版が how の後ろに書き足した段階 (値 how_old_tail_heads の見出しから後ろ) を除いた文"""
+    """how から、以前のスクリプトが how の後ろに書き足した段階 (値 how_old_tail_heads の見出しから後ろ) を除いた文"""
     how = str(how or '')
     for head in layers.value('how_old_tail_heads', ()) or ():
         if head and head in how:
@@ -1636,7 +1636,7 @@ def recommend_with_bad_counts_warnings(item):
 
 
 def stale_run_evidence_warnings(item, run=subprocess.run):
-    """確認したことに挙げたワークフローの回が、同じチケットの PR のブランチで流れたのに、PR の今の先頭より前の版のとき注意を出す (止めない)。
+    """確認したことに挙げたワークフローの回が、同じチケットの PR のブランチで流れたのに、PR の今の先頭より前のコミットのとき注意を出す (止めない)。
     「<回の番号> で通った」と書いても、その後に直しが入った今の先頭では流れていないことがある。コードホストに聞くのは回の番号と PR の番号が両方あるときだけ"""
     checked = str(item.get('checked') or '')
     text = ' '.join(str(item.get(k) or '') for k in ('title', 'decide', 'why', 'checked'))
@@ -1655,7 +1655,7 @@ def stale_run_evidence_warnings(item, run=subprocess.run):
             continue
         n, head = heads[r['head_branch']]
         if head and r.get('head_sha') and r['head_sha'] != head:
-            out.append(f"確認したことの回 {rid} ({r.get('workflow')}) は {codehost.pr_mark()}{n} の前の版 {r['head_sha'][:9]} で流れた。"
+            out.append(f"確認したことの回 {rid} ({r.get('workflow')}) は {codehost.pr_mark()}{n} の前のコミット {r['head_sha'][:9]} で流れた。"
                        f"今の先頭 {head[:9]} で流し直して確認するか、その後に足した変更を本文に書く")
     return out
 

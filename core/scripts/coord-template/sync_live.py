@@ -397,7 +397,7 @@ def question_cancel_followups(state, now_s, notify=None):
 
 
 def pending_choices(live_child):
-    """担当のセッションに出たまま答えの無い選択肢の並び (live.json の pending_in_session。前の版の欄の名前は値 old_field_names で読み替える)"""
+    """担当のセッションに出たまま答えの無い選択肢の並び (live.json の pending_in_session。前のバージョンの欄の名前は値 old_field_names で読み替える)"""
     return layers.renamed_fields('live', live_child).get('pending_in_session') or []
 
 

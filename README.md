@@ -92,7 +92,7 @@ python3 tools/assemble.py --out <フォルダ> \
 <フォルダ>/SKILL.md  references/  scripts/  central/     コア
 <フォルダ>/README.md                                       公開の README (登録できる名前の一覧。コアのテストも読む)
 <フォルダ>/scripts/coord-template/layers/<種類>/          アダプターとレイヤーの動くファイル (impl.py・layer.json・values.d/ などの *.d/・*.sh・*.mjs・*.js)
-<フォルダ>/SOURCE・layers/<種類>/SOURCE                    組み立てた元の場所と版 (commit の番号・commit していない変更の有無)
+<フォルダ>/SOURCE・layers/<種類>/SOURCE                    組み立てた元の場所とバージョン (commit の番号・commit していない変更の有無)
 <フォルダ>/layers/<種類>/                                  アダプターとレイヤーの文書 (README.md・rules/・lexicon.json・tests/・hooks/ など)
 ```
 
@@ -117,7 +117,7 @@ cd <フォルダ> && python3 -m unittest discover -s layers/<種類>/tests -p 't
 
 ## 入れ方と更新 (受け取った人)
 
-このリポジトリを clone した人は、`tools/install.py` で入れ、毎日新しい版にそろえる。手で組み立てる (上の「組み立て」) 必要は無い。
+このリポジトリを clone した人は、`tools/install.py` で入れ、毎日新しいバージョンにそろえる。手で組み立てる (上の「組み立て」) 必要は無い。
 
 ```bash
 git clone <このリポジトリ> ~/src/workstreams
@@ -130,10 +130,10 @@ python3 tools/install.py update --apply    # 入れる
 python3 tools/install.py schedule          # 毎日 08:30 に update --apply を流す (--at HH:MM で時刻を替える)
 ```
 
-- update --apply は、clone を取り直し (`git pull --ff-only`)、版が変わっていれば別のフォルダに組み立て、中央の記録の依存を入れ、テストを流してから、スキルの場所 (個人のレイヤーの `skill_dir`) のリンクを付け替える。テストが落ちれば入れ替えず、今の版が残る
-- 付け替えた後に、フックをエージェントの設定に足し (無いものだけ。書く前の設定は記録する)、窓口の登録簿にある窓口のスクリプトを新しい版にそろえて起動し直す
+- update --apply は、clone を取り直し (`git pull --ff-only`)、バージョンが変わっていれば別のフォルダに組み立て、中央の記録の依存を入れ、テストを流してから、スキルの場所 (個人のレイヤーの `skill_dir`) のリンクを付け替える。テストが落ちれば入れ替えず、今のバージョンが残る
+- 付け替えた後に、フックをエージェントの設定に足し (無いものだけ。書く前の設定は記録する)、窓口の登録簿にある窓口のスクリプトを新しいバージョンにそろえて起動し直す
 - スキルの場所に本物のフォルダがあれば上書きしない。clone をローカルで変えていれば取り直さない。どちらも止まって理由を出す
-- 前の版は 2 つまで残る。`python3 tools/install.py rollback` で 1 つ前へ戻す (次の update --apply で最新に戻る)。今の版と設定は `python3 tools/install.py status`
+- 前のバージョンは 2 つまで残る。`python3 tools/install.py rollback` で 1 つ前へ戻す (次の update --apply で最新に戻る)。今のバージョンと設定は `python3 tools/install.py status`
 - 毎日の実行の記録は `~/.workstreams-install/update.log`、最後のテストの記録は `last-test.log`。終わりの行が `UPDATE_FAILED` なら理由が同じ行にある
 - 要るもの: 上の「要るもの」(Python 3・git・Node.js 24 以上)。毎日の実行は PC のアダプターの常駐の仕組みに載せる (無い PC では、crontab に足す 1 行を出す)
 - Linux と Windows: 同梱の PC のアダプターは macOS 用だけ。Windows では WSL2 の Linux の中で clone して入れる (コアは POSIX の OS が要るので、Windows のままでは動かない)。init は macOS 以外ではサンプルから PC のアダプター (`machine`) を外す。外しても窓口のダッシュボードと監視は nohup で起動し、`schedule` は crontab に足す 1 行を出す (WSL2 では cron が動いているかを確認する)。PC のアダプターが受け持つこと (常駐の再起動・ブラウザで開く・プロセスの一覧) はコアの既定になる
@@ -173,8 +173,8 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 - 時刻: `morning_hour` (朝の始まり)・`night_tidy_at`・`night_report_at`・`night_until` (夜の整理。config が勝つ)・`request_daily_hour` (毎朝の要求の数)・`words_followup_hour`・`words_sample_weekday` (本人の言葉の送り直しと抜き取り)・`unowned_prs_hour` (担当の無い PR の通知)・`stall_sweep_slots` (止まっているタスクの見直しの時刻。無ければ自動では流さない)
 - 本人の画面と言葉: `owner_view_px`・`owner_screen_px`・`visual_widths` (本人が見る幅と、見た目の比較の幅)・`browser_profile` (本人のブラウザの設定。config が勝つ)・`scripts_word` (窓口のスクリプトの呼び名。`layers.scripts_word()`)・`owner_relay_marks`・`owner_text_marks` (本人の文の頭に付く文字列)・`owner_asked_for_choices` (本人が選択肢で聞いてと頼む言い方)・`after_reboot_relays` (再起動の後に確認する、ダッシュボードの外から答えが届く道)
 - 担当と窓口の呼び名・見出しの文字列: `role_words` (`{"child": <担当の呼び名>, "parent": <窓口の呼び名>}`。担当・窓口・本人に出す文の中の担当と窓口の呼び名と、フックや監視がその文を見分ける正規表現の語。`layers.role_word('child')`・`layers.role_word('parent')`。既定「担当」「窓口」)・`heading_mark` (コアが説明の頭に書き、読むときに飛ばす見出しの文字列。`layers.heading_mark()`。既定 `##`。画面は ダッシュボードのサーバーが渡すこの値で見出しを描く)
-- 前の版の記録の欄の名前: `old_field_names` (`{記録の種類: {前の名前: 今の名前}}`。記録の種類は `item` (一覧のチケットと担当の下書き)・`live` (`live.json` の担当ごとの状態)・`owner_words` (本人の言葉の記録 `owner-words.jsonl` の行)。コアはこの表で読み替える仕組み `layers.renamed_fields` だけを持ち、前の名前を知らない。前の版の記録を持つ持ち主のレイヤーに置く)
-- チェックと判定の文の材料: `reading_owner_role`・`reading_problems`・`reading_rename_example`・`reading_identifier_examples`・`reading_identifier_mistranslation`・`owner_context_and_words` (読みのチェック)・`note_check_owner_role`・`note_check_replace_example`・`note_check_house_rules` (本人の言葉を渡す補足の確認)・`outgoing_range_example` (人に送る文の読んだ範囲の例)・`owner_role`・`rejection_whats`・`rejection_reason_hints` (差し戻しの分け)・`outside_people`・`outside_people_key`・`outside_people_role` (止まっている行の分けで、窓口が動かさないほかの人)・`owner_words_judge_examples` (本人の言葉の判定の例)・`pc_screenshot_px` (画面のモックを撮るパソコンの幅)・`title_boilerplate`・`ship_now_pattern`・`attachment_exts`・`demo_recorder`・`owner_decision_ask` (送る文で本人の判断を求める言い方)・`urgent_anyway` (「窓口に頼むこと: なし」の status でも窓口の inbox に届ける言い方)・`asked_again` (本人が聞き直した言い方)・`night_item_why_owner` (夜の整理の結果のチケットの、本人に聞く理由)・`machine_words` (`{鍵: 言い方}`。PC の言葉 (`machine.word` のキー) をアダプターより優先して替える。製品の開発の環境で起きることなど)・`injected_prefixes_extra` (実行環境の外 (前の版の窓口など) が担当の会話に入れる文の頭の並び。本人の発言に数えない)・`rejection_audit_kinds` (本人の差し戻しの理由 → 同じ意味の監査の種類。コアの既定 `coord_rejections.SAME_AUDIT_KIND` に重ねる)・`child_idle_reuse_rule` (手の空いた担当の通知に足す、別の作業を回すかの持ち主の決まりの文。無ければ言わない)
+- 前のバージョンの記録の欄の名前: `old_field_names` (`{記録の種類: {前の名前: 今の名前}}`。記録の種類は `item` (一覧のチケットと担当の下書き)・`live` (`live.json` の担当ごとの状態)・`owner_words` (本人の言葉の記録 `owner-words.jsonl` の行)。コアはこの表で読み替える仕組み `layers.renamed_fields` だけを持ち、前の名前を知らない。前のバージョンの記録を持つ持ち主のレイヤーに置く)
+- チェックと判定の文の材料: `reading_owner_role`・`reading_problems`・`reading_rename_example`・`reading_identifier_examples`・`reading_identifier_mistranslation`・`owner_context_and_words` (読みのチェック)・`note_check_owner_role`・`note_check_replace_example`・`note_check_house_rules` (本人の言葉を渡す補足の確認)・`outgoing_range_example` (人に送る文の読んだ範囲の例)・`owner_role`・`rejection_whats`・`rejection_reason_hints` (差し戻しの分け)・`outside_people`・`outside_people_key`・`outside_people_role` (止まっている行の分けで、窓口が動かさないほかの人)・`owner_words_judge_examples` (本人の言葉の判定の例)・`pc_screenshot_px` (画面のモックを撮るパソコンの幅)・`title_boilerplate`・`ship_now_pattern`・`attachment_exts`・`demo_recorder`・`owner_decision_ask` (送る文で本人の判断を求める言い方)・`urgent_anyway` (「窓口に頼むこと: なし」の status でも窓口の inbox に届ける言い方)・`asked_again` (本人が聞き直した言い方)・`night_item_why_owner` (夜の整理の結果のチケットの、本人に聞く理由)・`machine_words` (`{鍵: 言い方}`。PC の言葉 (`machine.word` のキー) をアダプターより優先して替える。製品の開発の環境で起きることなど)・`injected_prefixes_extra` (実行環境の外 (前のバージョンの窓口など) が担当の会話に入れる文の頭の並び。本人の発言に数えない)・`rejection_audit_kinds` (本人の差し戻しの理由 → 同じ意味の監査の種類。コアの既定 `coord_rejections.SAME_AUDIT_KIND` に重ねる)・`child_idle_reuse_rule` (手の空いた担当の通知に足す、別の作業を回すかの持ち主の決まりの文。無ければ言わない)
 - コアの一般の既定を替える値 (無ければ括弧の中の既定): `intake_rows_per_hour` (議事録の突き合わせの表の、会議 1 時間あたりの行の下限。5)・`intake_not_needed_max_share` (表の「行は不要」の上限の割合。0.5)・`load15_high`・`load15_high_for_s` (PC の負荷の 15 分平均の目安と、それを超えて続いたら通知する秒数。20・1800)・`main_branches` (git の既定のブランチの名前の並び。`main`・`master`)・`video_remake_command` (再生できない動画の作り直しの例として出すコマンド。入っていれば使う ffmpeg の書き方)・`retro_files` (振り返りの文書の保存先の形の並び。`{dash}` (dashboard/)・`{child}` (担当の名前)・`{above}` (窓口のフォルダの 2 つ上のフォルダ) を埋める。`{dash}/retro-{child}*.md`)・`retro_output` (振り返りの結果を残すフォルダの呼び名。無ければフォルダを言わない)・`coord_side_wait_extra` (担当の外の待ちと読む言い方に足す正規表現。窓口のスクリプトの直し待ちは、呼び名 `scripts_word` から「<呼び名>の直し」を作って読むので書かなくてよい)・`note_check_house_name`・`note_check_together_words` (本人の言葉を渡す補足の確認に渡す、製品の呼び名と、ひと続きの話だと分かる言い方の例)・`owner_words_place` (本人の発言を集める場所の呼び名。会話)・`child_worktree_parent` (担当の worktree を並べるフォルダ。窓口の worktree の隣で、そこに無ければ見つからない)・`queued_max` (作業中の担当へ実行環境の待ちに積む送りの数の上限。1。超えた分は窓口の側で送信キュー、手が空いたら監視がまとめて届ける。作業中の相手に積めない実行環境では 0)・`audit_kinds` (監査役が差し戻しを分ける種類の並び。`coord_common.AUDIT_KINDS`)・`rejection_reasons` (本人の差し戻しを分ける理由の並び。`coord_rejections.REASONS`)・`fix_check`・`fix_check_done`・`fix_check_short`・`fix_evidence` (修正の行の確認の仕方の言い方。`coord_common.fix_word`。既定「直ったかを確認」・「何で確認したかと結果」など)・`font_stack` (画面の書体の並び。無ければページの既定の system-ui)・`rejection_colors` (統計の画面の差し戻しの理由の色の並び。理由の並びの位置で塗る)・`dev_server_patterns` (本人の画面のポートで立てるのを止める開発のサーバーを見分ける文字列。正規表現の並びで、コアの一般の文字列に足す)・`busy_load_per_cpu` (1 分平均が CPU の数のこの倍を超えたら PC が混んでいると見て、ダッシュボードを再起動しない。2.0)・`draft_due_s` (下書きに置いてからこの秒数で窓口の待ちに数えて通知する。1800)・`disk_low_gib`・`disk_critical_gib` (PC の空きの目安 (GiB)。下回ると DISK-LOW、下の目安でもうすぐ満杯と言う。30・10)・`container_idle_after_s`・`container_warn_ratio` (`coord-resources` がコンテナのまとまりを止めてよいと見る、動いていない秒数と、メモリの使用の割合の目安。7200・0.85)・`ledger_stale_days` (タスクを最後の動きから何日で放置に数えるか。中央の記録の起動の引数 `--stale-days` に渡す。14)・`minutes_words` (議事録と見る語に足す語の並び。コアの語は 議事録・ミーティング・会議・メモ)・`pr_waits_beyond` (途中のブランチに入っただけの PR を、その先へ届くのを待つと書いたカードの待ちを、まだ正しい待ちとする [{"base": ブランチ, "wait": 正規表現}]。担当の報告の「窓口に頼むこと」に書いた、その先へ届くのを待つ依頼も、報告から 24 時間は窓口の待ちに数えない。無ければ入った PR の待ちは全部古いと出し、報告の依頼も数える)・`queue_turn_wait_extra` (担当どうしの片側だけの待ちから外す順番待ちの言い方に足す正規表現。順番に並ぶ作業の名前を使う言い方。コアは「番 … の次・の後」だけを見る)・`backchannel_words` (出所のラベルから会議の文字起こしを開くとき、これらの語だけでできた発言を相づちとして出さない語の並び。`coord_origin_context.BACKCHANNEL_WORDS`)・`worktree_generated` (閉じた担当の worktree を消すとき、残っていても消してよい生成物の形 (fnmatch。リポジトリの一番上からの相対の道) の並び。`coord_worktree_gc.GENERATED` に足す)・`minutes_table_columns` (会議の文字起こしが読めないときに出す、議事録の要約の表の列の見出し {"at": 時刻, "who": 話し手, "said": 原文の要所}。`coord_origin_context.TABLE_COLUMNS` に足す)
 - 試し: `test_home_links` (`scripts/run-tests.sh` が一時のホームに本物へのリンクで見せる、読むだけのフォルダのホームからの道の並び。無ければ何も見せない)
 - 言語: `language` (担当の文の待ち・急ぎ・止める指示などを見分ける言い回しの表 `lang_<言語>.py`。既定 `ja`。`en` もある。ほかの言語はレイヤーのフォルダに同じ名前のファイルを足す)
@@ -184,7 +184,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 - 一覧のチケットの差し戻し: `reject_presets` (チケットのカードの差し戻しのボタンを押すと出る、理由の行の並び。持ち主の言い方で書き、先頭を目立たせる。理由を押すと「差し戻し: <理由>」をコメントとして送る。無ければ差し戻しのボタンを出さない)。`reject_guides` (`{理由: 文}`。その理由で差し戻したコメントを担当へ渡すとき、文の後ろに読み方として添える。無ければ添えない)
 - 一覧が空のときの絵: `empty_art` (画像の URL。`http(s):`・`data:image/`・`/` で始まるもの。無ければ線の汎用の形 (丸の中のチェック))
 - チケットの平文の塊の線: `item_block_max_chars` (担当がチケットを出す前に止める、本文・確認したこと・灰色の欄で、太字の頭・空行・箇条書きで区切られない塊の字数の上限。既定 200)
-- 灰色の字の欄の線: `gray_text_limits` (`{how_chars, how_sentences, option_chars, option_sentences}`。how と選択肢の説明が超えると一覧に出す前に止める線。既定は `coord_item_checks.GRAY_TEXT_LIMITS` の 60 字・1 文・60 字・2 文)・`how_old_tail_heads` (前の版が how の末尾に書き足した段階の見出しの並び。その見出しから後ろは線に数えない)
+- 灰色の字の欄の線: `gray_text_limits` (`{how_chars, how_sentences, option_chars, option_sentences}`。how と選択肢の説明が超えると一覧に出す前に止める線。既定は `coord_item_checks.GRAY_TEXT_LIMITS` の 60 字・1 文・60 字・2 文)・`how_old_tail_heads` (以前のスクリプトが how の末尾に書き足した段階の見出しの並び。その見出しから後ろは線に数えない)
 - 本人の言葉の引用の見分け: `owner_quote_allow` (`coord_owner_quotes` が引用と見なさない決まった言い回しの正規表現の並び。`coord-decision mark --in` の行の見分けに使う)
 - 使用量: `account_daily_limit_pct` (1 日で 1 アカウントが使ってよい割合。無ければ鳴らさない)
 - チェックの順と注: `check_order` (`{登録の一覧の名前: [検査の名前, ...]}`。コアとレイヤーのチェックを流す順。`coord_item_checks.check_order`)・`<関数の名前>_note` (チェックと通知の文の決まった所に足す注。`layers.note`。例 `minutes_unread_notification_note`・`done_pr_gate_note`・`approvals_find_caller_note`・PC の空きが無くなったときの通知の `host_alerts_disk_full_note`)・`ask_ui_words`・`stop_words` (`[[一般の言い方, そのレイヤーの言い方], ...]`。エージェントのフックの止める文を、そのレイヤーの言い方に置き換える。フックの `_hook.reword`)
@@ -202,7 +202,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 - エントリーポイントと夜の整理: `intake_times`・`intake_steward`・`intake_sources`・`topics_dir` (議事録のトピックのフォルダ)・`night_tidy_at`・`night_report_at`
 - 一覧とチェック: `priority_order` (優先の種類と並び)・`reading_check` (true なら読みのチェックを流す)・`note_check` (true なら本人の言葉を渡す補足を確認する)・`domain_docs` (担当の応答の終わりの確認に抜き書きして添える文書 `[{path, heading, git_ref?, file?}]`)・`browser_profile` (本人のブラウザの設定。レイヤーの値より先に読む)
 - フォルダとスクリプト: `tools` (使うプログラムの場所。個人のレイヤーの `tools` より先に読む)・`branch_prefix` (担当のブランチの頭。同じく先に読む)・`coord_resources` (窓口どうしでメモリを融通するスクリプトの場所)
-- 受け方 (前の版との互換。下のセクション): `flow`・`route`・`coord_queue`
+- 受け方 (前のバージョンとの互換。下のセクション): `flow`・`route`・`coord_queue`
 
 #### 環境変数
 
@@ -222,25 +222,25 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 | `COORD_VISUAL_SKIP` | 空でなければ、`update-coord.sh --apply` が見た目の比較を流さない |
 | `COORD_SERVICE_LABEL` | PC のアダプターが、常駐に載せたプロセスに渡す載せた名前。常駐から起きたかの見分けに使う (`machine.launched_by_service`) |
 
-#### 前の版との互換
+#### 前のバージョンとの互換
 
-前の版の窓口のスクリプトで作った窓口が、今の版のスクリプトでも動くように残している値。新しく作る窓口では書かなくてよい。
+前のバージョンの窓口のスクリプトで作った窓口が、今のバージョンのスクリプトでも動くように残している値。新しく作る窓口では書かなくてよい。
 
-- config の `flow` (`legacy` か `events`。既定 `legacy`): `events` は、担当の question・status を inbox でなく受付の記録 (events.jsonl) で受ける前の版の窓口。その窓口では担当の送りのフックが、inbox への送りを記録に残る道へ振り替える
+- config の `flow` (`legacy` か `events`。既定 `legacy`): `events` は、担当の question・status を inbox でなく受付の記録 (events.jsonl) で受ける前のバージョンの窓口。その窓口では担当の送りのフックが、inbox への送りを記録に残る道へ振り替える
 - config の `route` (`shadow` か `live`。既定 `shadow`): 担当の質問を窓口のスクリプトが自分で一覧に出すかどうか。`shadow` は振り分けを記録するだけで今の流れのまま、`live` は振り分けどおりに出す (core/references/coordinator-rules.md の「受け方 (config の route)」)
 - config の `coord_queue` (`live` のときだけ): 窓口が応答を終えるたびに、キューの先頭を 1 件渡す
 - config に `coordinator_worktree` が無い古い窓口: 窓口のフォルダの場所 (worktree の `.scratch/` の下) から worktree を見つける
-- PC のアダプターの `KIND_ALIASES`: 前の版のチケットの開く先の種類を今の名前で読む
-- `scripts/coord-flag`: 前の版の窓口の担当が打つエントリーポイント (作業列に積む書き方)。何も読まず、今の送り方 (区切りの通知) を標準エラーに案内して止める (終わりの値 1)
+- PC のアダプターの `KIND_ALIASES`: 前のバージョンのチケットの開く先の種類を今の名前で読む
+- `scripts/coord-flag`: 前のバージョンの窓口の担当が打つエントリーポイント (作業列に積む書き方)。何も読まず、今の送り方 (区切りの通知) を標準エラーに案内して止める (終わりの値 1)
 - スクリプトの外から使われる名前: `scripts/coord_report.py` の `REGISTRY` (登録簿の `*.json` の glob。使う時に構築する)・`find_child`、`coord-template` の `coord_common.file_lock`・`read_json`・`write_json_atomic`。窓口の外のフック (応答の終わりを確認するフック・約束を拾うフックなど) が窓口のフォルダから読み込むので、名前と引数を変えない
-- `coord.py` が受けて何もしない引数: `todo add --base`、`todo publish --answer`・`--after-reread`・`--urgent`、`broadcast --all-reason`、`send --queue`、`send` と `relay` の `--about`・`--not-merge`・`--point`・`--points-of`・`--now`、`send --direction-ok`・`--design-approved`。前の版の窓口が打つ引数で、打っても落ちないように受けて捨てる
-- `scripts/coord-checkpoint` が受けて何もしない引数: `list` の `--moment`・`--base`・`--owner-load-now`・`--owner-load-after`・`--decides-on`・`--area`・`--approval-reason`、`check` と `ask` の `--prior-ok`。前の版の窓口が担当に案内した書き方のままでも止めないため
-- 前の版の記録の欄の名前と前の版の引数の名前 (実行環境の言葉の入った名前): コアは知らない。前の版の記録を持つ持ち主のレイヤーが、値 `old_field_names` (読み替えの表。上の「コアの設定の鍵」) と登録 `COORD_COMMANDS` (前の版の引数を今の引数と同じ送信先で足す) で読む
+- `coord.py` が受けて何もしない引数: `todo add --base`、`todo publish --answer`・`--after-reread`・`--urgent`、`broadcast --all-reason`、`send --queue`、`send` と `relay` の `--about`・`--not-merge`・`--point`・`--points-of`・`--now`、`send --direction-ok`・`--design-approved`。前のバージョンの窓口が打つ引数で、打っても落ちないように受けて捨てる
+- `scripts/coord-checkpoint` が受けて何もしない引数: `list` の `--moment`・`--base`・`--owner-load-now`・`--owner-load-after`・`--decides-on`・`--area`・`--approval-reason`、`check` と `ask` の `--prior-ok`。前のバージョンの窓口が担当に案内した書き方のままでも止めないため
+- 前のバージョンの記録の欄の名前と前のバージョンの引数の名前 (実行環境の言葉の入った名前): コアは知らない。前のバージョンの記録を持つ持ち主のレイヤーが、値 `old_field_names` (読み替えの表。上の「コアの設定の鍵」) と登録 `COORD_COMMANDS` (前のバージョンの引数を今の引数と同じ送信先で足す) で読む
 - config の `tool_children` (今は `script_fixers`。両方読む。`coord_roles.script_fixers`)
-- 前の版の窓口のフォルダのために残す道: `restart.sh` が pidfile を書かない前の版の監視 (`sync_live`) を探して止める道、`dashboard/server.py` が前の版の `stats.json` (`tiles` の無いもの) でもレイヤーの欄を出す道、`coord_wake` が `coord_movers` の無い古いフォルダで持っているタスクの確認を飛ばす道
+- 前のバージョンの窓口のフォルダのために残す道: `restart.sh` が pidfile を書かない前のバージョンの監視 (`sync_live`) を探して止める道、`dashboard/server.py` が前のバージョンの `stats.json` (`tiles` の無いもの) でもレイヤーの欄を出す道、`coord_wake` が `coord_movers` の無い古いフォルダで持っているタスクの確認を飛ばす道
 - `scripts/update-coord.sh` が古い config に `ledger_sections` を補う: 作業の記録の区分がコードに書いてあった頃の窓口の config には区分の並びが無いので、入れ替えのときに今の `state.json` の作業の記録の区分の名前から書き足す
 - 画面のサーバーの `/api/chat` (窓口とのやりとりの組。`coord_chat.view()` と、組ごとの差し戻しのラベル `flags` (`coord_chat_flags.view()`)): 画面の「窓口とのやりとり」のタブと、レイヤーのスクリプト (画面のコピーを外へ送るものなど) が読む。レイヤーが読む `/api/<名前>` が画面のサーバーか中央の記録にあることは `scripts/tests/test_layer_api_routes.py` で確認する
-- `coord-resources status --json` のキー (`stacks`・`project`): 各窓口にコピーした前の版の `coord_common` が読むので変えない
+- `coord-resources status --json` のキー (`stacks`・`project`): 各窓口にコピーした前のバージョンの `coord_common` が読むので変えない
 
 `coord_common` と `coord.py` は、分けたモジュールの名前も `coord_common.<名前>`・`coord.<名前>` で引ける。窓口のスクリプトとテストの共通のエントリーポイントなので、互換ではなく今の形として残す。
 

@@ -1,8 +1,8 @@
 """一覧のチケットの内容を作るのに使ったモデルを、担当の会話の記録から拾う。
 
 本人が気づかないうちに軽いモデルで作られたチケットを見分けられるよう、一覧のカードに使ったモデルのラベルを付ける。担当の自己申告にせず、
-worktree の会話の記録の応答のモデルを数える (数え方はインターフェース agent.model_counts)。範囲は、そのチケットの前の版
-(同じチケットの前の書き直し・同じ id の頭の古い版・同じ担当の 1 つ前のチケット) を出してから今の版までの間。拾えなければ「不明」(空欄にしない)。
+worktree の会話の記録の応答のモデルを数える (数え方はインターフェース agent.model_counts)。範囲は、そのチケットの前の案
+(同じチケットの前の書き直し・同じ id の頭の古い案・同じ担当の 1 つ前のチケット) を出してから今の案までの間。拾えなければ「不明」(空欄にしない)。
 worktree の引き方: 担当の下書きのファイルの場所 → config の担当のセッション → 窓口の隣の同じ名前の worktree → 返事先 (reply_to) のメッセージの送り主のセッション
 (担当の欄にタスクの id が入ったチケット・窓口が下書きを /tmp などへコピーして足したチケット)。窓口の PC に会話の記録が無い担当 (別の機械で動く担当) は、
 担当の側の coord-checkpoint list が今の会話から数えて下書きに書いた分 (by: child) を使い、それも無ければレイヤーが登録した別の機械の数え
@@ -47,7 +47,7 @@ def label_of(main, sub):
 
 
 def stamp_of(item):
-    """チケットの今の版の時刻 (書き直した時刻か、下書きに置いた時刻)。出した時刻 (published_at) は内容が変わらないので数えない
+    """チケットの今の案の時刻 (書き直した時刻か、下書きに置いた時刻)。出した時刻 (published_at) は内容が変わらないので数えない
     (数えると、下書きで拾った後に出しただけで範囲が数秒に縮む)。どちらも無い古いチケットだけ出した時刻を使う"""
     got = [s for s in (local_s(item.get('revised_at')), local_s(item.get('drafted_at'))) if s]
     return max(got) if got else local_s(item.get('published_at'))
@@ -167,8 +167,8 @@ def locator(config, places=None, provider=None):
 
 
 def window_of(state, item, until_s):
-    """(since_s, until_s)。前の版: 同じチケットの前に拾った版 → 同じ id の頭の古い版 → 同じ担当の 1 つ前のチケット。
-    同じチケットの書き直しのほかは、前の版とほぼ同時に出しても MIN_WINDOW_S は見る"""
+    """(since_s, until_s)。前の案: 同じチケットの前に拾った案 → 同じ id の頭の古い案 → 同じ担当の 1 つ前のチケット。
+    同じチケットの書き直しのほかは、前の案とほぼ同時に出しても MIN_WINDOW_S は見る"""
     prev = (item.get('models') or {}).get('until')
     if prev and prev < until_s and until_s - prev <= MAX_WINDOW_S:
         return prev, until_s  # 同じチケットの書き直し: 前に拾った版の時刻から

@@ -26,7 +26,7 @@
 
 | フック | 節目 | すること |
 |---|---|---|
-| coord-delivery-ack.py | UserPromptSubmit | 受け取りの番号が末尾に付いた連絡が届いたときだけ記録し、2 度目・取り消された連絡を通知する (前の版との互換。今の窓口は付けない) |
+| coord-delivery-ack.py | UserPromptSubmit | 受け取りの番号が末尾に付いた連絡が届いたときだけ記録し、2 度目・取り消された連絡を通知する (前のバージョンとの互換。今の窓口は付けない) |
 | coord-interrupt-not-stop.py | UserPromptSubmit | レイヤーの決まりで、割り込みを止める指示と読み違えさせない |
 | coord-answers-context.py | UserPromptSubmit・PreToolUse (Bash) | 本人の答えの話に、そのチケットの今の答えを添える |
 | coord-idle-children.py | UserPromptSubmit | 仕事の無い担当 (開いたタスク 0・本人の答え待ちのチケット 0・開いた PR 0) がいれば、担当の数と名前を窓口に毎回出す。止めない。数えるのは常駐の監視 (コアの `coord_idle_children`) |

@@ -102,7 +102,7 @@ def errors(item):
 
 
 def stem(name):
-    """同じ件のチケットの名前の幹 (末尾の日付・版のフラグを外す)。item-redo-0101b → item-redo"""
+    """同じ件のチケットの名前の幹 (末尾の日付・バージョンのフラグを外す)。item-redo-0101b → item-redo"""
     s = str(name or '')
     for _ in range(3):
         t = _STEM.sub('', s)

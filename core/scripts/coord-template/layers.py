@@ -185,7 +185,7 @@ def registry_files():
 
 def skill_dir():
     """スキルのフォルダ。テンプレートの中から動くときはその上、窓口のフォルダにコピーしたときは環境変数 WORKSTREAMS_SKILL >
-    config.json の skill_dir (窓口を作る new-coord.sh が書く) > 個人のレイヤーの skill_dir (前の版で作った窓口のため)"""
+    config.json の skill_dir (窓口を作る new-coord.sh が書く) > 個人のレイヤーの skill_dir (前のバージョンで作った窓口のため)"""
     here = os.path.dirname(HERE)  # scripts/
     if os.path.basename(here) == 'scripts' and os.path.isfile(os.path.join(os.path.dirname(here), 'SKILL.md')):
         return os.path.dirname(here)
@@ -277,7 +277,7 @@ def value_lists(key):
 
 
 def value_texts(key):
-    """どの種類のレイヤーにも置ける文の値 key を、KINDS の順に改行でつないだもの。value_lists の文の版
+    """どの種類のレイヤーにも置ける文の値 key を、KINDS の順に改行でつないだもの。value_lists の文のバージョン
     (本人がふだん使う語は個人のレイヤーに、プロジェクトの技術と連携先はプロジェクトのレイヤーに置き、両方を読みのチェックに渡すため)。文でない値は飛ばす"""
     parts = []
     for kind in KINDS:
@@ -293,12 +293,12 @@ def scripts_word():
 
 
 def scripts_words_read():
-    """届いた文の頭を見分けるときに読む呼び名: 今の呼び名と、前の版が記録に書いた呼び名 (値 old_scripts_words)"""
+    """届いた文の頭を見分けるときに読む呼び名: 今の呼び名と、前のバージョンが記録に書いた呼び名 (値 old_scripts_words)"""
     return tuple(dict.fromkeys([scripts_word()] + [str(w) for w in value('old_scripts_words', []) or [] if w]))
 
 
 def scripts_heads():
-    """窓口のスクリプトが書いた通知の頭 (「窓口の<呼び名>から」)。前の版の呼び名の頭も含む"""
+    """窓口のスクリプトが書いた通知の頭 (「窓口の<呼び名>から」)。前のバージョンの呼び名の頭も含む"""
     return tuple(f'窓口の{w}から' for w in scripts_words_read())
 
 
@@ -328,7 +328,7 @@ def heading_mark():
 
 
 def renamed_fields(kind, record):
-    """前の版が記録に書いた古い欄の名前を、今の名前に読み替えた record (dict のコピー。dict でなければそのまま)。
+    """前のバージョンが記録に書いた古い欄の名前を、今の名前に読み替えた record (dict のコピー。dict でなければそのまま)。
     表は値 old_field_names ({記録の種類: {古い名前: 今の名前}})。記録の種類: item (一覧のチケット・担当の下書き)・live (live.json の担当ごとの状態)・
     owner_words (本人の言葉の記録の行)。今の名前が既にあれば古い名前の値で上書きしない"""
     table = (value('old_field_names') or {}).get(kind) or {}

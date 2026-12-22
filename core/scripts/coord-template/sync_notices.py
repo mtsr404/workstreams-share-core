@@ -86,7 +86,7 @@ ID_TOKEN = re.compile(r'[A-Za-z0-9][\w-]*', re.A)
 def child_row_waits_on_open_item(state, row, open_ids=None, prs=None):
     """担当のタスクが答えを待っている、一覧に開いている本人のチケットの id。待っていなければ None。次のどれかで当てる:
     - タスクの今 (status。担当の「<id> 続ける: …」が入る) が名指ししている
-    - 名指ししたチケットは置き換えで閉じたが、後の版が開いている (今の文の id は書き換わらない)
+    - 名指ししたチケットは置き換えで閉じたが、後の案が開いている (今の文の id は書き換わらない)
     - 本人の番のチケット (todo) が、task か ledger_row の欄でこのタスクに結ばれている。
       ただし、待つと書いた PR (prs: row_pr_states の形) が全部閉じたタスクは、次の作業が始められるので待ちとみなさない
     答えが来れば受け渡しの文が担当を起こすので、開いている間に見直しの期限を送っても、担当は起きて「続ける」と書くだけ。
@@ -790,7 +790,7 @@ def shadow_routes(notified, now_s, wait=False):
 def _shadow_routes(notified, now_s):
     """窓口の受け方: 新しい出来事 (担当の質問・通知) を 1 分ごとに振り分ける。config の route が
     live なら担当の質問を窓口のスクリプトが一覧に出し・止めた理由を担当へ返す (coord_route.act)。
-    shadow (既定) は振り分けを記録するだけで、窓口が手で受ける (前の版の窓口と同じ受け方。前の版との互換)。off なら何もしない"""
+    shadow (既定) は振り分けを記録するだけで、窓口が手で受ける (前のバージョンの窓口と同じ受け方。前のバージョンとの互換)。off なら何もしない"""
     try:
         mode = (_sync_live.load_config() or {}).get('route', 'shadow')
         if mode not in ('shadow', 'live'):

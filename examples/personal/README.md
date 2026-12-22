@@ -9,7 +9,7 @@
 | `tools` | 使うプログラムの場所。無い名前は PATH から探す。`node` は中央の記録を動かす Node.js 24 以上 | PATH の `node`・`claude` |
 | `branch_prefix` | 担当のブランチの名前の頭 | `me/` |
 | `skill_dir` | スキルを置く場所。`tools/install.py` がここに組み立てたフォルダへのリンクを張る (前からある本物のフォルダは上書きしない) | エージェントのスキルのフォルダ |
-| `registry_dir` | 窓口の登録簿のフォルダ。更新のたびに、ここに登録された窓口のスクリプトを新しい版にそろえる | `~/.workstreams-registry` |
+| `registry_dir` | 窓口の登録簿のフォルダ。更新のたびに、ここに登録された窓口のスクリプトを新しいバージョンにそろえる | `~/.workstreams-registry` |
 | `pc_state_dir` | PC 全体で窓口どうしが共有する小さな記録の保存先 | `~/.workstreams-state` |
 | `tool_roots` | 持ち主のスキル・フックのフォルダ (決定がどこに入ったかを数えるときに使う) | エージェントのスキルのフォルダ |
 

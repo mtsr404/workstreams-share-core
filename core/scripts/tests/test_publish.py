@@ -238,7 +238,7 @@ class AddPublish(ItemCommands, unittest.TestCase):
             self.assertEqual(self.add(id=new, title='色の意味を地図の端に書く形に直すか', decide='端に書く形で進めるか')[0], 0)
             code, out = self.publish(new)
             self.assertEqual(code, 0, out)
-            self.assertIn(f'前の版を閉じる: {old}', out)
+            self.assertIn(f'前の案を閉じる: {old}', out)
             self.assertEqual([t['id'] for t in self.read()['todo']], [new])
             self.setUp()
 
@@ -261,7 +261,7 @@ class AddPublish(ItemCommands, unittest.TestCase):
         self.assertEqual(self.add(id='b1', title='配達の順路を朝に構築し直すか', decide='順路を構築する時刻をいつにするか')[0], 0)
         code, out = self.publish('b1')
         self.assertEqual(code, 0, out)
-        self.assertNotIn('前の版を閉じる', out)
+        self.assertNotIn('前の案を閉じる', out)
         self.assertEqual(sorted(t['id'] for t in self.read()['todo']), ['a1', 'b1'])
 
     def test_waiting_item_named_by_closes_is_also_replaced_and_card_rewritten(self):

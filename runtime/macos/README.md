@@ -41,7 +41,7 @@
 | `process_ages(run)` | `ps -axo etime=,command=` (動いている秒とコマンドの行) |
 | `process_cwd(pid)` | `lsof -a -p <pid> -d cwd -Fn` (プロセスの作業ディレクトリ) |
 
-開く先の種類の古い名前 `chrome` は、一般の `browser` と同じに読む (前の版で作ったチケットのため)。
+開く先の種類の古い名前 `chrome` は、一般の `browser` と同じに読む (前のバージョンで作ったチケットのため)。
 
 ## コンテナ (Docker Desktop)
 
