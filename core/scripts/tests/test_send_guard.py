@@ -519,6 +519,11 @@ class DraftCheckedBeforeSending(WithRuntime):
             self.assertIsNone(go('./bin/merge-turn.sh 12 abc', merged=['11']))
             self.assertIsNone(go('./bin/merge-turn.sh 12 abc', sid='sid-other'))  # 担当でない
             self.assertIsNone(go('cat bin/merge-turn.sh 12'))
+            for text, stops in (("python3 - <<'E'\n./bin/merge-turn.sh 12 abc\nE", False), ("cat > a.txt <<E && ls\nx\n./bin/merge-turn.sh 12 abc\nE\nls", False),
+                                ("bash <<'E'\n./bin/merge-turn.sh 12 abc\nE", True), ("cat > a.sh <<E\n./bin/merge-turn.sh 12 abc\nE\nbash a.sh", True),
+                                ("python3 - <<'E'\nx\nE\n./bin/merge-turn.sh 12 abc", True), ("cat <<E\nE\n./bin/merge-turn.sh 12 abc", True),
+                                ("cat <<< x\n./bin/merge-turn.sh 12 abc", True)):
+                self.assertEqual(go(text) is not None, stops, text)
 
             def put(name, data):
                 with open(os.path.join(d, 'dashboard', name), 'w', encoding='utf-8') as f:

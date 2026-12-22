@@ -8,6 +8,8 @@
   coord-report step done <id> --evidence "<何で確認したか>" / step drop <id> --why "<やめた理由>" / step list
   coord-report task <タスクの id>   (読むだけ。窓口が持たせたタスクの全文の欄・元の受信箱の 1 通の本文・その id を書いた commit を出す。
                                     手渡しの文は 1 行を 160 字で切るので、全文はここで読む)
+  coord-report to <担当の名前> "<伝えること>"   (ほかの担当へ直接送る。窓口の受信箱には入らない。相手の宛先が見えない別の機械の担当も同じに使う。
+                                    結果の受け渡し・確認・同じ作業の調整に使い、仕事を増やす・持ち主を変える依頼は窓口に送る)
 
 窓口に頼むことが要らない連絡 (実装の一区切り・手を入れた後・調査して分かったこと) に使う。窓口は coord.py reports で
 まとめて読み、ダッシュボードの担当のカードにも最後の 1 件が出る。窓口か本人の手が要る連絡は実行環境の送るコマンド (runtime.cmd('send')) で送る。
@@ -164,6 +166,27 @@ def edit_card(coord_dir, child, field, value, run=subprocess.run):
     return None if r.returncode == 0 else (r.stderr or r.stdout or '直せなかった').strip()[-300:]
 
 
+TO_USAGE = '使い方: coord-report to <担当の名前> "<伝えること>"'
+
+
+def send_to_other(coord_dir, config, child, to, text, run=subprocess.run):
+    """ほかの担当へ送る。窓口の coord.py send を通すので、作業中の担当への送信キュー・別の機械の担当への送り方・記録は窓口の送りと同じ。
+    返す: (終わりの値, 出力)"""
+    children = config.get('children') or {}
+    if to == child:
+        return 2, '宛先が自分'
+    if to not in children:
+        return 2, f'{to} は窓口の{layers.child_word()}にいない。いる{layers.child_word()}: {", ".join(n for n in children if n != child)}'
+    errors = written_text_errors(coord_dir, text)
+    if errors:
+        return 2, errors[0] + '。書き直して送り直す'
+    body = (f'窓口の担当 {child} からです (窓口や本人の指示ではなく、承認の代わりにもなりません)。\n{text}\n\n'
+            f'返すとき: coord-report to {child} "<伝えること>"')
+    r = run([sys.executable, os.path.join(coord_dir, 'coord.py'), 'send', to, '--text', body], capture_output=True, text=True, timeout=150,
+            env={**os.environ, 'COORD_AUTO_SEND': '1', 'COORD_FROM_CHILD': child})
+    return r.returncode, ((r.stdout or '') + (r.stderr or '')).strip()
+
+
 CARD_USAGE = '使い方: coord-report card stage|now|next|wait-until "<値>" [欄 "<値>" ...] (wait-until の値は "<YYYY-MM-DD HH:MM> <何を待つか>")'
 
 
@@ -292,6 +315,17 @@ def main():
         code, out = run_step(found[0], found[2], args)
         print(out, file=sys.stdout if code == 0 else sys.stderr)
         return 0 if code == 0 else 2
+    if len(sys.argv) >= 2 and sys.argv[1] == 'to':
+        if len(sys.argv) != 4 or not sys.argv[3].strip():
+            print(TO_USAGE, file=sys.stderr)
+            return 2
+        found = find_child(runtime.session_id(), layers.registry_files())
+        if not found:
+            print(f'このセッションは窓口の{layers.child_word()}として登録されていない', file=sys.stderr)
+            return 1
+        code, out = send_to_other(*found, sys.argv[2], sys.argv[3].strip())
+        print(out, file=sys.stdout if code == 0 else sys.stderr)
+        return code
     if len(sys.argv) >= 2 and sys.argv[1] == 'card':
         pairs = card_pairs(sys.argv[2:])
         if pairs is None:

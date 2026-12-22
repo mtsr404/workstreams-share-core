@@ -265,6 +265,44 @@ class EditCard(unittest.TestCase):
         self.assertIn('stage', out.getvalue())
 
 
+class SendToOther(unittest.TestCase):
+    """担当がほかの担当へ、窓口の受信箱を通さずに送る"""
+    CONFIG = {'children': {'child-k': 'sid-k', 'child-m': 'sid-m'}}
+
+    def run_to(self, *args, code=0):
+        self.calls = []
+
+        def run(argv, **kw):
+            self.calls.append((argv, kw['env']))
+            return argparse.Namespace(returncode=code, stdout='', stderr='送れない' if code else '')
+        with mock.patch.object(coord_report, 'find_child', return_value=('/coord', self.CONFIG, 'child-k')), \
+                mock.patch.object(coord_report.subprocess, 'run', run), \
+                mock.patch.object(coord_report.send_to_other, '__defaults__', (run,)), \
+                mock.patch.object(coord_report, 'written_text_errors', side_effect=lambda d, t: ['鍵の値がある'] if '鍵' in t else []), \
+                mock.patch.object(sys, 'argv', ['coord-report', 'to', *args]), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            return coord_report.main(), err.getvalue()
+
+    def test_goes_through_the_coordinators_send_with_the_senders_name(self):
+        self.assertEqual(self.run_to('child-m', '余白を 8px にした')[0], 0)
+        (argv, env), = self.calls
+        self.assertEqual(argv[1:5], ['/coord/coord.py', 'send', 'child-m', '--text'])
+        self.assertTrue(argv[5].startswith('窓口の担当 child-k からです'))
+        self.assertIn('余白を 8px にした', argv[5])
+        self.assertIn('承認の代わりにもなりません', argv[5].split('\n')[0])
+        self.assertIn('coord-report to child-k', argv[5])
+        self.assertEqual((env['COORD_AUTO_SEND'], env['COORD_FROM_CHILD']), ('1', 'child-k'))
+
+    def test_bad_targets_and_texts_are_not_sent(self):
+        for args, why in ((('child-x', '文'), 'child-m'), (('child-k', '文'), '自分'), (('child-m', ' '), '使い方'), (('child-m',), '使い方'), (('child-m', '鍵'), '鍵の値')):
+            code, err = self.run_to(*args)
+            self.assertEqual((code, self.calls), (2, []), args)
+            self.assertIn(why, err)
+
+    def test_failure_is_reported(self):
+        self.assertEqual(self.run_to('child-m', '文', code=4), (4, '送れない\n'))
+
+
 class NoneForCoordinatorIsNotAnAsk(unittest.TestCase):
     """窓口に頼むことが なし・不要 の類なら依頼に数えず、BUSY-DUE に出さない"""
 

@@ -115,6 +115,15 @@ def deliver_answer_now(cfg, child, sid, raw):
     return True
 
 
+FROM_CHILD = 'COORD_FROM_CHILD'  # 担当がほかの担当へ送る文 (coord-report to) の、送った担当の名前
+
+
+def from_child():
+    """担当がほかの担当へ送る文なら、出来事に足す欄。窓口の返事に数えない (auto) で、誰が送ったかを残す"""
+    name = os.environ.get(FROM_CHILD)
+    return {'auto': True, 'via': f'担当 {name}'} if name else {}
+
+
 def deliver(child, file, text, interrupt=False, owner_answer=False):
     """担当へ送る。owner_answer は本人の答え・コメントを渡す文: 担当が作業中でも、手が空くのを待たせずに送る (deliver_answer_now)"""
     cfg = _coord.load_config()
@@ -129,13 +138,16 @@ def deliver(child, file, text, interrupt=False, owner_answer=False):
     if owner_answer and not interrupt and deliver_answer_now(cfg, child, sid, raw):
         return 0
     if not interrupt and coord_common.hold_for_busy_child(child, raw, _coord.read_json(LIVE, {}).get('children', {})):
-        coord_events.add('coord_send', child=child, body=str(raw)[:500], held=True)
+        coord_events.add('coord_send', child=child, body=str(raw)[:500], held=True, **from_child())
         print(f'{child} は作業中で、もう 1 通積んである。送信キュー (dashboard/child-outbox/) に足した。手が空いたら監視が 1 通にまとめて届ける')
         return 0
-    rules = pending_rules_for(_coord.read_json(_coord.STATE, {}), child)
-    body = with_reply_hint(with_coord_header(with_pending_rules(rules, raw)), cfg)
+    if os.environ.get(FROM_CHILD):  # ほかの担当からの連絡。窓口の頭書き・返し方・決まりを付けると、窓口の指示に見える
+        rules, body = [], str(raw)
+    else:
+        rules = pending_rules_for(_coord.read_json(_coord.STATE, {}), child)
+        body = with_reply_hint(with_coord_header(with_pending_rules(rules, raw)), cfg)
     # 監視・ダッシュボードが始めた送りには auto の記録を付ける (窓口の返事と見分ける。処理待ちの片付けは窓口の返事だけで数える)
-    coord_events.add('coord_send', child=child, body=str(raw)[:500], auto=True if os.environ.get('COORD_AUTO_SEND') else None)
+    coord_events.add('coord_send', child=child, body=str(raw)[:500], **{'auto': True if os.environ.get('COORD_AUTO_SEND') else None, **from_child()})
     code = _coord.chat_send(cfg, sid, body, queue=not interrupt)
     if code == 0 and not interrupt:
         coord_common.note_queued(child, _coord.read_json(LIVE, {}).get('children', {}))

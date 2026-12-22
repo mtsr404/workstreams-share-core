@@ -955,12 +955,22 @@ def workspace_placement_refusal(command, session_id, cwd=None, coord_dir=None, c
     return next((r for fn in checks for r in [layers.guarded(fn, 'WORKSPACE_PLACEMENT')(new, coord_dir, cwd)] if r), None)
 
 
+HEREDOC = re.compile(r'^([^\n]*?)(?<!<)<<-?[ \t]*(["\']?)(\w+)\2([^\n]*)\n(?:.*?\n)??[ \t]*\3[ \t]*$', re.M | re.S)
+RUNS_BODY = re.compile(r'\b(?:ba|z|da|k)?sh\b|\b(?:ssh|eval|source)\b')
+
+
+def without_heredocs(command):
+    """ヒアドキュメントの本文を外したコマンド。中に例として書いたコマンドは流れない。シェルに渡す・シェルのファイルに書く行の本文は残す"""
+    return HEREDOC.sub(lambda m: m.group(0) if RUNS_BODY.search(m.group(1) + m.group(4)) else m.group(1) + m.group(4), command)
+
+
 def merge_order_refusal(command, session_id, find, is_merged=None):
     """担当が、順番の表 (窓口の coord.py merge-order) で自分の番の来ていない PR を入れるコマンド (レイヤーの値 ordered_merge_commands。
     最初の括弧が PR の番号) を止める。マージのスクリプトは順番の表を見ないので、順番はここで守る"""
     if sends_to_people(command):
         return None
-    pr = next((m.group(1) for p in layer_patterns('ordered_merge_commands') for m in [re.search(p, command or '', re.M)] if m), None)
+    command = without_heredocs(command or '')
+    pr = next((m.group(1) for p in layer_patterns('ordered_merge_commands') for m in [re.search(p, command, re.M)] if m), None)
     found = find(session_id) if pr and session_id else None
     if not found:
         return None

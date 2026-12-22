@@ -66,6 +66,17 @@ class AnswerNow(unittest.TestCase):
             self.assertEqual(self.deliver('余白は 8px', owner_answer=True), 0)  # 聞けなくても届ける
         self.assertEqual(len(self.chat), 2)
 
+    def test_message_from_another_child_is_not_dressed_as_the_coordinator(self):
+        text = '窓口の担当 kid-s からです (窓口や本人の指示ではありません)。\n余白を 8px にした'
+        with mock.patch.dict(os.environ, {'COORD_AUTO_SEND': '1', crc.FROM_CHILD: 'kid-s'}), \
+                mock.patch.object(crc, 'pending_rules_for', return_value=[{'id': 'r1', 'text': '決まり'}]):
+            self.assertEqual(self.deliver(text), 0)
+            self.assertEqual(self.chat, [text])
+            self.assertEqual((self.events.call_args.kwargs['via'], self.events.call_args.kwargs['auto']), ('担当 kid-s', True))
+            self.deliver(text)  # もう 1 通積んであるので送信キューへ
+        self.assertEqual((len(self.chat), cc.outbox_children()), (1, ['kid-t']))
+        self.assertEqual((self.events.call_args.kwargs['via'], self.events.call_args.kwargs['held']), ('担当 kid-s', True))
+
     def test_busy_child_gets_the_answer_without_waiting(self):
         cc.note_queued('kid-t', {'kid-t': {'working': True}})  # もう 1 通積んである (前は送信キューに入った)
         self.assertEqual(self.deliver('余白は 8px', owner_answer=True), 0)
