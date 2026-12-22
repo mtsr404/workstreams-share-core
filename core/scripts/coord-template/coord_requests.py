@@ -597,8 +597,9 @@ def add_remaining_tasks(data, report, now_s, run=None):
         r = find(data, x['id'])
         if x['class'] != 'remaining' or not r or f"ledger:remain-{r['id']}" in r['tasks'] or x['last_s'] < start:
             continue
-        if any(t.startswith('child:') for t in r['tasks']):
-            continue  # 担当が付いている依頼は、その担当が実装を持っている。タスクを足すと担当の上限に当たるので、一覧 (requests-finish.json) に出すだけにする
+        live = set((load_config() or {}).get('children') or {})
+        if any(t.startswith('child:') and t[6:] in live for t in r['tasks']):  # 閉じた担当は、仕事を持っていないので数えない
+            continue  # 担当が付いている (まだ生きている) 依頼は、その担当が実装を持っている。タスクを足すと担当の上限に当たるので、一覧 (requests-finish.json) に出すだけにする
         task_id = f"remain-{r['id']}"
         if (run or _run_coord)(remaining_args(r, task_id)):
             r['tasks'].append(f'ledger:{task_id}')  # coord.py ledger add --request が結ぶ物と同じ (記録は requests.json の tasks に残る)
