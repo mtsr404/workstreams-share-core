@@ -19,7 +19,7 @@ from coord_common import DASH, STATE, ANSWERS, file_lock, load_config, read_json
 RECENT_S = 24 * 3600
 SHOWN = 'ask-answers-shown.json'  # 担当に見せた答え {担当: [答えの id]}
 ORDER = 'merge-order.json'  # {"rows": [{"pr": "123", "state": "wait|go|done", "note": …}], "updated_at": …}。上から順
-TURN_TOLD = 'turn-told.json'  # 順番が来たと担当に通知したチケット {チケットの id: 時刻}
+TURN_TOLD = 'turn-told.json'  # 順番が来たと通知したもの {チケットの id か pr:<番号>: 時刻}
 STATES = ('wait', 'go', 'done')
 FAMILY_TAIL = re.compile(r'(?<=\d)[a-z]$|-\d$')  # 効果の集計 (effect.py) と同じ数え方
 COMMENT = 'コメント'  # 選択肢を選ばずに返したときに choices に入る言葉
@@ -167,18 +167,39 @@ def note_order(item, published_at, is_merged=merged):
     return row
 
 
-def approvals_for(pr, state, answers):
-    """PR pr の承認のチケットへの、選択肢を選んだ本人の最後の答え (チケット, 答え)。無ければ None"""
-    items = {t.get('id'): t for k in ('questions', 'todo_waiting', 'todo') for t in state.get(k) or []
-             if isinstance(t, dict) and pr_number(t.get('pr')) == pr and ordered_item(t)}
-    return next(((items[a['question_id']], a) for a in reversed(answers) if isinstance(a, dict) and a.get('question_id') in items
-                 and [c for c in a.get('choices') or [] if c != COMMENT]), None)
+def approval_items(pr, state):
+    """PR pr の番号を持つ承認のチケット {id: チケット}"""
+    return {t.get('id'): t for k in ('questions', 'todo_waiting', 'todo_drafts', 'todo') for t in state.get(k) or []
+            if isinstance(t, dict) and pr_number(t.get('pr')) == pr and ordered_item(t)}
+
+
+def ledger_child(pr, state, children):
+    """PR pr を待つ開いたタスクを進める担当。1 人に決まらなければ None"""
+    names = {(r.get('mover') or {}).get('name') for rows in (state.get('ledger') or {}).values() for r in (rows if isinstance(rows, list) else [])
+             if isinstance(r, dict) and pr_number(r.get('pr')) == pr and (r.get('mover') or {}).get('kind') == 'child'} & children
+    return names.pop() if len(names) == 1 else None
+
+
+def turn_notice(pr, state, answers, children):
+    """順番の来た PR について (1 回だけ通知するための名前, 担当か None, 本文)。本人の答えを待っている間は None。
+    PR を立てる前に承認されたチケットは PR の番号を持たないので、承認があるとは書かず、担当に自分の承認を確認させる"""
+    items, word = approval_items(pr, state), pr_word(pr)
+    child = ledger_child(pr, state, children)
+    if not items:
+        return f'pr:{pr}', child, f'{word} の承認のチケットは、PR の番号では見つからない。本人の承認が済んでいるかを自分の決定の記録で確認し、済んでいれば {word} を入れてよい'
+    answer = next((a for a in reversed(answers) if isinstance(a, dict) and a.get('question_id') in items and [c for c in a.get('choices') or [] if c != COMMENT]), None)
+    if not answer:
+        return None
+    item = items[answer['question_id']]
+    child = child or next((c for c in [item.get('child'), *(answer.get('relayed_to') or []), item.get('task')] if c in children), None)
+    picked = ' / '.join(str(c) for c in answer['choices'] if c != COMMENT)
+    return item['id'], child, f"チケット {item['id']} への本人の選択は「{picked}」。承認の答えなら、{word} を入れてよい。承認でなければ何もしない"
 
 
 def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=None):
-    """順番の来た PR のうち、本人の答えが済んだものの担当へ 1 回だけ通知する。通知したチケットの id。送れなければ次の回にもう一度送る。
-    順番の表と答えから毎回引くので、表を書く前に答えたチケットも、窓口が手で出したチケット (担当の欄が無い) も漏れない。
-    担当を決められないチケットは、推測で送らず tell (件名, 本文) で窓口に渡す"""
+    """順番の来た PR の担当へ 1 回だけ通知する。通知した名前 (turn_notice) の並び。送れなければ次の回にもう一度送る。
+    順番の表・タスク・答えから毎回引くので、表を書く前に答えたチケットも、窓口が手で出したチケットも漏れない。
+    担当を決められない PR は、推測で送らず tell (件名, 本文) で窓口に渡す"""
     rows = order_rows()
     if not rows:
         return []
@@ -189,20 +210,14 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
     told = read_json(path, {})
     for r in rows:
         pr = pr_number(r.get('pr'))
-        found = approvals_for(pr, state, answers) if r.get('state') != 'done' else None
-        if not found or found[0]['id'] in told or is_merged(pr) or ahead(pr, rows, is_merged):
+        found = turn_notice(pr, state, answers, children) if r.get('state') != 'done' else None
+        if not found or found[0] in told or is_merged(pr) or ahead(pr, rows, is_merged):
             continue
-        item, answer = found
-        child = next((c for c in [item.get('child'), *(answer.get('relayed_to') or []), item.get('task')] if c in children), None)
-        picked = ' / '.join(str(c) for c in answer['choices'] if c != COMMENT)
+        name, child, text = found
         subject = f'順番が来た: {pr_word(pr)}'
-        if not child:
-            ok = tell(subject, f"チケット {item['id']} への本人の選択は「{picked}」。どの担当の PR か記録から決められないので、窓口が担当へ渡す")
-        else:
-            ok = send(child, subject, f"チケット {item['id']} への本人の選択は「{picked}」。承認の答えなら、{pr_word(pr)} を入れてよい (入れる先が締められている間は、外れるまで待つ)。承認でなければ何もしない")
-        if ok:
-            told[item['id']] = time.strftime('%Y-%m-%d %H:%M:%S')
-            sent.append(item['id'])
+        if send(child, subject, text + '。入れる先が締められている間は、外れるまで待つ') if child else tell(subject, text + '。どの担当の PR か記録から決められないので、窓口が担当へ渡す'):
+            told[name] = time.strftime('%Y-%m-%d %H:%M:%S')
+            sent.append(name)
     if sent:
         write_json_atomic(path, told)
     return sent
@@ -228,6 +243,13 @@ def set_order(prs=(), pr=None, state=None, note=None):
     return rows
 
 
+def childless(rows, state=None, children=None):
+    """順番の表のうち、PR を待つタスクから担当が 1 人に決まらない PR の番号"""
+    state = read_json(STATE, {}) if state is None else state
+    children = set((load_config() or {}).get('children') or {}) if children is None else children
+    return [pr_word(r['pr']) for r in rows if r.get('state') != 'done' and not ledger_child(pr_number(r['pr']), state, children)]
+
+
 def order_command(a):
     """coord.py merge-order [<PR>...] / --pr <PR> --state wait|go|done [--note …]。引数が無ければ表を出す"""
     if a.prs or a.pr:
@@ -238,3 +260,6 @@ def order_command(a):
     else:
         rows = order_rows()
     print(json.dumps(rows, ensure_ascii=False) if a.json else order_text(rows))
+    lost = childless(rows)
+    if lost and not a.json:
+        print(f"担当が 1 人に決まらない PR: {', '.join(lost)}。順番が来ても担当へ通知できず、窓口に来る。coord.py ledger add --pr <番号> --to child:<担当> で、PR を待つタスクを足す")

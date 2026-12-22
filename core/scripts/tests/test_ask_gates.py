@@ -146,6 +146,27 @@ class Order(Base):
                    {'question_id': 'look', 'choices': ['右'], 'relayed_to': ['child-a']}]
         self.assertEqual((self.turn(state, answers), self.sent[0][0]), (['new'], 'child-b'))
 
+    def test_child_is_read_from_the_open_task_of_the_pr(self):
+        g.set_order(['11'])
+        task = lambda name, **kw: {'id': f'P-{name}', 'pr': '#11', 'mover': {'kind': 'child', 'name': name}, **kw}  # noqa: E731
+        state = {'questions': [{'id': 'new', 'pr': '11', 'approval': 'print', 'task': 'F-1'}], 'ledger': {'a': [task('child-b')]}}
+        answers = [{'question_id': 'new', 'choices': ['刷る'], 'relayed_to': ['child-a']}]
+        self.assertEqual((self.turn(state, answers), self.sent[0][0]), (['new'], 'child-b'))
+        for tasks, want in (([task('child-a'), task('child-b')], None), ([task('gone')], None), ([task('child-a', pr='#111')], None), ([task('child-a')], 'child-a')):
+            self.assertEqual(g.ledger_child('11', {'ledger': {'a': tasks}}, {'child-a', 'child-b'}), want)
+        self.assertEqual(g.childless([{'pr': '11'}, {'pr': '12'}, {'pr': '13', 'state': 'done'}], state, {'child-b'}), ['#12'])
+
+    def test_pr_approved_before_it_was_made_asks_the_child_to_check(self):
+        g.set_order(['11'])
+        ledger = {'a': [{'id': 'P-11', 'pr': '#11', 'mover': {'kind': 'child', 'name': 'child-a'}}]}
+        state = {'questions': [{'id': 'early', 'approval': 'print'}], 'ledger': ledger}
+        self.assertEqual(self.turn(state, [{'question_id': 'early', 'choices': ['刷る']}]), ['pr:11'])
+        self.assertIn('自分の決定の記録で確認', self.sent[0][2])
+        self.assertEqual(self.turn(state, []), [])
+        waiting = {'todo': [{'id': 'ask', 'pr': '11', 'approval': 'print'}], 'ledger': ledger}
+        self.assertEqual(self.turn(waiting, []), [])  # 答えを待っている
+        self.assertEqual(self.turn(waiting, [{'question_id': 'ask', 'choices': ['刷る']}]), ['ask'])
+
     def test_turn_of_an_unknown_child_goes_to_the_coordinator_once(self):
         g.set_order(['11'])
         state = {'questions': [{'id': 'new', 'pr': '11', 'approval': 'print', 'task': 'F-1'}]}
