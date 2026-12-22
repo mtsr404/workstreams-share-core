@@ -109,7 +109,8 @@ def pattern(key):
     handed_to_owner (本人の画面に開いた)・owner_view_checked (本人の画面で確認した)・mock_shown (画面を本人の画面に開いて見せる話)・notice_line (inbox の通知の行)・
     message_id (inbox のメッセージの id の形)・message_id_issued (inbox が付けた id の狭い形。担当の質問を片付けるときの id の突き合わせ)・
     message_id_written (担当が文に書いた inbox の id。文の中から探すので、ほかの語に当たらない inbox の付けた形そのもの)・
-    command_failed (実行環境の CLI が失敗を出力の頭に書く形。エージェントのフックが、終わりの値の無いツールの結果を読むときに使う)。
+    command_failed (実行環境の CLI が失敗を出力の頭に書く形。エージェントのフックが、終わりの値の無いツールの結果を読むときに使う)・
+    asker_gone (返事が、質問を送ったセッションが終わっていて届かなかったときの理由)。
     無ければ何にも当たらない形"""
     fn = _fn('pattern')
     if not fn:
@@ -166,9 +167,17 @@ def session_env():
     return _const('SESSION_ENV', '') or 'COORD_SESSION_ID'
 
 
+AS_SESSION = 'COORD_AS_SESSION'  # 別の PC の担当の代わりにコマンドを流すとき、その担当のセッションの id。session_env() に入れると、登録の無い id としてこの PC の実行環境に断られる
+
+
 def session_id():
-    """このプロセスが動いている担当・窓口のセッションの id (環境変数 session_env())。無ければ None"""
-    return os.environ.get(session_env()) or None
+    """このプロセスが動いている担当・窓口のセッションの id (環境変数 session_env()。代わりに流しているなら AS_SESSION)。無ければ None"""
+    return os.environ.get(AS_SESSION) or os.environ.get(session_env()) or None
+
+
+def for_other_machine():
+    """別の PC の担当の代わりに流しているか。その担当の名前では、この PC から inbox へ送れない"""
+    return bool(os.environ.get(AS_SESSION))
 
 
 def session_key(sid):

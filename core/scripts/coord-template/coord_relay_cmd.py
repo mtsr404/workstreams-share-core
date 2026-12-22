@@ -78,11 +78,22 @@ def reply_line(how):
             f'済み・進捗だけなら送らず {report} "<何をした・次に何をする>" で残す')
 
 
+def working_now(cfg, child, sid):
+    """担当が今作業中か。監視の記録 (live.json) は最大 1 分前のもので、始めたばかりの作業を手が空いていると読むので、実行環境に今の状態を聞く"""
+    if (_coord.read_json(LIVE, {}).get('children', {}).get(child) or {}).get('working'):
+        return True
+    try:
+        return (runtime.session_states(cfg).get(sid) or {}).get('state') in ('working', 'blocked')
+    except Exception as e:  # noqa: BLE001  聞けなければ記録のとおりに送る (答えは落とさない)
+        print(f'担当の今の状態を読めなかった: {e!r}'[:200])
+        return False
+
+
 def deliver_answer_now(cfg, child, sid, raw):
     """作業中の担当へ、本人の答えを送信キューに入れずに今送る (今のツールの呼び出しが終わった所で読まれる)。届けば True。
     送信キューに残っている前の連絡は、同じ 1 通に古い順で入れる (答えだけが先に届き、前の連絡が答えを言い直したように読まれないように)。
     担当の手が空いている・実行環境がこの送り方を持たない・届かなかったときは False (呼ぶ側がふつうの送りで届ける)"""
-    if not (_coord.read_json(LIVE, {}).get('children', {}).get(child) or {}).get('working'):
+    if not working_now(cfg, child, sid):
         return False
     held = coord_common.peek_outbox(child)
     text = coord_common.outbox_body(held + [{'at': _coord.NOW(), 'text': raw}]) if held else raw
@@ -135,12 +146,15 @@ def deliver(child, file, text, interrupt=False, owner_answer=False):
     return code
 
 
+ASKER_GONE = 5  # reply_to_child の、質問を送ったセッションが終わっていて返事の宛先が無いときの値
+
+
 def reply_to_child(reply_to, text):
-    """担当が窓口へ送った質問への返事 (inbox の reply)"""
+    """担当が窓口へ送った質問への返事 (inbox の reply)。届けば 0、送り手がもういなければ ASKER_GONE、ほかの失敗は 1 (二重に届きうるので送り直さない)"""
     cfg = _coord.load_config()
     ok, detail = runtime.reply(cfg, reply_to, text)
     print(detail)
-    return 0 if ok else 1
+    return 0 if ok else ASKER_GONE if re.search(runtime.pattern('asker_gone'), str(detail)) else 1
 
 
 def mark_rules_delivered(child, ids):
@@ -405,7 +419,11 @@ def carry(item, text, idx, child):
         # 担当の質問への返事も、閉じたセッションへは「送れた」と返る。送る前に見る
         if sid and _coord.hold_if_gone(cfg, child, sid, text):
             return 4
-        return _coord.reply_to_child(item['reply_to'], text)
+        code = _coord.reply_to_child(item['reply_to'], text)
+        if code != ASKER_GONE or not sid:
+            return code
+        # 別の PC の担当は、答えを待つ間に終わる。担当へふつうに送れば、続きとして起きる
+        print('質問を送ったセッションが終わっていたので、担当へ送り直す')
     # reply_to に担当の名前などが入った前からのチケットは、reply でなく担当へ送る
     return _coord.deliver(child, None, text, False, owner_answer=True)
 

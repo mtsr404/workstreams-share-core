@@ -61,7 +61,8 @@
   "message_id": "msg_[0-9A-Za-z]+",
   "message_id_issued": "msg_[0-9a-f]{6,}",
   "message_id_written": "msg_[0-9a-f]{12}",
-  "command_failed": "\\s*error:"
+  "command_failed": "\\s*error:",
+  "asker_gone": "\\bterminal_not_found\\b"
  },
  "_patterns_説明": "mock_shown: 画面をタブで開いて見せる話 (見せるのに画像が要るチケットの見分け。コアの既定は「本人の画面に開いて」など)。message_id: inbox のメッセージの id の形。message_id_written: 担当が文に書いた inbox の id (Orca が付ける id は msg_ と 16 進の 12 字。文の中から探すので、広い形だと「msg_id」のような語にも当たる)",
  "session_handle_prefix": "orca_session_id:",

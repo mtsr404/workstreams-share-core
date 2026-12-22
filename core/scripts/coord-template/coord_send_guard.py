@@ -11,6 +11,7 @@
   question には本人の過去の答えを探した跡 (探した決定:) を書く・本人の判断が要る質問は下書き (チケット: <下書き>) で送り、下書きは窓口が一覧に出すときの止める検査
   (注意だけの検査は除く) を通す・書いて残す文の検査 (coord_item_checks.written_text_errors。レイヤーが並べたもの) を通す・
   割り込みで取り消されたツールを本人の拒否と書かない
+- 担当は、窓口の決めた順番の表で自分の番が来るまで PR を入れない (merge_order_refusal)
 - どのセッションでも: 文を送るコマンドの二重引用符の中にバッククォートを書かない (シェルが実行する)・窓口の一覧を窓口のスクリプトを通さず (StateEdit を直に) 書き換えない・
   窓口の画面のポートを止めない・本文を入れるファイルが無い・空のまま送らない・担当の worktree に 2 つ目のセッションを立てない・担当は worktree を自分で作らない
 実行環境のコマンドの読み方 (どれが送る・返す・worktree を作る・エージェントを起動するコマンドか) はインターフェース runtime.py が持つ。
@@ -954,6 +955,19 @@ def workspace_placement_refusal(command, session_id, cwd=None, coord_dir=None, c
     return next((r for fn in checks for r in [layers.guarded(fn, 'WORKSPACE_PLACEMENT')(new, coord_dir, cwd)] if r), None)
 
 
+def merge_order_refusal(command, session_id, find, is_merged=None):
+    """担当が、順番の表 (窓口の coord.py merge-order) で自分の番の来ていない PR を入れるコマンド (レイヤーの値 ordered_merge_commands。
+    最初の括弧が PR の番号) を止める。マージのスクリプトは順番の表を見ないので、順番はここで守る"""
+    if sends_to_people(command):
+        return None
+    pr = next((m.group(1) for p in layer_patterns('ordered_merge_commands') for m in [re.search(p, command or '', re.M)] if m), None)
+    found = find(session_id) if pr and session_id else None
+    if not found:
+        return None
+    import coord_ask_gates
+    return coord_ask_gates.turn_refusal(pr, os.path.join(found[0], 'dashboard'), is_merged)
+
+
 # ---- 窓口の画面と一覧 ----
 
 def dashboard_port_refusal(command, session_id, targets=None):
@@ -1042,6 +1056,7 @@ def before_run(command, session_id, cwd=None, transcript_path=None):
                   or worktree_create_refusal(command, session_id) or workspace_placement_refusal(command, session_id, cwd)
                   or empty_body_file_refusal(command, cwd)
                   or parallel_launch_refusal(command, cwd)
+                  or merge_order_refusal(command, session_id, find_child)
                   or denial_misread_refusal(command, transcript_path, session_id, find_child))
     except Exception:  # noqa: BLE001  確認できなければ止めない
         reason = None

@@ -24,10 +24,11 @@ class AnswerNow(unittest.TestCase):
         self.dash, self.live = tmp.name, os.path.join(tmp.name, 'live.json')
         self.now, self.chat = [], []  # 途中で読ませる送り・ふつうの送りの本文
         self.now_code = 0
+        self.states = {}
         for target, name, value in ((coord, 'DASH', tmp.name), (cc, 'DASH', tmp.name), (crc, 'LIVE', self.live), (coord, 'STATE', os.path.join(tmp.name, 'state.json')),
                                     (coord, 'load_config', lambda: CFG), (cc, 'read_open_session_keys', lambda cfg=None: None),
                                     (crc.coord_flow, 'coordinator_handle', lambda run: 'sess:coord'),
-                                    (coord.runtime, 'send_between_steps', self.between), (coord.runtime, 'send_to_session', self.queued)):
+                                    (coord.runtime, 'session_states', lambda cfg: self.states), (coord.runtime, 'send_between_steps', self.between), (coord.runtime, 'send_to_session', self.queued)):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -53,6 +54,17 @@ class AnswerNow(unittest.TestCase):
     def deliver(self, text, **kw):
         with contextlib.redirect_stdout(io.StringIO()):
             return coord.deliver('kid-t', None, text, **kw)
+
+    def test_child_that_just_started_is_busy_even_if_the_record_is_old(self):
+        self.working(False)
+        for state, want in (('working', 1), ('blocked', 2), ('done', 2)):
+            self.states = {'sess-t': {'state': state}}
+            self.deliver('余白は 8px', owner_answer=True)
+            self.assertEqual(len(self.now), want, state)
+        self.assertEqual(len(self.chat), 1)
+        with mock.patch.object(coord.runtime, 'session_states', side_effect=OSError('読めない')):
+            self.assertEqual(self.deliver('余白は 8px', owner_answer=True), 0)  # 聞けなくても届ける
+        self.assertEqual(len(self.chat), 2)
 
     def test_busy_child_gets_the_answer_without_waiting(self):
         cc.note_queued('kid-t', {'kid-t': {'working': True}})  # もう 1 通積んである (前は送信キューに入った)

@@ -38,6 +38,14 @@ class Cli(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
+    def test_order_check_answers_with_the_exit_code(self):
+        import coord_ask_gates
+        for why, want in (('まだ', coord_checkpoint.TURN_NOT_YET), (None, 0)):
+            with mock.patch.object(coord_checkpoint, 'find_child', return_value=(self.coord, {}, 'child-a')), \
+                    mock.patch.object(coord_ask_gates, 'turn_refusal', return_value=why) as ask, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(coord_checkpoint.main(['order', '--check', '12']), want)
+            self.assertEqual(ask.call_args.args, ('12', os.path.join(self.coord, 'dashboard')))
+
     def ask(self, row, told=(), route='live', sent=True, stop=None):
         """coord-checkpoint ask を流す。(終わりの番号, 出力, 窓口へ送った引数)"""
         import coord_ask_gates
@@ -78,6 +86,13 @@ class Cli(unittest.TestCase):
         self.assertIn(coord_wake.CHECKPOINT_SENT, out)
         self.assertEqual(coord_wake.CHECKPOINT_SENT, coord_checkpoint.ASK_SENT)
         self.assertEqual(self.ask({'acted': 'error', 'act_note': '読めない'}, sent=False)[0], 1)
+
+    def test_ask_run_for_another_machine_returns_the_body_to_send(self):
+        with mock.patch.dict(os.environ, {coord_checkpoint.runtime.AS_SESSION: 'sess-a', coord_checkpoint.runtime.session_env(): 'sess-watch'}):
+            self.assertEqual(coord_checkpoint.runtime.session_id(), 'sess-a')
+            with contextlib.redirect_stderr(io.StringIO()):
+                code, _, notify = self.ask({'route': 'coord', 'why': 'ほかの担当の範囲にかかる: 地図'})
+        self.assertEqual((code, notify), (1, None))
 
     def test_ask_shows_recent_answers_and_the_order_without_the_coordinator(self):
         code, out, notify = self.ask({}, stop='24 時間以内の本人の答え')

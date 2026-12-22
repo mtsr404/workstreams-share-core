@@ -18,9 +18,9 @@ from coord_common import DASH, STATE, ANSWERS, file_lock, load_config, read_json
 
 RECENT_S = 24 * 3600
 SHOWN = 'ask-answers-shown.json'  # 担当に見せた答え {担当: [答えの id]}
-ORDER = 'merge-order.json'  # {"rows": [{"pr": "123", "state": "wait|go|done", "note": …}], "updated_at": …}。上から順
-TURN_TOLD = 'turn-told.json'  # 順番が来たと通知したもの {チケットの id か pr:<番号>: 時刻}
-STATES = ('wait', 'go', 'done')
+ORDER = 'merge-order.json'  # {"rows": [{"pr": "123", "state": "wait|ask|go|done", "note": …}], "updated_at": …}。上から順
+TURN_TOLD = 'turn-told.json'  # 順番が来たと通知したもの {チケットの id か pr:<番号>: 時刻}。turn:<番号> は番が来た PR
+STATES = ('wait', 'ask', 'go', 'done')  # ask は承認を取り直す PR。答えが出るまで後ろを止めない
 FAMILY_TAIL = re.compile(r'(?<=\d)[a-z]$|-\d$')  # 効果の集計 (effect.py) と同じ数え方
 COMMENT = 'コメント'  # 選択肢を選ばずに返したときに choices に入る言葉
 ORDER_CHECKS = 'order-checks.jsonl'  # 一覧に出た承認のチケット 1 枚に 1 行 {item, published_at, in_turn}
@@ -108,8 +108,8 @@ def pr_word(value):
     return codehost.pr_mark() + pr_number(value)
 
 
-def order_rows():
-    d = read_json(_path(ORDER), {})
+def order_rows(dash=None):
+    d = read_json(os.path.join(dash or DASH, ORDER), {})
     return [r for r in (d.get('rows') if isinstance(d, dict) else None) or [] if isinstance(r, dict) and pr_number(r.get('pr'))]
 
 
@@ -132,16 +132,45 @@ def ordered_item(item):
     return any(re.search(w, text) for w in words)
 
 
-def ahead(pr, rows, is_merged=merged):
-    """順番の表で PR pr より前にあり、まだ済んでいない行。pr が表に無い・go・done なら空"""
+def ahead(pr, rows, is_merged=merged, asking=()):
+    """順番の表で PR pr より前にあり、まだ済んでいない行。本人の答えを待つ PR (asking。asking_prs) は飛ばす。pr が表に無い・go・done なら空"""
     at = next((i for i, r in enumerate(rows) if pr_number(r.get('pr')) == pr), None)
     if at is None or rows[at].get('state') in ('go', 'done'):
         return []
-    return [r for r in rows[:at] if r.get('state') != 'done' and not is_merged(pr_number(r.get('pr')))]
+    return [r for r in rows[:at] if r.get('state') != 'done' and pr_number(r.get('pr')) not in asking and not is_merged(pr_number(r.get('pr')))]
+
+
+def asking_prs(rows, state=None, answers=None):
+    """順番の表のうち、入れてよいかの本人の答えを待っている PR の番号。答えを待つチケットがある・いちばん新しい答えが承認でない (コメントの差し戻しか、レイヤーの値 ordered_refusal_words に当たる選択)・
+    表の状態が ask で、その後に承認の答えが無い"""
+    state = read_json(STATE, {}) if state is None else state
+    answers = read_json(ANSWERS, []) if answers is None else answers
+    out = set()
+    for r in rows:
+        pr = pr_number(r.get('pr'))
+        items = approval_items(pr, state)
+        picked = [a for a in answers if isinstance(a, dict) and a.get('question_id') in items and _picked(a)]
+        done = {a['question_id'] for a in picked}
+        last = max((a for a in answers if isinstance(a, dict) and a.get('question_id') in items), key=lambda a: str(a.get('at') or ''), default=None)
+        if [i for i, t in items.items() if i not in done and t.get('status', 'open') == 'open' and i in _on_list(state)] or (
+                last and not approves(last)) or (
+                r.get('state') == 'ask' and not [a for a in picked if approves(a) and str(a.get('at') or '') > str(r.get('asked_at') or '')]):
+            out.add(pr)
+    return out
+
+
+def approves(answer):
+    """承認のチケットへの答えが、入れてよいと言っているか。選択が無い (コメントだけ) か、ordered_refusal_words に当たる選択なら入れない"""
+    picked = _picked(answer)
+    return bool(picked) and not any(re.search(w, c) for w in layers.value('ordered_refusal_words') or () for c in picked)
+
+
+def _on_list(state):
+    return {t.get('id') for k in ('todo_waiting', 'todo_drafts', 'todo') for t in state.get(k) or [] if isinstance(t, dict)}
 
 
 def order_text(rows, pr=''):
-    words = {'wait': '待ち', 'go': '出してよい', 'done': '済み'}
+    words = {'ask': '承認を取り直す', 'wait': '待ち', 'go': '出してよい', 'done': '済み'}
     return '\n'.join(f"{i}. {pr_word(r.get('pr'))} {words.get(r.get('state') or 'wait', '待ち')}{' ' + str(r['note']) if r.get('note') else ''}"
                      f"{' ← このチケット' if pr and pr_number(r.get('pr')) == pr else ''}" for i, r in enumerate(rows, 1)) or '順番の表は空'
 
@@ -161,7 +190,7 @@ def note_order(item, published_at, is_merged=merged):
         return None
     pr, rows = pr_number(item.get('pr')), order_rows()
     listed = bool(pr) and any(pr_number(r.get('pr')) == pr for r in rows)
-    row = {'item': item.get('id'), 'published_at': published_at, 'in_turn': not ahead(pr, rows, is_merged) if listed else None}
+    row = {'item': item.get('id'), 'published_at': published_at, 'in_turn': not ahead(pr, rows, is_merged, asking_prs(rows)) if listed else None}
     with open(_path(ORDER_CHECKS), 'a', encoding='utf-8') as f:
         f.write(json.dumps(row, ensure_ascii=False) + '\n')
     return row
@@ -206,21 +235,40 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
     state = read_json(STATE, {}) if state is None else state
     answers = read_json(ANSWERS, []) if answers is None else answers
     children = set((load_config() or {}).get('children') or {}) if children is None else children
-    path, sent = _path(TURN_TOLD), []
+    path, sent, turns, asking = _path(TURN_TOLD), [], {}, asking_prs(rows, state, answers)
     told = read_json(path, {})
     for r in rows:
         pr = pr_number(r.get('pr'))
-        found = turn_notice(pr, state, answers, children) if r.get('state') != 'done' else None
-        if not found or found[0] in told or is_merged(pr) or ahead(pr, rows, is_merged):
+        found = turn_notice(pr, state, answers, children) if r.get('state') != 'done' and pr not in asking else None
+        if not found or found[0] in told or is_merged(pr) or ahead(pr, rows, is_merged, asking):
             continue
         name, child, text = found
         subject = f'順番が来た: {pr_word(pr)}'
         if send(child, subject, text + '。入れる先が締められている間は、外れるまで待つ') if child else tell(subject, text + '。どの担当の PR か記録から決められないので、窓口が担当へ渡す'):
             told[name] = time.strftime('%Y-%m-%d %H:%M:%S')
             sent.append(name)
+            turns[f'turn:{pr}'] = told[name]
     if sent:
-        write_json_atomic(path, told)
+        with file_lock(path):
+            write_json_atomic(path, {**read_json(path, {}), **{n: told[n] for n in sent}, **turns})  # 今回送った分だけ書く (間に --state ask が消した物を戻さない)
     return sent
+
+
+def in_table(pr, rows):
+    return any(pr_number(r.get('pr')) == pr for r in rows)
+
+
+def _picked(answer):
+    return [str(c) for c in answer.get('choices') or [] if c != COMMENT]
+
+
+def _forget_turn(pr):
+    """承認を取り直す PR は、番が来たという前の通知を無かったことにする (新しい答えの後にもう一度通知する)"""
+    path = _path(TURN_TOLD)
+    with file_lock(path):
+        told = read_json(path, {})
+        if told.pop(f'turn:{pr}', None):
+            write_json_atomic(path, told)
 
 
 def set_order(prs=(), pr=None, state=None, note=None):
@@ -238,9 +286,39 @@ def set_order(prs=(), pr=None, state=None, note=None):
             row = next((r for r in rows if pr_number(r['pr']) == pr_number(pr)), None)
             if not row:
                 raise ValueError(f'{pr_word(pr)} は順番の表に無い')
-            row.update({k: v for k, v in (('state', state), ('note', note)) if v is not None})
+            row.update({k: v for k, v in (('state', state), ('note', note), ('asked_at', time.strftime('%Y-%m-%d %H:%M:%S') if state == 'ask' else None)) if v is not None})
+            if state == 'ask':
+                _forget_turn(pr_number(pr))
         write_json_atomic(path, {'rows': rows, 'updated_at': time.strftime('%Y-%m-%d %H:%M:%S')})
     return rows
+
+
+def merged_now(pr, dash):
+    """PR が今もう入ったか。5 分のコピーは、前の PR が入った直後に番の来た担当を止めてしまうので、コードホストに直に聞く。読めなければコピー"""
+    import coord_common
+    repo, n = coord_common.pr_repo_num(pr)
+    fact = codehost.pr_view(n, repo=repo, fields='state') if repo else None
+    return (fact or coord_common.pr_state(pr, dash=dash) or {}).get('state') == 'merged'
+
+
+def turn_refusal(pr, dash=None, is_merged=None):
+    """PR pr を今入れてはいけない理由の文。自分の番なら None。窓口と同じ PC の担当はフック (coord_send_guard.merge_order_refusal) が、
+    別の PC の担当は coord-checkpoint order --check が呼ぶ"""
+    dash = dash or DASH
+    read = lambda name, default: read_json(os.path.join(dash, name), default)  # noqa: E731
+    pr, rows = pr_number(pr), order_rows(dash)
+    if not in_table(pr, rows):
+        return f'{pr_word(pr)} は窓口の決めた順番の表に無いので、まだ入れない。窓口が表に足し、順番が来たら監視が通知する'
+    asking = asking_prs(rows, read('state.json', {}), read('answers.json', []))
+    if pr in asking:
+        return f'{pr_word(pr)} は、入れてよいという本人の答えがまだ無い (答え待ち・差し戻し・条件つきの答え)。承認が届き、順番が来てから入れる。条件が済んだなら、窓口に coord.py merge-order --pr {pr} --state go を頼む'
+    if f'turn:{pr}' in read(TURN_TOLD, {}):
+        return None  # 番が来たと通知した後に、答えを待っていた前の PR が順番に戻っても止めない
+    before = ahead(pr, rows, is_merged or (lambda n: merged_now(n, dash)), asking)
+    if not before:
+        return None
+    return (f"{pr_word(pr)} の順番はまだ来ていない (前に {', '.join(pr_word(r['pr']) for r in before)})。"
+            f'順番が来たら監視が通知するので、そこで流し直す。窓口の決めた順番:\n{order_text(rows, pr)}')
 
 
 def childless(rows, state=None, children=None):

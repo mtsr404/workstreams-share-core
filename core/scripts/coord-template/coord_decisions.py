@@ -72,14 +72,14 @@ def operation_mark(answer, now):
 
 
 def askers(dash, refs):
-    """質問のメッセージ refs を送った担当 {メッセージの id: 担当の名前}。受付の記録 (events.jsonl の child_ask) を 1 回だけ読む"""
+    """質問のメッセージ refs を送った担当 {メッセージの id: 担当の名前}。受付の記録 (events.jsonl の child_ask と child_flag) を 1 回だけ読む"""
     keys, out = {'msg:' + r: r for r in refs if r}, {}
     if not keys:
         return out
     try:
         with open(os.path.join(dash, 'events.jsonl'), encoding='utf-8') as f:
             for line in f:
-                if '"child_ask"' not in line:
+                if '"child_ask"' not in line and '"child_flag"' not in line:  # 下書きを status で送った担当もいる
                     continue
                 try:
                     r = json.loads(line)

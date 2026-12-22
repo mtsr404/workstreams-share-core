@@ -146,6 +146,50 @@ class Order(Base):
                    {'question_id': 'look', 'choices': ['右'], 'relayed_to': ['child-a']}]
         self.assertEqual((self.turn(state, answers), self.sent[0][0]), (['new'], 'child-b'))
 
+    def test_old_approval_is_not_used_while_it_is_asked_again(self):
+        g.set_order(['11'])
+        item = lambda i, **kw: {'id': i, 'pr': '11', 'approval': 'print', 'child': 'child-a', **kw}  # noqa: E731
+        state = {'questions': [item('first')], 'todo': [item('again')]}
+        yes = [{'question_id': 'first', 'choices': ['刷る']}]
+        self.assertEqual(self.turn(state, yes), [])
+        self.assertEqual(self.turn(state, yes + [{'question_id': 'again', 'choices': [g.COMMENT]}]), [])
+        self.assertEqual(self.turn({'questions': [item('first'), item('again')]}, yes + [{'question_id': 'again', 'choices': ['刷る']}]), ['again'])
+
+    def test_pr_waiting_for_an_answer_is_skipped(self):
+        g.set_order(['11', '12'])
+        item = lambda i, pr, **kw: {'id': i, 'pr': pr, 'approval': 'print', 'child': 'child-a', **kw}  # noqa: E731
+        yes = lambda i, at='2015-04-13 06:00:01': {'question_id': i, 'choices': ['刷る'], 'at': at}  # noqa: E731
+        asked = {'questions': [item('b', '12')], 'todo': [item('a', '11')]}
+        self.assertEqual(self.turn(asked, [yes('b')]), ['b'])  # 前の 11 は答えを待っている
+        self.assertEqual(self.turn(asked, [yes('b'), yes('a')]), ['a'])  # 答えが出たら 11 も通知する
+        g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {})
+        old = {'questions': [item('b', '12'), item('a', '11')]}
+        with mock.patch.object(g.time, 'strftime', return_value='2015-04-14'):
+            g.set_order(pr='11', state='ask')
+            self.assertEqual(self.turn(old, [yes('a'), yes('b')]), ['b'])  # 前の答えでは 11 に戻らない
+            self.assertEqual(self.turn({'questions': [*old['questions'], item('a2', '11')]}, [yes('a'), yes('b'), yes('a2', '2015-04-15')]), ['a2'])
+
+    def test_a_turn_taken_back_while_sending_is_not_restored(self):
+        g.set_order(['11', '12'])
+        g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {'turn:12': '前'})
+        state = {'questions': [{'id': 'a', 'pr': '11', 'approval': 'print', 'child': 'child-a'}]}
+
+        def send(*_):
+            g.set_order(pr='12', state='ask')  # 送っている間に、窓口が 12 の承認を取り直すと書いた
+            return True
+        g.turns_come(send, self.fail, lambda p: False, state, [{'question_id': 'a', 'choices': ['刷る']}], {'child-a'})
+        self.assertEqual(sorted(g.read_json(os.path.join(self.dir, g.TURN_TOLD), {})), ['a', 'turn:11'])
+
+    def test_pr_whose_last_answer_is_not_an_approval_is_skipped(self):
+        rows = [{'pr': '11', 'state': 'wait'}]
+        state = {'questions': [{'id': i, 'pr': '11', 'approval': 'print'} for i in ('a', 'b')]}
+        ans = lambda i, at, *c: {'question_id': i, 'at': f'2015-04-1{at}', 'choices': list(c)}  # noqa: E731
+        with FakeLayers(project={'layer.json': {'ordered_approvals': ['print'], 'ordered_refusal_words': ['刷らない', 'てから']}}):
+            for answers, want in (([ans('a', 1, '刷る')], set()), ([ans('a', 1, '刷らない')], {'11'}), ([ans('a', 1, '色を直してから刷る')], {'11'}),
+                                  ([ans('a', 1, '刷る'), ans('b', 2, g.COMMENT)], {'11'}), ([ans('a', 1, '刷る'), ans('b', 2)], {'11'}),
+                                  ([ans('b', 2, '刷る'), ans('a', 1, '刷らない')], set()), ([], set())):
+                self.assertEqual(g.asking_prs(rows, state, answers), want, answers)
+
     def test_child_is_read_from_the_open_task_of_the_pr(self):
         g.set_order(['11'])
         task = lambda name, **kw: {'id': f'P-{name}', 'pr': '#11', 'mover': {'kind': 'child', 'name': name}, **kw}  # noqa: E731

@@ -506,6 +506,39 @@ class DraftCheckedBeforeSending(WithRuntime):
                 self.assertIsNone(ask(body), body)
             self.assertIsNone(ask('窓口に頼むこと: 試し刷りを流してください', 'sid-other'))
 
+    def test_pr_is_not_merged_before_its_turn(self):
+        with tempfile.TemporaryDirectory() as d, FakeLayers(runtime={'impl': RUNTIME}, project={'layer.json': {'ordered_merge_commands': [r'(?:^|[;&|]\s*)\S*merge-turn\.sh\s+(\d+)']}}):
+            find = lambda sid: (d, {}, 'child-a') if sid == 'sid-child' else None  # noqa: E731
+            go = lambda cmd, sid='sid-child', merged=(): guard.merge_order_refusal(cmd, sid, find, lambda n: n in merged)  # noqa: E731
+            self.assertIn('順番の表に無い', go('./bin/merge-turn.sh 12 abc'))
+            os.makedirs(os.path.join(d, 'dashboard'))
+            with open(os.path.join(d, 'dashboard', 'merge-order.json'), 'w', encoding='utf-8') as f:
+                json.dump({'rows': [{'pr': '11', 'state': 'wait'}, {'pr': '12', 'state': 'wait'}]}, f)
+            self.assertIsNone(go('./bin/merge-turn.sh 11 abc'))
+            self.assertIn('11', go('cd /w && ./bin/merge-turn.sh 12 abc'))
+            self.assertIsNone(go('./bin/merge-turn.sh 12 abc', merged=['11']))
+            self.assertIsNone(go('./bin/merge-turn.sh 12 abc', sid='sid-other'))  # 担当でない
+            self.assertIsNone(go('cat bin/merge-turn.sh 12'))
+
+            def put(name, data):
+                with open(os.path.join(d, 'dashboard', name), 'w', encoding='utf-8') as f:
+                    json.dump(data, f)
+            put('merge-order.json', {'rows': [{'pr': '11', 'state': 'ask'}, {'pr': '12', 'state': 'wait'}]})
+            self.assertIn('答えがまだ無い', go('./bin/merge-turn.sh 11 abc'))
+            self.assertIsNone(go('./bin/merge-turn.sh 12 abc'))
+            put('merge-order.json', {'rows': [{'pr': '11', 'state': 'wait'}, {'pr': '12', 'state': 'wait'}]})
+            self.assertIsNotNone(go('./bin/merge-turn.sh 12 abc'))
+            put('turn-told.json', {'turn:12': 'x'})
+            self.assertIsNone(go('./bin/merge-turn.sh 12 abc'))
+
+    def test_merged_state_is_read_fresh(self):
+        import coord_ask_gates
+        import coord_common
+        with mock.patch.object(coord_common, 'pr_repo_num', return_value=('org/repo', 11)), mock.patch.object(coord_common, 'pr_state', return_value={'state': 'open'}):
+            for fact, want in (({'state': 'merged'}, True), ({'state': 'open'}, False), (None, False)):
+                with mock.patch.object(coord_ask_gates.codehost, 'pr_view', return_value=fact):
+                    self.assertEqual(coord_ask_gates.merged_now('11', '/tmp'), want)
+
     def test_draft_question_is_sent_through_the_checkpoint_when_live(self):
         """route が live なら、下書き付きの質問は手で送らず coord-checkpoint ask へ。ほかの種類・ほかの置き場・live でない窓口は通す"""
         path = '/w/child/.scratch/coord-points/legend.json'

@@ -152,7 +152,7 @@ def todo_list(a):
 
 def item_child_of(item, state, config_children=None):
     """チケットを待たせる担当の名前。下書きを書いた担当 (--from-child のファイルの場所 <担当の worktree >/.scratch/…) を先に見て、
-    無ければ task (担当の名前・child:<名前>・担当が進めるタスクの id) から引く。引けなければ None。
+    次に元の質問 (reply_to) を送った担当、無ければ task (担当の名前・child:<名前>・担当が進めるタスクの id) から引く。引けなければ None。
     タスクの進める人は後で別の担当へ移ることがあるので、下書きの場所より後に見る。
     child の欄が無いと、担当の止まる前の検査がその担当のチケットと見ず「質問を出していない」と差し戻し続ける"""
     known = ({c.get('key') for k in ('children', 'children_archived') for c in state.get(k) or [] if isinstance(c, dict)}
@@ -160,6 +160,9 @@ def item_child_of(item, state, config_children=None):
     parts = os.path.normpath(str(item.get('from_child') or '')).split(os.sep)
     if '.scratch' in parts and parts.index('.scratch') > 0 and parts[parts.index('.scratch') - 1] in known:
         return parts[parts.index('.scratch') - 1]
+    asker = coord_decisions.asker_of(item, _coord.DASH)
+    if asker in known:
+        return asker
     task = str(item.get('task') or '')
     name = task[len('child:'):] if task.startswith('child:') else task
     if name in known:
@@ -281,6 +284,8 @@ def todo_add(a):
             found = item_child_of(item, s, _coord.load_config().get('children') or {})
             if found:
                 item['child'] = found
+            elif item.get('kind') == 'question':
+                print(f'注意: {a.id} の担当が分からない。本人の答えを窓口が渡すことになる。--task に担当の動かすタスクの id か担当の名前を書くか、--reply-to に元の質問の id を書く')
         task_error = resolve_item_task(item, s)
         if task_error:
             _coord.die(task_error)
@@ -544,7 +549,7 @@ REASON_LABEL = {'scope': '同じ担当のチケットの振り分け', 'similar'
                 'stalled-decider': '止まった件で前の結論を探していない・回す道が無い', 'scenario-list': '試した場面の内容が無い', 'endorse': '本人の評価を切り取った',
                 'video': '本人が見られない動画', 'wide-image': '広い図の確認が無い', 'reading': '読みの指摘',
                 'local-url': 'ローカルの URL の確認が無い', 'no-remake': '本人のコメントへの作り直しが無い',
-                'how-overload': '灰色の欄 (how) に詰め込んだ', 'option-desc-overload': '選択肢の説明に詰め込んだ'}
+                'open-target': '開く PR・ページへのボタンが無い', 'how-overload': '灰色の欄 (how) に詰め込んだ', 'option-desc-overload': '選択肢の説明に詰め込んだ'}
 
 
 def reason_labels():
@@ -635,8 +640,8 @@ def unfold_note(item_id, why):
     return ''
 
 
-# 本人の一覧のチケットのカードに描かない欄 (確認したこと・チェックへの返し)。この欄だけを書き換えても、本人に見せ直さない
-QUIET_FIELDS = ('checked', 'reader_reply')
+# 本人の一覧のチケットのカードに描かない欄 (確認したこと・チェックへの返し・担当とタスクの結び付け)。この欄だけを書き換えても、本人に見せ直さない
+QUIET_FIELDS = ('checked', 'reader_reply', 'child', 'task')
 
 
 def todo_edit(a):

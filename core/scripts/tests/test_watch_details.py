@@ -114,6 +114,18 @@ class Warnings(unittest.TestCase):
         self.assertTrue(ic.page_url_without_open_warnings(item))
         self.assertEqual(ic.page_url_without_open_warnings({**item, 'open': [{'kind': 'url', 'url': 'http://localhost:8123/shelf'}]}), [])
 
+    def test_target_to_open_needs_a_button(self):
+        base = {'kind': 'action', 'title': '棚の図を差し替える', 'decide': '図を差し替えたか', 'how': 'https://example.test/shelf を開いて、差し替えを押す'}
+        self.assertTrue(ic.open_target_missing_errors(base))
+        self.assertTrue(ic.open_target_missing_errors({**base, 'evidence': ['https://example.test/shelf']}))
+        for ok in ({'open': [{'kind': 'url', 'url': 'https://example.test/shelf'}]}, {'acts': [{'kind': 'open', 'url': 'https://example.test/shelf'}]},
+                   {'acts': [{'kind': 'copy', 'path': '/x/a.txt'}]},  # 人に貼る文
+                   {'how': '担当の人に会って、棚の場所を伝える'}, {'how': '伝えたら「済んだ」を押す', 'why': '元の表は https://example.test/shelf'},
+                   {'kind': 'question'}):
+            self.assertEqual(ic.open_target_missing_errors({**base, **ok}), [], ok)
+        with FakeLayers(project={'layer.json': {'open_target_approvals': ['print']}}):
+            self.assertTrue(ic.open_target_missing_errors({**base, 'kind': 'question', 'approval': ['print']}))
+
     def test_quick_redo(self):
         at = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(NOW - 120))
         self.assertTrue(ic.quick_redo_warning({'note': 'あ' * 300, 'at': at}, NOW))

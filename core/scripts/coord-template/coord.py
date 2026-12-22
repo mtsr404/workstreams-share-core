@@ -2232,7 +2232,7 @@ def main():
     x.add_argument('--no-relay', help=f'{layers.child_word()}へ渡さずに処理済みにするときの一言 (記録に残る)'); x.set_defaults(fn=answers_done)
 
     x = sub.add_parser('merge-order', help='PR を入れる順番の表 (dashboard/merge-order.json)。PR を並べると置き換え、--pr と --state で 1 行を直す。引数が無ければ出す')
-    x.add_argument('prs', nargs='*'); x.add_argument('--pr'); x.add_argument('--state', choices=('wait', 'go', 'done')); x.add_argument('--note'); x.add_argument('--json', action='store_true')
+    x.add_argument('prs', nargs='*'); x.add_argument('--pr'); x.add_argument('--state', choices=('wait', 'ask', 'go', 'done')); x.add_argument('--note'); x.add_argument('--json', action='store_true')
     x.set_defaults(fn=lambda a: __import__('coord_ask_gates').order_command(a))
     chk = sub.add_parser('check').add_subparsers(dest='sub', required=True)
     x = chk.add_parser('list'); x.add_argument('--open', action='store_true', help='済んでいない点検だけを出す'); x.set_defaults(fn=check_list)

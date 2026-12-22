@@ -88,6 +88,17 @@ class Relay(unittest.TestCase):
         with open(self.answers) as f:
             self.assertEqual(json.load(f)[0].get('relayed_to'), ['child-a'])
 
+    def test_answer_to_a_finished_asker_is_sent_to_the_child(self):
+        """別の PC の担当は答えを待つ間に終わる。返事の宛先が無ければ担当へ送り直す。ほかの失敗では二重に届きうるので送り直さない"""
+        import coord_relay_cmd
+        for detail, want in (('gone: no such seat', 1), ('timeout', 0)):
+            with mock.patch.object(coord_relay_cmd.runtime, 'reply', return_value=(False, detail)), \
+                    mock.patch.object(coord_relay_cmd.runtime, 'pattern', side_effect=lambda k: {'asker_gone': r'\bgone\b', 'message_id': r'm-\d+'}.get(k, r'(?!)')), \
+                    mock.patch.object(coord, 'hold_if_gone', return_value=False), \
+                    mock.patch.object(coord, 'deliver', return_value=0) as deliver, contextlib.redirect_stdout(io.StringIO()):
+                code = coord_relay_cmd.carry({'reply_to': 'm-1'}, '答え', 0, 'child-a')
+            self.assertEqual((deliver.call_count, code), (want, 0 if want else 1), detail)
+
     def test_child_name_in_reply_to_is_sent_not_replied(self):
         # --reply-to が担当の名前なら、受信箱のメッセージへの返事にはできないので、その担当へ新しく送る
         code, d, run = self.run_relay({'id': 'item-a', 'title': '凡例の色', 'child': 'child-a', 'reply_to': 'child-a'})

@@ -20,7 +20,9 @@ CHECK_LEVELS = {'item_shape_errors': 'block', 'missing_basis_errors': 'block', '
                 # 待つもの (coord_waits): 開いた待つもののある依頼・タスクを指す点検の予定を止める / ほかを待つのに待つものが無い要求を抜けに数える
                 'wait_check_overlap': 'block', 'request_gap_wait': 'warn',
                 # 灰色の小さい字の欄 (how・選択肢の説明) に説明を詰め込んだチケット
-                'how_overload_errors': 'block'}
+                'how_overload_errors': 'block',
+                # 本人に開かせる物へのボタンの無いチケット
+                'open_target_missing_errors': 'block'}
 
 
 class Finding(str):

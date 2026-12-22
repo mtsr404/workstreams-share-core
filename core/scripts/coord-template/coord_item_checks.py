@@ -1161,7 +1161,8 @@ ITEM_ERRORS = ('how_overload_errors',)
 # 返した文を止めるか注意にするかは、チェックの名前で決まる (coord_findings)
 PUBLISH_ERRORS = ('missing_file_errors', 'mechanism_how_errors', 'speculation_errors', 'origin_missing_errors', 'behavior_without_video_errors',
                   'missing_basis_errors', 'unchanged_scope_errors', 'wide_images_unchecked_errors', 'local_url_unchecked_errors', 'outgoing_text_errors',
-                  'stalled_decider_errors', 'scenario_list_errors', 'video_playable_errors', 'owner_endorsement_errors', 'reading_errors')
+                  'stalled_decider_errors', 'scenario_list_errors', 'video_playable_errors', 'owner_endorsement_errors', 'reading_errors',
+                  'open_target_missing_errors')
 
 
 # 止めた文の頭の文字列と、止めた回数を数えるときの理由の名前
@@ -1169,7 +1170,7 @@ CHECK_MARKS = (('SPECULATION_MARK', 'speculation'), ('NO_VIDEO_MARK', 'no-video'
                ('WIDE_IMAGE_MARK', 'wide-image'), ('READING_MARK', 'reading'), ('LOCAL_URL_MARK', 'local-url'), ('REMAKE_MARK', 'no-remake'),
                ('OUTGOING_MARK', 'outgoing'), ('STALLED_DECIDER_MARK', 'stalled-decider'),
                ('SCENARIO_LIST_MARK', 'scenario-list'), ('ENDORSE_MARK', 'endorse'), ('VIDEO_CHECK_MARK', 'video'),
-               ('HOW_OVERLOAD_MARK', 'how-overload'), ('OPTION_DESC_MARK', 'option-desc-overload'))
+               ('OPEN_TARGET_MARK', 'open-target'), ('HOW_OVERLOAD_MARK', 'how-overload'), ('OPTION_DESC_MARK', 'option-desc-overload'))
 
 
 # 書き換え (todo edit) のときの掛け方: {チェックの名前: (関わる欄, 前からの欠けでも返す欄)}。
@@ -1181,6 +1182,7 @@ EDIT_RULES = {
     'wide_images_unchecked_errors': (('images',), ('images',)),
     # 前から URL を載せたチケットは、ほかの文を直すだけなら止めない
     'local_url_unchecked_errors': (('why', 'how', 'options', 'open', 'steps'), ()),
+    'open_target_missing_errors': (('title', 'decide', 'how', 'open', 'acts'), ('open', 'acts')),
     'scenario_list_errors': (('title', 'decide', 'why', 'open'),) * 2,
     'owner_endorsement_errors': (('title', 'decide', 'why', 'checked', 'owner_basis'),) * 2,
     'video_playable_errors': (('open', 'options'),) * 2,
@@ -1307,6 +1309,33 @@ def bundled_features_warnings(item):
     if not coord_lang.pattern('bundle_option').search(labels) or not coord_lang.pattern('bundle_title').search(text):
         return []
     return ['別々の機能をまとめて 1 つのチケットで聞いている (選択肢に「両方・どちらも」)。機能ごとにチケットを分け、それぞれ作り方と絵を付ける' + layers.note('bundled_features_warnings')]
+
+
+OPEN_TARGET_MARK = '開く物へのリンクが無い'
+# 本人に開く・押す・マージさせる言い方。「済んだ」などの答えのボタンを押すことは数えない
+OPEN_DEMAND = re.compile(r'開(いて|く|き)|マージ(する|して)|押[すし]')
+ANSWER_PRESS = re.compile(r'[「『]?(済んだ|送った|読んだ)[」』]?\s*を?\s*押[すし]\S*')
+ANY_URL = re.compile(r'https?://[^\s)」』"\']+')
+
+
+def open_target_missing_errors(item):
+    """本人が手を動かすチケット (action か、承認の種類がレイヤーの値 open_target_approvals) で、開く PR・ページが文に出てくるのに、
+    本人の画面の開くボタン (open・acts) に URL が 1 つも無ければ止める文。evidence は本人の画面に出ないので数えない。
+    開く物の出てこない作業 (人に伝える・会って話すなど) と、人に貼る文を渡すチケット (文の中の URL は相手が開く) は止めない"""
+    import coord_checkpoints
+    if item.get('kind') != 'action' and not set(layers.value('open_target_approvals') or ()) & set(coord_checkpoints.approvals_of(item)):
+        return []
+    if ANY_URL.search(json.dumps([item.get('open'), item.get('acts')], ensure_ascii=False)) or _coord_common.is_outgoing(item):
+        return []
+    text = ANSWER_PRESS.sub('', ' '.join(str(item.get(k) or '') for k in ('title', 'decide', 'how')))
+    if not OPEN_DEMAND.search(text):
+        return []
+    found = [_coord_common.pr_shown(r) for r in _coord_common.item_pr_refs({k: item.get(k) for k in ('pr', 'title', 'decide')})]
+    found += ANY_URL.findall(' '.join(str(item.get(k) or '') for k in ('decide', 'why', 'how')))
+    if not found:
+        return []
+    return [f'{OPEN_TARGET_MARK}: 本人が開く {found[0]} が文にあるのに、押して開くボタンが無い (確認した物 evidence は本人の画面に出ない)。'
+            'open に {"kind": "url", "label": "<何を開くか>", "url": "<URL>"} を足す']
 
 
 def page_url_without_open_warnings(item):

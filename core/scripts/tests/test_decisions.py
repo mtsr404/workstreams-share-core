@@ -51,6 +51,12 @@ class Ledger(unittest.TestCase):
 
     NONE = {'kind': 'none', 'reason': '色の名前を聞いただけ'}
 
+    def test_draft_sent_as_a_report_has_an_asker_too(self):
+        with open(os.path.join(self.dash, 'events.jsonl'), 'w', encoding='utf-8') as f:
+            for kind, ref, child in (('child_flag', 'm-5', 'child-a'), ('coord_send', 'm-6', 'child-b')):
+                f.write(json.dumps({'op': 'add', 'kind': kind, 'key': 'msg:' + ref, 'child': child}) + '\n')
+        self.assertEqual((cd.asker_of({'reply_to': 'm-5'}, self.dash), cd.asker_of({'reply_to': 'm-6'}, self.dash)), ('child-a', None))
+
     def test_decision_kept_under_a_task_id_belongs_to_the_child_that_asked(self):
         """担当の欄の無いチケットへの答えがタスクの id で記録され、担当が「自分の決定だけ」と断られた"""
         self.asked(('m-7', 'child-a'), ('m-8', 'child-b'))

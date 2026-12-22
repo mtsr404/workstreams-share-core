@@ -92,6 +92,11 @@ class CoordAddEditPublish(ItemCommands, unittest.TestCase):
             t = self.read()['todo'][0]
             self.assertNotIn('revised_at', t)
             self.assertEqual(t['reader_reply'], '読み手の指摘は当たらない: 凡例は原典のまま')
+            for field, value in (('child', 'child-a'), ('task', 'F-kou-2031')):  # 担当とタスクの結び付けは、カードの文を変えない
+                self.assertEqual(self.edit(field, value)[0], 0)
+                with open(lowered) as f:
+                    self.assertIn('q1', json.load(f), field)
+                self.assertNotIn('revised_at', self.read()['todo'][0], field)
             self.assertEqual(self.edit('why', '3/27 のあなたの「凡例が欲しい」から。説明を直した')[0], 0)  # 本人に描く欄なら今どおり見せ直す
             self.assertIn('revised_at', self.read()['todo'][0])
 
