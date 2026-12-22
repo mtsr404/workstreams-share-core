@@ -513,8 +513,9 @@ def relay(a):
 def relay_auto(a):
     """本人の答えを窓口のスクリプトが担当へ渡す (server.py が答えを受けたときに呼ぶ)。条件は auto_relay_child。渡せたら relayed_at と processed_at を付ける。
     渡せなければ何もしない (窓口が ANSWER と ANSWER-PENDING-DUE で今どおり処理する)"""
+    import coord_ask_gates
     answer, item = answer_and_item(a.idx)
-    child = auto_relay_child(item, answer, _coord.load_config().get('children'), coord_checkpoints.moments_of(item) if item else [])
+    child = auto_relay_child(item, answer, _coord.load_config().get('children'), coord_ask_gates.coordinator_moments(item) if item else [])
     if not child:
         print(json.dumps({'relayed': False}))
         return 0

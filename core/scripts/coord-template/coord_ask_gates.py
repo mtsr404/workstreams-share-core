@@ -132,6 +132,12 @@ def ordered_item(item):
     return any(re.search(w, text) for w in words)
 
 
+def coordinator_moments(item):
+    """答えを窓口が渡すチケットの時点。空なら、スクリプトが担当へ渡してよい。
+    承認の種類の書き方が時点に当たらなくても、順番の表に従って入れる PR の承認なら窓口が渡す"""
+    return coord_checkpoints.moments_of(item) or (['順番の表に従って入れる PR の承認'] if ordered_item(item) else [])
+
+
 def ahead(pr, rows, is_merged=merged, asking=()):
     """順番の表で PR pr より前にあり、まだ済んでいない行。本人の答えを待つ PR (asking。asking_prs) は飛ばす。pr が表に無い・go・done なら空"""
     at = next((i for i, r in enumerate(rows) if pr_number(r.get('pr')) == pr), None)
@@ -301,6 +307,12 @@ def merged_now(pr, dash):
     return (fact or coord_common.pr_state(pr, dash=dash) or {}).get('state') == 'merged'
 
 
+def _ordered_base(fact):
+    """PR の入れる先が、順番の表で守る先か (レイヤーの値 ordered_base。無ければ全部)"""
+    base = layers.value('ordered_base')
+    return not base or fact.get('base') == base
+
+
 def turn_refusal(pr, dash=None, is_merged=None):
     """PR pr を今入れてはいけない理由の文。自分の番なら None。窓口と同じ PC の担当はフック (coord_send_guard.merge_order_refusal) が、
     別の PC の担当は coord-checkpoint order --check が呼ぶ"""
@@ -308,6 +320,11 @@ def turn_refusal(pr, dash=None, is_merged=None):
     read = lambda name, default: read_json(os.path.join(dash, name), default)  # noqa: E731
     pr, rows = pr_number(pr), order_rows(dash)
     if not in_table(pr, rows):
+        if layers.value('ordered_base'):
+            import coord_common
+            fact = coord_common.pr_state(pr, dash=dash)
+            if fact and not _ordered_base(fact):
+                return None  # ほかのブランチへ入れる PR は、この表で順番を決めていない
         return f'{pr_word(pr)} は窓口の決めた順番の表に無いので、まだ入れない。窓口が表に足し、順番が来たら監視が通知する'
     asking = asking_prs(rows, read('state.json', {}), read('answers.json', []))
     if pr in asking:

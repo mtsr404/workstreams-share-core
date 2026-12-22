@@ -7,7 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from coord_common import (opens_without_login, next_morning, DASH, STATE, ANSWERS, LIVE, LOWERED, file_lock, load_config, notify_coordinator,  # noqa: E402
                           read_json, replace_owner_names, write_json_atomic, auto_relay_child, resolve_worktree)
-import coord_checkpoints  # noqa: E402
+import coord_ask_gates  # noqa: E402
 import coord_common  # noqa: E402
 import agent  # noqa: E402
 import layers  # noqa: E402
@@ -997,7 +997,7 @@ def notify_answer(idx, entry, held=False):
         # 見つからず、窓口のスクリプトが渡せるコメントを窓口へ回してしまう
         item = next((t for k in ('todo', 'questions', coord_common.TODO_WAITING) for t in state.get(k, []) if t.get('id') == entry['question_id']), {})
         # 保留は担当へ選択として渡さない。窓口が担当とタスクを止める
-        child = None if held else auto_relay_child(item, entry, load_config().get('children'), coord_checkpoints.moments_of(item) if item else [])
+        child = None if held else auto_relay_child(item, entry, load_config().get('children'), coord_ask_gates.coordinator_moments(item) if item else [])
     except Exception as e:  # noqa: BLE001  判定に失敗したら窓口が今どおり処理する
         log_line(f'窓口のスクリプトが渡すかの判定に失敗: {e!r}')
     try:

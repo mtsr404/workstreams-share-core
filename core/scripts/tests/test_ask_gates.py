@@ -218,6 +218,13 @@ class Order(Base):
         self.assertEqual((self.turn(state, answers), self.sent, len(self.told)), (['new'], [], 1))
         self.assertEqual((self.turn(state, answers), self.told), ([], []))
 
+    def test_pr_to_another_branch_is_not_stopped(self):
+        import coord_common
+        with FakeLayers(project={'layer.json': {'ordered_base': 'main'}}):
+            for fact, stops in (({'base': 'main'}, True), ({'base': 'other'}, False), (None, True)):
+                with mock.patch.object(coord_common, 'pr_state', return_value=fact):
+                    self.assertEqual(bool(g.turn_refusal('12', self.dir)), stops, fact)
+
     def test_approval_before_its_turn_still_goes_to_the_list(self):
         draft = os.path.join(self.dir, 'legend-900b.json')
         with open(draft, 'w', encoding='utf-8') as f:

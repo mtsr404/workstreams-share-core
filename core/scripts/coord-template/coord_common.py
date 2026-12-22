@@ -1376,7 +1376,7 @@ def relay_text(title, answer, note, added=''):
 def auto_relay_child(item, answer, children, moments):
     """窓口のスクリプトが担当へ渡してよい本人の答えなら渡す先の担当、だめなら None。
     渡すのは、選択だけの答えもコメントつきの答えも、チケットが question・担当がある・担当の画面に出た選択肢 (reply_choice) でないとき。
-    承認の時点に当たるチケット (moments が空でない。どの承認かはレイヤーが決める)・外へ送る文のチケット・action のチケットは窓口が渡す。moments は coord_checkpoints.moments_of(item)。
+    承認の時点に当たるチケット (moments が空でない。どの承認かはレイヤーが決める)・外へ送る文のチケット・action のチケットは窓口が渡す。moments は coord_ask_gates.coordinator_moments(item)。
     how (答えた後の動き) の無いチケットも渡す: 本人の答えは窓口の作業列を通さず担当へその場で届ける。
     コメント付きの答えも渡す。本人の原文と、どのチケットへの答えか (題と決めること) だけを付け、窓口の補足は付けない (要れば窓口が後から send で送る)"""
     choices = answer.get('choices') or []
