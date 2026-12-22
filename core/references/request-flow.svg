@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="330" viewBox="0 0 1200 330" font-family="system-ui, sans-serif" font-size="13">
+  <title>出典から結果まで: 本人の言葉 → 要求 → タスク → 結果 → 本人に伝わる</title>
+  <desc>窓口のスキルが本人の言葉を最後まで渡す構造。段ごとの保存先と書く者、段の間で数える切れた所</desc>
+  <rect width="1200" height="330" fill="#ffffff"/>
+  <defs>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#8A949D"/></marker>
+  </defs>
+  <g fill="none" stroke="#E3E7EA" stroke-width="1.5">
+    <rect x="10" y="20" width="180" height="230" rx="8"/>
+    <rect x="262" y="20" width="180" height="230" rx="8"/>
+    <rect x="514" y="20" width="180" height="230" rx="8"/>
+    <rect x="766" y="20" width="180" height="230" rx="8"/>
+    <rect x="1018" y="20" width="172" height="230" rx="8" stroke-dasharray="5 4"/>
+  </g>
+  <g stroke="#8A949D" stroke-width="1.5" marker-end="url(#head)">
+    <line x1="194" y1="110" x2="258" y2="110"/>
+    <line x1="446" y1="110" x2="510" y2="110"/>
+    <line x1="698" y1="110" x2="762" y2="110"/>
+    <line x1="950" y1="110" x2="1014" y2="110"/>
+  </g>
+  <g fill="#1A2027" font-weight="700" font-size="16">
+    <text x="24" y="48">出典</text><text x="276" y="48">要求</text><text x="528" y="48">タスク</text><text x="780" y="48">結果</text><text x="1032" y="48">本人に伝わる</text>
+  </g>
+  <g fill="#5F6B76" font-size="12">
+    <text x="24" y="72">本人の言葉の原文</text>
+    <text x="24" y="92">owner-words.jsonl</text>
+    <text x="24" y="110">中央は番号 (w-…) だけ持つ</text>
+    <text x="276" y="72">頼み・問い</text>
+    <text x="276" y="92">requests.json と</text>
+    <text x="276" y="110">中央の表 requests</text>
+    <text x="528" y="72">中央の表 request_links で</text>
+    <text x="528" y="90">要求に結ぶ。4 種:</text>
+    <text x="528" y="110">一覧の項目・担当・</text>
+    <text x="528" y="128">タスク・PR</text>
+    <text x="780" y="72">要求ごとに 1 件</text>
+    <text x="780" y="92">中央の表 results</text>
+    <text x="780" y="110">種類・証拠・伝わった時刻</text>
+    <text x="1032" y="72">チャットの返事・</text>
+    <text x="1032" y="90">一覧の項目・本人の答え</text>
+  </g>
+  <g font-size="11">
+    <rect x="24" y="214" width="130" height="20" rx="4" fill="#EAF1FD"/><text x="32" y="228" fill="#2F6FDB">プログラムが集める</text>
+    <rect x="276" y="214" width="134" height="20" rx="4" fill="#F2ECFB"/><text x="284" y="228" fill="#7A4CC2">モデルが言葉を分ける</text>
+    <rect x="528" y="214" width="134" height="20" rx="4" fill="#F2ECFB"/><text x="536" y="228" fill="#7A4CC2">モデルが立てて結ぶ</text>
+    <rect x="780" y="190" width="160" height="20" rx="4" fill="#EAF1FD"/><text x="788" y="204" fill="#2F6FDB">プログラムが記録から埋める</text>
+    <rect x="780" y="214" width="84" height="20" rx="4" fill="#F2ECFB"/><text x="788" y="228" fill="#7A4CC2">文だけモデル</text>
+    <rect x="1032" y="214" width="150" height="20" rx="4" fill="#EAF1FD"/><text x="1040" y="228" fill="#2F6FDB">プログラムが記録から拾う</text>
+  </g>
+  <g font-size="11" fill="#B54708">
+    <rect x="196" y="122" width="62" height="34" rx="4" fill="#FEF3EB"/><text x="227" y="136" text-anchor="middle">分けていない</text><text x="227" y="150" text-anchor="middle">出典</text>
+    <rect x="448" y="122" width="62" height="34" rx="4" fill="#FEF3EB"/><text x="479" y="136" text-anchor="middle">タスクも理由</text><text x="479" y="150" text-anchor="middle">も無い要求</text>
+    <rect x="448" y="160" width="62" height="34" rx="4" fill="#FEF3EB"/><text x="479" y="174" text-anchor="middle">要求も理由</text><text x="479" y="188" text-anchor="middle">も無いタスク</text>
+    <rect x="700" y="122" width="62" height="34" rx="4" fill="#FEF3EB"/><text x="731" y="136" text-anchor="middle">証拠の無い</text><text x="731" y="150" text-anchor="middle">結果</text>
+    <rect x="952" y="122" width="62" height="34" rx="4" fill="#FEF3EB"/><text x="983" y="136" text-anchor="middle">伝わって</text><text x="983" y="150" text-anchor="middle">いない結果</text>
+  </g>
+  <text x="10" y="282" font-size="12" fill="#5F6B76">橙のラベル: 段の間で切れた所。プログラムが数えて窓口の見回りに出す (足す・閉じるときには断らない。本人には出さない)。</text>
+  <text x="10" y="302" font-size="12" fill="#5F6B76">紫はモデル (読んで分ける・立てる・結ぶ)、青はプログラム (数える・記録から埋める・閉じたかを確かめる)。</text>
+</svg>

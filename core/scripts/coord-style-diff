@@ -1,0 +1,4 @@
+#!/bin/bash
+# coord_style_diff.py のエントリーポイント。2 つの画面の部品の計算値を比べる。使い方は coord-style-diff -h
+. "$(dirname "$0")/coord-template/layers.sh"; PY="$(coord_python)"  # この PC で使う python はレイヤーのシェルが決める (無ければ python3)
+exec "$PY" "$(cd "$(dirname "$0")" && pwd)/coord_style_diff.py" "$@"

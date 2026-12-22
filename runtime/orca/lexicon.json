@@ -1,0 +1,15 @@
+{
+ "_説明": "実行環境 Orca の語: コアに出てはいけない名前とコマンド。組み立てたフォルダのコアのテスト (scripts/tests/test_layer_check.py) が layers/<種類>/lexicon.json を集めて layer_check.py に渡す",
+ "names": [
+  "orca",
+  "orchestration"
+ ],
+ "_test_ok": [
+  "*"
+ ],
+ "shapes": [
+  "agentStatus",
+  "worktreeId",
+  "paneKey"
+ ]
+}

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>文書</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="theme.css"><!-- 画面の既定の書体などをレイヤーの値で替える (server.py の /theme.css。無ければ下の既定) -->
+<style>
+  body { font-family: var(--font, system-ui, sans-serif); color:#1F2937; background:#F9FAFB; margin:0; }
+  main { max-width:920px; margin:0 auto; padding:24px 28px 64px; background:#fff; min-height:100vh; line-height:1.75; font-size:15px; }
+  .path { color:#6B7280; font-size:12px; word-break:break-all; margin-bottom:12px; }
+  h1 { font-size:22px; } h2 { font-size:18px; margin-top:28px; border-bottom:1px solid #E5E7EB; padding-bottom:4px; } h3 { font-size:16px; margin-top:20px; } h4 { font-size:15px; }
+  table { border-collapse:collapse; margin:10px 0; font-size:14px; display:block; overflow-x:auto; }
+  th, td { border:1px solid #E5E7EB; padding:6px 10px; vertical-align:top; text-align:left; }
+  th { background:#F3F4F6; }
+  code { background:#F3F4F6; padding:1px 4px; border-radius:3px; font-size:13px; }
+  pre { background:#F3F4F6; padding:10px 12px; border-radius:6px; overflow-x:auto; } pre code { background:none; padding:0; }
+  blockquote { border-left:3px solid #D1D5DB; margin:8px 0; padding:2px 12px; color:#4B5563; }
+  ul, ol { padding-left:22px; } a { color:#047857; }
+  .err { color:#B91C1C; }
+</style></head>
+<body><main><div class="path" id="path"></div><div id="doc">読み込み中…</div></main>
+<script>
+// 一覧の「開く」から来た Markdown を読みやすく描く (見出し・箇条書き・表・コード・引用・太字・リンク)
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const inline = t => esc(t)
+  .replace(/`([^`]+)`/g, '<code>$1</code>')
+  .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+  .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+  .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+function render(md) {
+  const L = md.replace(/\r/g, '').split('\n'); const out = []; let i = 0;
+  while (i < L.length) {
+    const l = L[i];
+    if (/^```/.test(l)) { const buf = []; i++; while (i < L.length && !/^```/.test(L[i])) buf.push(L[i++]); i++; out.push(`<pre><code>${esc(buf.join('\n'))}</code></pre>`); continue; }
+    let m;
+    if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { const n = Math.min(m[1].length, 4); out.push(`<h${n}>${inline(m[2])}</h${n}>`); i++; continue; }
+    if (/^\s*\|/.test(l) && i + 1 < L.length && /^\s*\|?\s*:?-{2,}/.test(L[i + 1])) {
+      const head = cells(l); i += 2; const rows = [];
+      while (i < L.length && /^\s*\|/.test(L[i])) rows.push(cells(L[i++]));
+      out.push(`<table><thead><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${inline(c).replace(/&lt;br&gt;/g, '<br>')}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+      continue;
+    }
+    if (/^\s*([-*・]|\d+\.)\s+/.test(l)) {
+      const ordered = /^\s*\d+\./.test(l); const tag = ordered ? 'ol' : 'ul'; const items = [];
+      while (i < L.length && /^\s*([-*・]|\d+\.)\s+/.test(L[i])) {
+        const depth = (L[i].match(/^\s*/)[0].length >= 2) ? ' style="margin-left:18px"' : '';
+        items.push(`<li${depth}>${inline(L[i].replace(/^\s*([-*・]|\d+\.)\s+/, ''))}</li>`); i++;
+      }
+      out.push(`<${tag}>${items.join('')}</${tag}>`); continue;
+    }
+    if (/^>\s?/.test(l)) { const buf = []; while (i < L.length && /^>\s?/.test(L[i])) buf.push(inline(L[i++].replace(/^>\s?/, ''))); out.push(`<blockquote>${buf.join('<br>')}</blockquote>`); continue; }
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
+    if (!l.trim()) { i++; continue; }
+    const buf = []; while (i < L.length && L[i].trim() && !/^(#{1,6}\s|```|\s*\||\s*([-*・]|\d+\.)\s+|>)/.test(L[i])) buf.push(inline(L[i++]));
+    out.push(`<p>${buf.join('<br>')}</p>`);
+  }
+  return out.join('\n');
+}
+const path = new URLSearchParams(location.search).get('path') || '';
+document.getElementById('path').textContent = path;
+if (/\.(mp4|webm)$/i.test(path)) {
+  document.title = path.split('/').pop();
+  // 実行環境のブラウザによっては mp4 を再生できない。
+  // 同じ名前の webm があれば先に流し、どちらも流せなければ、その場で通知してファイルの場所を開けるようにする
+  const media = p => `/api/media?path=${encodeURIComponent(p)}`;
+  const webm = path.replace(/\.mp4$/i, '.webm');
+  const sources = (webm !== path ? `<source src="${media(webm)}" type="video/webm">` : '')
+    + `<source src="${media(path)}" type="${/\.webm$/i.test(path) ? 'video/webm' : 'video/mp4'}">`;
+  document.getElementById('doc').innerHTML = `<video controls autoplay muted loop playsinline style="width:100%">${sources}</video>`
+    + `<p class="err" id="video-error" hidden>この画面では動画を再生できませんでした。<button id="video-reveal">ファイルの場所を開く</button></p>`;
+  document.querySelector('#doc video source:last-of-type').addEventListener('error', () => { document.getElementById('video-error').hidden = false; });
+  document.getElementById('video-reveal').addEventListener('click', () => fetch('/api/reveal', { method: 'POST', body: JSON.stringify({ path }) }));
+  document.querySelector('main').style.maxWidth = '1400px';
+} else if (/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) {
+  // 画像は <img> で出す。文書として文字で読むと文字化けする
+  document.title = path.split('/').pop();
+  document.getElementById('doc').innerHTML = `<img src="/api/media?path=${encodeURIComponent(path)}" alt="" style="max-width:100%;height:auto;display:block">`;
+  document.querySelector('main').style.maxWidth = '1400px';
+} else fetch('/api/doc?path=' + encodeURIComponent(path)).then(r => r.json()).then(d => {
+  if (d.error) { document.getElementById('doc').innerHTML = `<p class="err">${esc(d.error)}</p>`; return; }
+  document.title = d.name;
+  document.getElementById('doc').innerHTML = /\.md$/i.test(d.name) ? render(d.text) : `<pre>${esc(d.text)}</pre>`;
+}).catch(e => { document.getElementById('doc').innerHTML = `<p class="err">${esc(e)}</p>`; });
+</script></body></html>

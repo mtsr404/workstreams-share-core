@@ -1,0 +1,4 @@
+#!/bin/bash
+# coord_decision.py のエントリーポイント。担当が本人の決定に、成果物のどこに入れたかを記録する。使い方は coord-decision -h
+. "$(dirname "$0")/coord-template/layers.sh"; PY="$(coord_python)"  # この PC で使う python はレイヤーのシェルが決める (無ければ python3)
+exec "$PY" "$(cd "$(dirname "$0")" && pwd)/coord_decision.py" "$@"

@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>窓口の統計</title>
+<!-- 窓口と担当のトークンの使い方と、窓口宛てのメッセージの数。sync_live が 10 分ごとに stats.json に積み、/api/stats で読む。
+     一覧とは別のページ。小さい画面の幅でも崩れないようにする -->
+<link rel="stylesheet" href="theme.css"><!-- 画面の既定の書体などをレイヤーの値で替える (server.py の /theme.css。無ければ下の既定) -->
+<style>
+  :root {
+    --green:#007C57; --green-weak:#E6F2EE; --blue:#2F6FDB;
+    --ink:#1A2027; --sub:#5F6B76; --faint:#8A949D; --line:#E3E7EA; --grid:#EEF1F3; --bg:#F5F6F7; --card:#fff;
+    --warn:#B54708; --warn-weak:#FEF3EB;
+  }
+  * { box-sizing:border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; font:14px/1.6 var(--font, system-ui, sans-serif); color:var(--ink); background:var(--bg); }
+  .num, td.num, .v { font-variant-numeric:tabular-nums; }
+  header { background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:2; }
+  .bar { max-width:1240px; margin:0 auto; padding:12px 24px; display:flex; align-items:center; gap:12px 20px; flex-wrap:wrap; }
+  .bar h1 { font-size:16px; margin:0; white-space:nowrap; }
+  .bar .meta { color:var(--faint); font-size:12px; white-space:nowrap; }
+  .bar a { margin-left:auto; font-size:13px; color:var(--green); text-decoration:none; white-space:nowrap; }
+  .bar a:hover { text-decoration:underline; }
+  .bar a.back { margin-left:0; }
+  .days { display:flex; gap:4px; overflow-x:auto; scrollbar-width:none; max-width:1240px; margin:0 auto; padding:0 24px 10px; }
+  .days::-webkit-scrollbar { display:none; }
+  .days button { flex:none; border:0; background:transparent; border-radius:6px; padding:4px 10px; font:inherit; font-size:13px; color:var(--sub); cursor:pointer; font-variant-numeric:tabular-nums; }
+  .days button:hover { background:var(--bg); color:var(--ink); }
+  .days button.on { background:var(--ink); color:#fff; }
+  main { max-width:1240px; margin:0 auto; padding:20px 24px 64px; display:grid; gap:16px; }
+  section, .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; min-width:0; }
+  h2 { font-size:14px; font-weight:600; margin:0; }
+  .head { display:flex; align-items:baseline; justify-content:space-between; gap:4px 16px; flex-wrap:wrap; margin-bottom:12px; }
+  .head .note { color:var(--faint); font-size:12px; }
+  /* 数のタイル */
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; min-width:0; }
+  .kpi .l { color:var(--sub); font-size:12px; }
+  .kpi .v { font-size:26px; font-weight:700; line-height:1.25; margin-top:2px; letter-spacing:-.01em; }
+  .kpi .v small { font-size:13px; font-weight:600; color:var(--sub); margin-left:3px; }
+  .kpi .s { color:var(--faint); font-size:12px; margin-top:2px; }
+  .kpi.key .v { color:var(--green); }
+  .kpi.ask .v { color:var(--blue); }
+  .kpi.over { border-color:#F2C5A5; background:var(--warn-weak); }
+  .kpi.over .v { color:var(--warn); }
+  .kpi.calm .v { color:var(--faint); }
+  /* グラフ */
+  .legend { display:flex; flex-wrap:wrap; gap:4px 14px; margin:0 0 8px; }
+  .legend span { font-size:12px; color:var(--sub); white-space:nowrap; display:inline-flex; align-items:center; }
+  .legend i { width:9px; height:9px; margin-right:5px; border-radius:2px; flex:none; }
+  .chart { width:100%; min-width:0; }
+  .chart svg { display:block; overflow:visible; }
+  .chart text { font-size:11px; fill:var(--faint); font-variant-numeric:tabular-nums; }
+  .chart text.val { fill:var(--ink); font-weight:600; }
+  .chart rect.hit { fill:transparent; }
+  .chart g.col:hover rect.hl { fill:var(--grid); }
+  .pair { display:grid; gap:16px; }
+  /* 表 */
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--grid); vertical-align:top; }
+  th { color:var(--faint); font-weight:500; font-size:12px; white-space:nowrap; border-bottom-color:var(--line); }
+  tr:last-child td { border-bottom:0; }
+  td.num, th.num { text-align:right; white-space:nowrap; }
+  td.over { color:var(--warn); font-weight:700; }
+  td.name { font-weight:500; }
+  td.name .tag { font-size:11px; color:var(--green); font-weight:600; margin-left:6px; white-space:nowrap; }
+  td.sub { color:var(--sub); font-size:12px; }
+  .empty { color:var(--faint); margin:0; }
+  .foot { color:var(--faint); font-size:12px; margin:10px 0 0; }
+  /* 本体 + 下位のエージェントの横棒 */
+  .track { display:flex; height:8px; background:var(--grid); border-radius:2px; overflow:hidden; }
+  .track b { display:block; height:8px; flex:none; }
+  td.bar-cell { width:30%; }
+  td.bar-cell .track { display:inline-flex; width:calc(100% - 72px); min-width:60px; vertical-align:middle; }
+  td.bar-cell .d-total { display:inline-block; width:64px; margin-left:8px; text-align:right; font-variant-numeric:tabular-nums; }
+  .m-total { display:none; }
+  tr.co td.name { color:var(--green); }
+  .ell { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* 依頼の冒頭は長いので列幅を決めて省略する (nowrap で表が広がらないように) */
+  table.now { table-layout:fixed; }
+  table.now th:nth-child(1) { width:26%; } table.now th:nth-child(2) { width:11%; } table.now th:nth-child(3) { width:8%; } table.now th:nth-child(4) { width:15%; }
+  table.now th { white-space:normal; vertical-align:bottom; }
+  .ell b { font-weight:600; color:var(--ink); }
+  .dash { color:var(--faint); }
+  .day-title { font-size:18px; font-weight:700; margin:4px 0 -4px; }
+  .chart-card { display:flex; flex-direction:column; }
+  .chart-card .chart { margin-top:auto; }
+  /* 日 × 時間の濃淡 */
+  .heat { display:grid; grid-template-columns:52px minmax(0, 1fr) 64px 56px 64px 64px; gap:0 10px; align-items:center; font-size:12px; }
+  .heat .hd { color:var(--faint); font-size:11px; line-height:1.3; padding-bottom:6px; align-self:end; }
+  .heat .hd.r { text-align:right; }
+  .heat .rowpick { display:contents; cursor:pointer; }
+  .heat .d { color:var(--sub); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .heat .d .w { color:var(--faint); margin-left:4px; font-size:11px; }
+  .heat .t { text-align:right; font-variant-numeric:tabular-nums; color:var(--sub); white-space:nowrap; }
+  .heat .cells, .heat .axis { display:grid; grid-template-columns:repeat(var(--cols), minmax(0, 1fr)); gap:2px; }
+  .heat .cells { padding:2px; border-radius:4px; }
+  .heat .cells i { height:16px; border-radius:2px; }
+  .heat .cells i.z { box-shadow:inset 0 0 0 1px var(--grid); }
+  .heat .cells i.fu { background:repeating-linear-gradient(135deg, transparent 0 3px, var(--grid) 3px 4px); }
+  .heat .axis span { white-space:nowrap; }
+  .heat .rowpick:hover .d, .heat .rowpick:hover .t { color:var(--ink); }
+  .heat .rowpick.on .d, .heat .rowpick.on .t { color:var(--ink); font-weight:700; }
+  .heat .rowpick.on .cells { box-shadow:0 0 0 1.5px var(--ink); }
+  .scale { display:inline-flex; align-items:center; gap:3px; font-size:11px; color:var(--faint); }
+  .scale i { width:12px; height:12px; border-radius:2px; }
+  .scale i.z { box-shadow:inset 0 0 0 1px var(--line); }
+  .scale span:first-child { margin-right:3px; }
+  .scale span:last-child { margin-left:3px; }
+  @media (min-width:1000px) {
+    .pair.two { grid-template-columns:1fr 1fr; }
+  }
+  /* 表は 900px 以下で 1 行を 1 枚のカードにする */
+  @media (max-width:900px) {
+    table.cards, table.cards tbody, table.cards tr, table.cards td { display:block; width:100%; }
+    table.cards tr:first-child { display:none; }
+    table.cards tr { padding:10px 0; border-bottom:1px solid var(--grid); display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:4px 10px; align-items:end; }
+    table.cards tr:last-child { border-bottom:0; }
+    table.cards td { border:0; padding:0; text-align:left; }
+    table.cards td.name { grid-column:1 / -1; font-size:14px; margin-bottom:2px; }
+    table.cards td.wide { grid-column:1 / -1; }
+    table.cards td[data-l]::before { content:attr(data-l); display:block; color:var(--faint); font-size:10px; font-weight:400; line-height:1.3; margin-bottom:1px; white-space:normal; }
+    table.cards td.wide[data-l]::before { display:none; }
+    /* セッションの行: 名前と合計を 1 行目に、横棒を 2 行目に */
+    table.sessions td.name { display:flex; align-items:baseline; gap:6px; }
+    table.sessions .m-total { display:inline; margin-left:auto; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    table.sessions .d-total { display:none; }
+    table.sessions td.bar-cell .track { width:100%; }
+    .ell { max-width:none; }
+  }
+  @media (min-width:641px) and (max-width:1099px) {
+    .kpis { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+  }
+  /* 本人の差し戻し */
+  .rj-chips { display:flex; flex-wrap:wrap; gap:4px 14px; margin:0 0 10px; }
+  .rj-chips span { font-size:12px; color:var(--sub); white-space:nowrap; display:inline-flex; align-items:center; }
+  .rj-chips i { width:9px; height:9px; margin-right:5px; border-radius:2px; flex:none; }
+  table.rj td.reason { font-weight:600; white-space:nowrap; }
+  table.rj td.reason i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:7px; vertical-align:0; }
+  table.rj td.share { width:22%; }
+  table.rj td.share .track { width:100%; }
+  table.rj details summary { cursor:pointer; color:var(--green); font-size:12px; list-style:none; }
+  table.rj details summary::-webkit-details-marker { display:none; }
+  .rj-q { margin:6px 0 0; padding:0; list-style:none; display:grid; gap:6px; }
+  .rj-q li { font-size:12.5px; line-height:1.55; }
+  .rj-q .t { color:var(--faint); font-size:11px; display:block; }
+  .rj-q .w { color:var(--sub); font-size:11px; border:1px solid var(--line); border-radius:4px; padding:0 5px; margin-left:6px; white-space:nowrap; }
+  table.mx td, table.mx th { text-align:center; }
+  table.mx td.name, table.mx th:first-child { text-align:left; white-space:nowrap; }
+  table.mx th { white-space:normal; min-width:64px; vertical-align:bottom; }
+  table.mx tr:last-child td { border-top:1px solid var(--line); font-weight:600; }
+  table.mx td.c { font-variant-numeric:tabular-nums; }
+  @media (min-width:1000px) { .rj-grid { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:16px; } }
+  @media (max-width:640px) {
+    .bar { padding:10px 16px; gap:2px 12px; }
+    .bar .meta { order:3; width:100%; }
+    .kpi .s { font-size:11px; }
+    .days { padding:0 12px 8px; }
+    main { padding:12px 12px 48px; gap:12px; }
+    section, .card { padding:14px; }
+    .kpis { grid-template-columns:1fr 1fr; gap:8px; }
+    .kpi { padding:12px; }
+    .kpi .v { font-size:22px; }
+    .heat { grid-template-columns:48px minmax(0, 1fr) 48px; gap:0 8px; }
+    .heat .x { display:none; }
+    .heat .t { font-weight:600; color:var(--ink); }
+    .heat .cells i { height:18px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar"><h1 id="title">窓口の統計</h1><span class="meta" id="meta"></span><a href="index.html" class="back">ダッシュボードへ戻る</a></div>
+  <nav class="days" id="days" aria-label="日を選ぶ"></nav>
+</header>
+<main id="main"></main>
+<script>
+// 記録の種類のキー (stats.json のキー。coord_stats.SENDER_KINDS) は変えず、画面に出す名前と色だけを決める (記録のキーをそのまま画面の文言にしない)。
+// 色は判断の重さで分ける: 本人の回答 (緑) と担当の質問 (青、返し漏れの元) だけを濃く、減らせる通知は薄い色にする
+const KINDS = {
+  owner_answer: ['本人の回答', '#007C57'],
+  child_ask: ['担当の質問', '#2F6FDB'],
+  child_status: ['担当の途中報告', '#A9BCD3'],
+  auditor: ['監査役', '#D9B28C'],
+  tool_child: ['窓口のスクリプトを直す担当', '#C3CBD3'],
+  auto: ['ダッシュボードの自動通知', '#DDE2E7'],
+};
+// 下位のエージェントの呼び名はエージェントの言葉 (/api/stats の subagent_word。agent.word('subagent'))
+const SUB = () => (STATS && STATS.subagent_word) || '下位のエージェント';
+const TOKEN_PARTS = () => [['coordinator', '窓口', '#007C57'], ['children', '担当', '#A9BCD3'], ['sub', SUB(), '#D7DEE5']];
+let STATS = null, DAY = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const md = d => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+const WEEK = '日月火水木金土';
+const wd = d => WEEK[new Date(d + 'T00:00:00').getDay()];
+// トークンの数 (億・万)。split は数と単位を分けて返す
+function tok(n, split) {
+  const [v, u] = n >= 1e8 ? [(n / 1e8).toFixed(n >= 1e9 ? 0 : 1), '億'] : n >= 1e4 ? [Math.round(n / 1e4).toLocaleString(), '万'] : [String(Math.round(n)), ''];
+  return split ? [v, u] : v + (u ? ' ' + u : '');
+}
+const days = () => [...new Set(Object.keys(STATS.hours || {}).map(k => k.slice(0, 10)))].sort().reverse();
+const hoursOf = day => Array.from({ length: 24 }, (_, h) => ({ h, row: STATS.hours[`${day} ${String(h).padStart(2, '0')}`] || {} }));
+const kindParts = () => (STATS.kinds || Object.keys(KINDS)).map(k => [k, ...(KINDS[k] || [k, '#C3CBD3'])]);
+
+// 1 日分の数
+function dayTotals(day) {
+  const coord = STATS.coordinator, t = { inbox: 0, answers: 0, asks: 0, coord: 0, all: 0, byKind: {}, peak: { h: null, n: 0 }, sessions: {} };
+  hoursOf(day).forEach(({ h, row }) => {
+    let hn = 0;
+    Object.entries(row.inbox || {}).forEach(([k, n]) => { t.inbox += n; hn += n; t.byKind[k] = (t.byKind[k] || 0) + n; });
+    if (hn > t.peak.n) t.peak = { h, n: hn };
+    Object.entries(row.tokens || {}).forEach(([name, x]) => {
+      const s = t.sessions[name] = t.sessions[name] || { read: 0, sub_read: 0, turns: 0, context: 0 };
+      for (const k of Object.keys(s)) s[k] += x[k] || 0;
+      t.all += (x.read || 0) + (x.sub_read || 0);
+      if (name === coord) t.coord += x.read || 0;
+    });
+  });
+  t.answers = t.byKind.owner_answer || 0;
+  t.asks = t.byKind.child_ask || 0;
+  return t;
+}
+// 選んだ日より前の 7 日 (記録のある日) の平均
+function avgBefore(all, day, f) {
+  const prev = all.filter(d => d < day).slice(0, 7).map(d => f(dayTotals(d))).filter(n => n > 0);
+  return prev.length ? prev.reduce((a, b) => a + b, 0) / prev.length : null;
+}
+function hourRows(day) {
+  const coord = STATS.coordinator;
+  return hoursOf(day).map(({ h, row }) => {
+    const tk = { coordinator: 0, children: 0, sub: 0 };
+    Object.entries(row.tokens || {}).forEach(([name, x]) => { tk[name === coord ? 'coordinator' : 'children'] += x.read || 0; tk.sub += x.sub_read || 0; });
+    return { h, inbox: row.inbox || {}, tokens: tk };
+  });
+}
+
+// 目盛りのきりのよい上限と刻み
+function niceScale(max, ticks = 3) {
+  if (max <= 0) return { top: ticks, step: 1 };
+  const raw = max / ticks, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= raw);
+  return { top: step * Math.ceil(max / step), step };
+}
+
+// 時間ごとの積み上げ棒 (0〜23 時を必ず並べる)。幅は入れ物の幅に合わせて描き直す
+function hourBars(el, rows, parts, opt) {
+  const W = Math.max(240, el.clientWidth), narrow = W < 520;
+  const H = opt.height || (narrow ? 150 : 180), padL = 40, padR = 4, padT = 14, padB = 22;
+  const iw = W - padL - padR, ih = H - padT - padB, slot = iw / rows.length, bw = Math.max(3, Math.min(28, slot * 0.68));
+  const totals = rows.map(r => parts.reduce((a, p) => a + (r.values[p[0]] || 0), 0));
+  const max = Math.max(...totals, 0);
+  const { top, step } = niceScale(max || 1);
+  const fmtAxis = opt.axis;
+  let g = '';
+  for (let v = 0; v <= top + 1e-9; v += step) {
+    const y = padT + ih - v / top * ih;
+    g += `<line x1="${padL}" x2="${W - padR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${v === 0 ? '#D5DADF' : 'var(--grid)'}" stroke-width="1"/>`;
+    g += `<text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${esc(fmtAxis(v, top))}</text>`;
+  }
+  const every = narrow ? 6 : 3;
+  rows.forEach((r, i) => {
+    const cx = padL + slot * i + slot / 2;
+    let y = padT + ih, bars = '';
+    parts.forEach(p => {
+      const v = r.values[p[0]] || 0; if (!v) return;
+      const hh = v / top * ih; y -= hh;
+      bars += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(hh, 0.5).toFixed(1)}" fill="${p[2]}"/>`;
+    });
+    const tip = `${r.h}時  ` + parts.filter(p => r.values[p[0]]).map(p => `${p[1]} ${opt.tip(r.values[p[0]])}`).join(' / ');
+    g += `<g class="col"><title>${esc(totals[i] ? tip : `${r.h}時  なし`)}</title><rect class="hl" x="${(padL + slot * i).toFixed(1)}" y="${padT}" width="${slot.toFixed(1)}" height="${ih}" fill="transparent"/>${bars}</g>`;
+    if (max && totals[i] === max) g += `<text class="val" x="${cx.toFixed(1)}" y="${(y - 6).toFixed(1)}" text-anchor="middle">${esc(opt.peak(max))}</text>`;
+    if (r.h % every === 0) g += `<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle">${r.h}時</text>`;
+  });
+  if (opt.nowHour != null) {
+    const x = padL + slot * (opt.nowHour + 1);
+    if (opt.nowHour < 23) g += `<rect x="${x.toFixed(1)}" y="${padT}" width="${(W - padR - x).toFixed(1)}" height="${ih}" fill="var(--bg)" opacity=".6"/>`;
+  }
+  el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opt.label)}">${g}</svg>`;
+}
+
+const legend = parts => `<div class="legend">${parts.map(p => `<span><i style="background:${p[2]}"></i>${esc(p[1])}</span>`).join('')}</div>`;
+const countAxis = v => String(v);
+// 1 万より細かい目盛りは小数で (丸めると 0万・0万・1万 と同じ字が並ぶ)
+const tokAxis = (v, top) => top >= 1e8 ? (v / 1e8).toFixed(top >= 5e8 || Number.isInteger(v / 1e8) ? 0 : 1) + '億' : !v ? '0' : +(v / 1e4).toFixed(2) + '万';
+
+function kpi(cls, label, value, unit, note) {
+  return `<div class="kpi ${cls}"><div class="l">${esc(label)}</div><div class="v">${esc(value)}${unit ? `<small>${esc(unit)}</small>` : ''}</div>${note ? `<div class="s">${esc(note)}</div>` : ''}</div>`;
+}
+function kpiTiles(all, t, today) {
+  const limits = STATS.limits || {};
+  const avgIn = avgBefore(all, DAY, x => x.inbox), avgCo = avgBefore(all, DAY, x => x.coord);
+  const over = (STATS.sessions || []).filter(s => s.avg_context > limits.avg_context || s.read > limits.read_per_hour).length;
+  const [cv, cu] = tok(t.coord, true), [av, au] = tok(t.all, true);
+  return [
+    kpi('key', '窓口宛てのメッセージ', t.inbox.toLocaleString(), '通', avgIn != null ? `前の 7 日の平均 ${Math.round(avgIn).toLocaleString()} 通` : ''),
+    kpi(t.asks ? 'ask' : 'calm', 'うち担当の質問', t.asks.toLocaleString(), '通', `本人の回答 ${t.answers.toLocaleString()} 通`),
+    kpi(t.peak.n ? '' : 'calm', '一番多かった時間', t.peak.n ? `${t.peak.h}時` : '-', '', t.peak.n ? `${t.peak.n} 通` : ''),
+    kpi('', '窓口のトークン', cv, cu, avgCo != null ? `前の 7 日の平均 ${tok(avgCo)}` : ''),
+    kpi('', '全体のトークン', av, au, `窓口・担当・${SUB()}`),
+    ...(today ? [kpi(over ? 'over' : 'calm', '上限を超えたセッション', String(over), '', '直近 1 時間'), ...layerTiles()] : []),
+  ].join('');
+}
+// レイヤーのアダプターが足す欄 (stats.json の tiles。coord_stats.layer_tiles)
+const layerTiles = () => (STATS.tiles || []).map(x => kpi(x.cls || '', x.label, String(x.value ?? ''), x.unit || '', x.note || ''));
+
+// 窓口が担当へ本人の言葉を渡したときの、本人の言葉と窓口の補足の字数 (日ごと、新しい日が上)。
+// 補足が本人の言葉より長くなると、補足が本人の意図と逆になることがある。比で監視する
+function noteLengthTable() {
+  const rows = Object.entries(STATS.note_lengths || {}).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 14);
+  if (!rows.length) return '';
+  const body = rows.map(([d, x]) => {
+    const ratio = x.owner_chars ? x.note_chars / x.owner_chars : null;
+    return `<tr><td class="name">${esc(md(d))} ${esc(wd(d))}</td><td class="num" data-l="渡した数">${x.sends}</td><td class="num" data-l="本人の言葉">${x.owner_chars.toLocaleString()} 字</td><td class="num" data-l="窓口の補足">${x.note_chars.toLocaleString()} 字</td><td class="num ${ratio != null && ratio > 1 ? 'over' : ''}" data-l="補足 / 本人の言葉">${ratio == null ? '-' : ratio.toFixed(1) + ' 倍'}</td></tr>`;
+  }).join('');
+  return `<section><div class="head"><h2>窓口の補足と本人の言葉 (日ごと)</h2><span class="note">担当へ渡した連絡ごとの字数の合計。補足が本人の言葉より長い日は橙</span></div>
+    <table class="cards sessions"><tr><th>日</th><th class="num">渡した数</th><th class="num">本人の言葉</th><th class="num">窓口の補足</th><th class="num">補足 / 本人の言葉</th></tr>${body}</table></section>`;
+}
+
+// セッション名はハイフンの後ろで折り返す (語の途中で切らない)
+const nameHtml = n => esc(n).replace(/-/g, '-<wbr>');
+// 本体と下位のエージェントを積んだ 1 本の横棒。窓口だけ緑
+const stackBar = (x, max, isCoord) => `<span class="track"><b style="width:${(x.read / max * 100).toFixed(1)}%;background:${isCoord ? '#007C57' : '#A9BCD3'}"></b><b style="width:${(x.sub_read / max * 100).toFixed(1)}%;background:#D7DEE5"></b></span>`;
+
+function sessionTable(t) {
+  const coord = STATS.coordinator, limits = STATS.limits || {}, s = t.sessions;
+  const names = Object.keys(s).sort((a, b) => (s[b].read + s[b].sub_read) - (s[a].read + s[a].sub_read));
+  if (!names.length) return '<p class="empty">この日の記録はありません</p>';
+  const max = Math.max(1, ...names.map(n => s[n].read + s[n].sub_read));
+  return `<table class="cards sessions"><tr><th>セッション</th><th>トークン (本体 + ${esc(SUB())})</th><th class="num">本体</th><th class="num">${esc(SUB())}</th><th class="num">応答数</th><th class="num">平均コンテキスト長</th></tr>${names.map(n => {
+    const x = s[n], total = x.read + x.sub_read, avg = x.turns ? x.context / x.turns : 0, co = n === coord;
+    return `<tr class="${co ? 'co' : ''}"><td class="name">${nameHtml(n)}${co ? '<span class="tag">窓口</span>' : ''}<span class="m-total">${esc(tok(total))}</span></td><td class="wide bar-cell">${stackBar(x, max, co)}<span class="d-total">${esc(tok(total))}</span></td><td class="num" data-l="本体">${esc(tok(x.read))}</td><td class="num" data-l="${esc(SUB())}">${esc(tok(x.sub_read))}</td><td class="num" data-l="応答数">${x.turns.toLocaleString()}</td><td class="num ${avg > limits.avg_context ? 'over' : ''}" data-l="平均コンテキスト長">${esc(tok(avg))}</td></tr>`;
+  }).join('')}</table>`;
+}
+function nowTable() {
+  const coord = STATS.coordinator, limits = STATS.limits || {}, now = STATS.sessions || [];
+  if (!now.length) return '<p class="empty">直近 1 時間の記録はありません</p>';
+  return `<table class="cards now"><tr><th>セッション</th><th class="num">トークン</th><th class="num">応答数</th><th class="num">平均コンテキスト長</th><th>一番大きい${esc(SUB())} (依頼の冒頭)</th></tr>${now.map(s => {
+    const sub = (s.subagents || [])[0];
+    return `<tr><td class="name">${nameHtml(s.name)}${s.name === coord ? '<span class="tag">窓口</span>' : ''}</td><td class="num ${s.read > limits.read_per_hour ? 'over' : ''}" data-l="トークン">${esc(tok(s.read))}</td><td class="num" data-l="応答数">${s.turns}</td><td class="num ${s.avg_context > limits.avg_context ? 'over' : ''}" data-l="平均コンテキスト長">${esc(tok(s.avg_context))}</td><td class="sub wide">${sub && sub[0] > 1e6 ? `<span class="ell" title="${esc(sub[1])}"><b>${esc(tok(sub[0]))}</b>「${esc(sub[1])}」</span>` : '<span class="dash">-</span>'}</td></tr>`;
+  }).join('')}</table>`;
+}
+// トークンの数え方の説明はエージェントによって違うので、/api/stats の token_note (エージェントのアダプターの言葉) を頭に置く
+const FOOT = () => (STATS.token_note || 'トークンは') + '今の窓口と担当のログから集計し、終了した担当は含みません。メッセージ数は窓口の受信箱に残っている分から集計します。';
+const LIMIT_NOTE = () => { const l = STATS.limits || {}; return `上限: トークン ${tok(l.read_per_hour || 0)} / 時・平均コンテキスト長 ${tok(l.avg_context || 0)}。超えた値は橙`; };
+
+// 日 × 時間の濃淡。行は日を選ぶボタンを兼ねる。狭い幅では 3 時間ずつまとめる
+const narrowHeat = () => innerWidth <= 640;
+function heatmap(all) {
+  const bin = narrowHeat() ? 3 : 1, cols = 24 / bin;
+  const nowKey = STATS.updated_at ? STATS.updated_at.slice(0, 13) : null;
+  const cellsOf = d => Array.from({ length: cols }, (_, i) => {
+    const hs = hoursOf(d).slice(i * bin, i * bin + bin);
+    const future = nowKey && hs.every(({ h }) => `${d} ${String(h).padStart(2, '0')}` > nowKey);
+    return { h: i * bin, n: hs.reduce((a, { row }) => a + Object.values(row.inbox || {}).reduce((x, y) => x + y, 0), 0), future };
+  });
+  const grid = all.map(d => [d, cellsOf(d)]);
+  const maxN = Math.max(1, ...grid.flatMap(([, c]) => c.map(x => x.n)));
+  // 1 通でも見えるように下限を置き、平方根で濃さを付ける
+  const shade = n => `rgba(0,124,87,${(0.14 + 0.86 * Math.sqrt(n / maxN)).toFixed(2)})`;
+  const cell = (d, c) => {
+    const lab = bin === 1 ? `${c.h}時` : `${c.h}〜${c.h + bin - 1}時`;
+    if (c.future) return `<i class="fu" title="${esc(md(d))} ${lab}  まだ"></i>`;
+    return `<i class="${c.n ? '' : 'z'}" style="${c.n ? 'background:' + shade(c.n) : ''}" title="${esc(`${md(d)} ${lab}  ${c.n} 通`)}"></i>`;
+  };
+  const axis = Array.from({ length: cols }, (_, i) => `<span>${(i * bin) % 6 === 0 ? i * bin + '時' : ''}</span>`).join('');
+  const rows = grid.map(([d, c]) => {
+    const t = dayTotals(d), on = d === DAY ? 'on' : '';
+    return `<div class="rowpick ${on}" data-day="${d}" title="${esc(`${md(d)} (${wd(d)})  窓口宛て ${t.inbox} 通 (本人の回答 ${t.answers}・担当の質問 ${t.asks})`)}"><span class="d">${md(d)}<span class="w">${wd(d)}</span></span><div class="cells" style="--cols:${cols}">${c.map(x => cell(d, x)).join('')}</div><span class="t">${t.inbox.toLocaleString()}</span><span class="t x">${t.asks.toLocaleString()}</span><span class="t x">${t.all ? esc(tok(t.coord)) : '-'}</span><span class="t x">${t.all ? esc(tok(t.all)) : '-'}</span></div>`;
+  }).join('');
+  return `<div class="heat"><span class="hd"></span><div class="axis hd" style="--cols:${cols}">${axis}</div><span class="hd r">窓口宛て</span><span class="hd r x">担当の質問</span><span class="hd r x">窓口の<br>トークン</span><span class="hd r x">全体の<br>トークン</span>${rows}</div>`;
+}
+const heatLegend = () => `<span class="scale"><span>少</span><i class="z"></i><i style="background:rgba(0,124,87,.22)"></i><i style="background:rgba(0,124,87,.5)"></i><i style="background:rgba(0,124,87,.78)"></i><i style="background:#007C57"></i><span>多</span></span>`;
+
+
+// 本人の差し戻し: 一覧のチケットに付けたコメントを、経緯を知らない下位のエージェント (coord.py rejections で文を渡したもの) が差し戻しか・何を・理由で分けたもの。
+// 何をどういう理由で差し戻したかの分類。理由の並びは stats.json の rejections.reasons (coord_rejections.reasons()。レイヤーの値で替わる)。
+// 色はその並びの位置で決めて変えない (多い順で塗り替えない)。色の並びは rejections.colors (値 rejection_colors) が替え、無ければ下の既定。
+// 並びより色が少なければ残りは薄い灰色
+const RJ_PALETTE_DEFAULT = ['#2a78d6', '#eb6834', '#e34948', '#6250d6', '#1baf7a', '#e87ba4', '#eda100', '#8A949D', '#B5BDC5', '#008300', '#DDE2E7'];
+const rjOrder = () => (STATS.rejections && STATS.rejections.reasons) || [];
+const rjPalette = () => (STATS.rejections && (STATS.rejections.colors || []).length) ? STATS.rejections.colors : RJ_PALETTE_DEFAULT;
+const rjColor = r => rjPalette()[rjOrder().indexOf(r)] || '#DDE2E7';
+const RJ_DAYS = 14;
+function rjDays() {
+  const end = STATS.updated_at ? STATS.updated_at.slice(0, 10) : new Date().toISOString().slice(0, 10);
+  return Array.from({ length: RJ_DAYS }, (_, i) => { const d = new Date(end + 'T00:00:00'); d.setDate(d.getDate() - (RJ_DAYS - 1 - i)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+}
+// 日ごとの差し戻しの数を、1 つ目の理由で塗り分けた棒。棒を押すとその日を選ぶ
+function rjBars(el, rows, reasons) {
+  const ds = rjDays(), W = Math.max(240, el.clientWidth), narrow = W < 520, H = narrow ? 150 : 170, padL = 30, padR = 4, padT = 14, padB = 22;
+  const iw = W - padL - padR, ih = H - padT - padB, slot = iw / ds.length, bw = Math.max(6, Math.min(30, slot * 0.62));
+  const per = ds.map(d => { const c = {}; rows.filter(r => String(r.at).slice(0, 10) === d).forEach(r => { const k = r.reasons[0] || 'その他'; c[k] = (c[k] || 0) + 1; }); return c; });
+  const totals = per.map(c => Object.values(c).reduce((a, b) => a + b, 0)), max = Math.max(1, ...totals), { top, step } = niceScale(max);
+  let g = '';
+  for (let v = 0; v <= top + 1e-9; v += step) {
+    const y = padT + ih - v / top * ih;
+    g += `<line x1="${padL}" x2="${W - padR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${v === 0 ? '#D5DADF' : 'var(--grid)'}"/><text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${v}</text>`;
+  }
+  ds.forEach((d, i) => {
+    const cx = padL + slot * i + slot / 2; let y = padT + ih, bars = '';
+    reasons.forEach(r => { const v = per[i][r] || 0; if (!v) return; const hh = v / top * ih; y -= hh;
+      bars += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(hh - 1, 0.5).toFixed(1)}" rx="2" fill="${rjColor(r)}"/>`; });
+    const tip = `${md(d)} (${wd(d)})  差し戻し ${totals[i]} 件` + (totals[i] ? '  ' + reasons.filter(r => per[i][r]).map(r => `${r} ${per[i][r]}`).join(' / ') : '');
+    g += `<g class="col" data-day="${d}" style="cursor:pointer"><title>${esc(tip)}</title><rect class="hl" x="${(padL + slot * i).toFixed(1)}" y="${padT}" width="${slot.toFixed(1)}" height="${ih}" fill="${d === DAY ? 'var(--grid)' : 'transparent'}"/>${bars}`;
+    if (totals[i]) g += `<text class="val" x="${cx.toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle">${totals[i]}</text>`;
+    // 狭い幅では最後の日から 3 日おきに日付を出す (選んだ日の字を足すと隣の日付と重なる)
+    if ((ds.length - 1 - i) % (narrow ? 3 : 1) === 0) g += `<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" style="${d === DAY ? 'fill:var(--ink);font-weight:600' : ''}">${md(d)}</text>`;
+    g += '</g>';
+  });
+  el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="日ごとの差し戻し">${g}</svg>`;
+}
+function rejectionSection() {
+  const R = STATS.rejections;
+  if (!R) return '';
+  const ds = rjDays(), rows = (R.rows || []).filter(r => ds.includes(String(r.at).slice(0, 10)));
+  const dayRows = rows.filter(r => String(r.at).slice(0, 10) === DAY);
+  const count = (list, f) => list.reduce((m, r) => { f(r).forEach(k => { m[k] = (m[k] || 0) + 1; }); return m; }, {});
+  const all = count(rows, r => r.reasons.length ? r.reasons : ['その他']), day = count(dayRows, r => r.reasons.length ? r.reasons : ['その他']);
+  const reasons = [...new Set([...rjOrder(), ...Object.keys(all)])].filter(r => all[r]).sort((a, b) => all[b] - all[a]);
+  const maxN = Math.max(1, ...Object.values(all));
+  const left = R.unclassified ? `・まだ分けていないコメント ${R.unclassified} 件` : '';
+  const quotes = r => {
+    const list = (dayRows.some(x => x.reasons.includes(r)) ? dayRows : rows).filter(x => x.reasons.includes(r)).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    return `<details><summary>原文 ${list.length} 件を見る${dayRows.some(x => x.reasons.includes(r)) ? ' (この日)' : ''}</summary><ul class="rj-q">${list.map(x => `<li><span class="t">${esc(String(x.at).slice(5, 16))} ・ ${esc(x.title)}<span class="w">${esc(x.what)}</span></span>${esc(' ' + String(x.note).split('\n').map(s => s.trim()).filter(Boolean).join(' / '))}</li>`).join('')}</ul></details>`;
+  };
+  const table = reasons.length ? `<table class="cards rj"><tr><th>理由</th><th class="num">この日</th><th class="num">14 日</th><th>14 日の割合</th><th>原文</th></tr>${reasons.map(r => `<tr><td class="reason name"><i style="background:${rjColor(r)}"></i>${esc(r)}</td><td class="num" data-l="この日">${day[r] || 0}</td><td class="num" data-l="14 日">${all[r]}</td><td class="share wide"><span class="track"><b style="width:${(all[r] / maxN * 100).toFixed(1)}%;background:${rjColor(r)}"></b></span></td><td class="wide">${quotes(r)}</td></tr>`).join('')}</table>` : '<p class="empty">直近 14 日の差し戻しはまだ分けられていません</p>';
+  // 何を差し戻したか × 理由
+  const whats = (R.whats || []).filter(w => rows.some(x => x.what === w));
+  const cell = (w, r) => rows.filter(x => x.what === w && x.reasons.includes(r)).length;
+  const mxMax = Math.max(1, ...whats.flatMap(w => reasons.map(r => cell(w, r))));
+  const shade = n => n ? `background:rgba(0,124,87,${(0.08 + 0.6 * n / mxMax).toFixed(2)});${n / mxMax > 0.6 ? 'color:#fff;' : ''}` : '';
+  const matrix = whats.length ? `<div style="overflow-x:auto"><table class="mx"><tr><th>理由 \\ 何を</th>${whats.map(w => `<th>${esc(w)}</th>`).join('')}<th class="num">計</th></tr>${reasons.map(r => `<tr><td class="name"><i style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px;background:${rjColor(r)}"></i>${esc(r)}</td>${whats.map(w => { const n = cell(w, r); return `<td class="c" style="${shade(n)}">${n || ''}</td>`; }).join('')}<td class="num">${all[r]}</td></tr>`).join('')}<tr><td class="name">計</td>${whats.map(w => `<td class="c">${rows.filter(x => x.what === w).length}</td>`).join('')}<td class="num">${rows.length}</td></tr></table></div>` : '';
+  return `<section><div class="head"><h2>あなたの差し戻し (直近 14 日)</h2><span class="note">一覧のチケットへのコメント ${R.comments} 件のうち、直しを求めたもの ${R.rows.length} 件${left}。棒を押すとその日を選ぶ</span></div>
+    <div class="rj-chips">${reasons.map(r => `<span><i style="background:${rjColor(r)}"></i>${esc(r)}</span>`).join('')}</div>
+    <div class="chart" id="c-rj"></div></section>
+    <section><div class="head"><h2>差し戻しの理由</h2><span class="note">${esc(md(DAY))} (${esc(wd(DAY))}) ${dayRows.length} 件 ・ 14 日 ${rows.length} 件。1 件に理由が 2 つあれば両方に数える</span></div>${table}</section>
+    ${matrix ? `<section><div class="head"><h2>何を差し戻したか × 理由 (14 日)</h2></div>${matrix}</section>` : ''}`;
+}
+
+// 本人が「窓口とのやりとり」のタブ・チケットの返事の欄のボタンで差し戻した窓口の返事 (coord_chat_flags.summary)。
+// 押した時に種類が決まるので、上のコメントの差し戻しの理由 (分け役が分けたもの) とは別に数える
+function chatFlagSection() {
+  const F = STATS.chat_flags;
+  if (!F || !F.days || !Object.keys(F.days).length) return '';
+  const kinds = Object.keys(F.kinds || {}), ds = rjDays();
+  const n = (d, k) => ((F.days[d] || {})[k] || 0);
+  const sum = k => ds.reduce((a, d) => a + n(d, k), 0);
+  const rows = kinds.filter(k => sum(k)).map(k => `<tr><td class="name">${esc(F.kinds[k])}</td><td class="num" data-l="この日">${n(DAY, k)}</td><td class="num" data-l="14 日">${sum(k)}</td></tr>`).join('');
+  const list = (F.rows || []).filter(r => String(r.at).slice(0, 10) === DAY);
+  const fix = F.median_fix_min == null ? '' : ` ・ 答え直すまで 中央 ${F.median_fix_min} 分`;
+  return `<section><div class="head"><h2>ボタンで差し戻した窓口の返事 (直近 14 日)</h2><span class="note">開いている ${F.open || 0} 件${fix}</span></div>
+    <table class="cards rj"><tr><th>種類</th><th class="num">この日</th><th class="num">14 日</th></tr>${rows}</table>
+    ${list.length ? `<details><summary>この日の ${list.length} 件を見る</summary><ul class="rj-q">${list.map(r => `<li><span class="t">${esc(String(r.at).slice(5, 16))} ・ ${esc((F.kinds || {})[r.kind] || r.kind)}${r.done_at ? ` ・ 答え直した ${esc(String(r.done_at).slice(11, 16))}` : ' ・ 開いている'}</span>${esc(r.said)}</li>`).join('')}</ul></details>` : ''}</section>`;
+}
+
+let charts = [], heatBin = null;
+function render() {
+  const all = days();
+  if (!DAY || !all.includes(DAY)) DAY = all[0];
+  // 今日は最後に更新した日。日付が替わった直後で今日の記録がまだ無ければ、どの日も今日にしない
+  const today = !!STATS.updated_at && DAY === STATS.updated_at.slice(0, 10), t = dayTotals(DAY), rows = hourRows(DAY), parts = kindParts();
+  const nowHour = today && STATS.updated_at ? +STATS.updated_at.slice(11, 13) : null;
+  $('meta').textContent = `${STATS.updated_at || '-'} 時点・10 分ごとに更新`;
+  $('days').innerHTML = all.map(d => `<button class="${d === DAY ? 'on' : ''}" data-day="${d}">${md(d)} ${wd(d)}</button>`).join('');
+  const dayLabel = `${md(DAY)} (${wd(DAY)})${today ? ' 今日' : ''}`;
+  heatBin = narrowHeat();
+  $('main').innerHTML = `<h2 class="day-title">${esc(dayLabel)}</h2>
+    <div class="kpis">${kpiTiles(all, t, today)}</div>
+    ${rejectionSection()}
+    ${chatFlagSection()}
+    <div class="pair two">
+      <section class="chart-card"><div class="head"><h2>窓口宛てのメッセージ (時間別)</h2></div>${legend(parts)}<div class="chart" id="c-inbox"></div></section>
+      <section class="chart-card"><div class="head"><h2>トークン (時間別)</h2></div>${legend(TOKEN_PARTS())}<div class="chart" id="c-token"></div></section>
+    </div>
+    <section><div class="head"><h2>窓口宛てのメッセージ (14 日 × 時間)</h2>${heatLegend()}</div>${heatmap(all)}</section>
+    <section><div class="head"><h2>セッション別のトークン</h2><span class="note">${esc(dayLabel)}</span></div>${legend([['r', '本体', '#A9BCD3'], ['s', SUB(), '#D7DEE5']])}${sessionTable(t)}</section>
+    ${today ? `<section><div class="head"><h2>直近 1 時間のセッション</h2><span class="note">${esc(LIMIT_NOTE())}</span></div>${nowTable()}</section>` : ''}
+    ${noteLengthTable()}
+    <p class="foot">${esc(FOOT())}</p>`;
+  charts = [
+    () => hourBars($('c-inbox'), rows.map(r => ({ h: r.h, values: r.inbox })), parts, { label: '窓口宛てのメッセージ (時間別)', axis: countAxis, tip: v => `${v} 通`, peak: v => `${v} 通`, nowHour }),
+    () => hourBars($('c-token'), rows.map(r => ({ h: r.h, values: r.tokens })), TOKEN_PARTS(), { label: 'トークン (時間別)', axis: tokAxis, tip: tok, peak: tok, nowHour }),
+  ];
+  if ($('c-rj')) {
+    const R = STATS.rejections, ds = rjDays(), rows = (R.rows || []).filter(r => ds.includes(String(r.at).slice(0, 10)));
+    const order = [...new Set([...rjOrder(), ...rows.map(r => r.reasons[0] || 'その他')])];
+    charts.push(() => rjBars($('c-rj'), rows, order));
+  }
+  charts.forEach(f => f());
+}
+
+document.addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (b) { DAY = b.dataset.day; render(); } });
+let resizeTimer = null, lastW = innerWidth;
+addEventListener('resize', () => { if (innerWidth === lastW) return; lastW = innerWidth; clearTimeout(resizeTimer); resizeTimer = setTimeout(() => (narrowHeat() !== heatBin ? render() : charts.forEach(f => f())), 120); });
+async function load() {
+  const r = await fetch('/api/stats', { cache: 'no-store' });
+  STATS = await r.json();
+  if (!STATS.hours) { $('main').innerHTML = '<section><p class="empty">まだ集計されていません。10 分以内に集計されます。</p></section>'; return; }
+  render();
+}
+load(); setInterval(load, 60000);
+</script>
+</body>
+</html>

@@ -1,0 +1,293 @@
+"""coord-checkpoint (担当がチケットの下書きを作って確認する) と、窓口がそれを取り込む todo add --from-child のテスト"""
+import argparse
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+sys.path.insert(0, os.path.join(HERE, '..', 'coord-template'))
+import coord  # noqa: E402
+import coord_checkpoint  # noqa: E402
+import coord_common  # noqa: E402
+import item_reader  # noqa: E402
+
+
+class Cli(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.join(tmp.name, 'child-a')  # 担当の worktree
+        self.coord = os.path.join(tmp.name, 'coord')
+        self.dash = os.path.join(self.coord, 'dashboard')
+        os.makedirs(self.root)
+        os.makedirs(self.dash)
+        self.image = os.path.join(self.root, 'shot.png')
+        open(self.image, 'w').close()
+        config = {'children': {'child-a': 'sess-a'}, 'coordinator_worktree': os.path.join(tmp.name, 'coord-main')}
+        for p in (mock.patch.object(coord_checkpoint, 'find_child', return_value=(self.coord, config, 'child-a')),
+                  mock.patch.object(coord_checkpoint, 'load_common', return_value=coord_common),
+                  mock.patch.object(coord_checkpoint, 'worktree_root', return_value=self.root),
+                  mock.patch.dict(os.environ, {coord_checkpoint.runtime.session_env(): 'sess-a'}),
+                  mock.patch.object(item_reader, 'ask', return_value=('{"ok": true, "problems": []}', 0.0))):  # 本物の読み手を呼ばない (読み手の試しは test_item_reader)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_why_and_body_together_fail_without_a_draft(self):
+        """--body は --why の別名なので、両方を渡したらどちらかを黙って捨てずに誤りで止める"""
+        a = argparse.Namespace(**{**dict.fromkeys(('kind', 'title', 'decide', 'why_owner', 'checked', 'how', 'work_stage', 'priority', 'due', 'pr', 'purpose',
+                                                   'item_file', 'option', 'image', 'approval', 'evidence')), 'body': '本文', 'why': 'なぜ'})
+        with self.assertRaises(SystemExit) as e:
+            coord_checkpoint.item_of(a)
+        self.assertIn('両方は渡せない', str(e.exception))
+
+    def test_body_alone_is_kept_as_why(self):
+        ns = dict.fromkeys(('kind', 'title', 'decide', 'why', 'why_owner', 'checked', 'how', 'work_stage', 'priority', 'due', 'pr', 'purpose',
+                            'item_file', 'option', 'image', 'approval', 'evidence'))
+        self.assertEqual(coord_checkpoint.item_of(argparse.Namespace(**{**ns, 'body': '本文'}))['why'], '本文')
+
+    def test_item_file_wrapped_like_a_draft_is_unwrapped(self):
+        """下書きのファイル ({"item": {...}}) をそのまま --item-file に渡しても欄が読まれる (閉じた担当の振り返り: 包んだまま渡して欄が抜けた)"""
+        ns = dict.fromkeys(('kind', 'title', 'decide', 'why', 'body', 'why_owner', 'checked', 'how', 'work_stage', 'priority', 'due', 'pr', 'purpose',
+                            'option', 'image', 'approval', 'evidence'))
+        path = os.path.join(self.root, 'wrapped.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'item': {'title': '題', 'decide': '決めること'}}, f, ensure_ascii=False)
+        item = coord_checkpoint.item_of(argparse.Namespace(**{**ns, 'item_file': path, 'decide': '引数が勝つ'}))
+        self.assertEqual((item['title'], item['decide']), ('題', '引数が勝つ'))
+        # 一番上に item とほかの欄が混ざった形は、どちらかを黙って捨てずに止める (前は外の欄だけを読み、item の中が抜けた)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'item': {'title': 'x', 'why': '中の説明'}, 'facts_table': '/表.md'}, f, ensure_ascii=False)
+        with self.assertRaises(SystemExit) as e:
+            coord_checkpoint.item_of(argparse.Namespace(**{**ns, 'item_file': path}))
+        self.assertIn('欄は item の中に書く', str(e.exception))
+        self.assertIn('facts_table', str(e.exception))
+
+    def test_pull_prints_the_item_in_the_list_without_writing(self):
+        """pull は一覧の今のチケットを JSON で出すだけ (担当が窓口の記録を自分で開かずに、窓口が直した後の文と計画の要約を読む)"""
+        state = {'todo': [{'id': 'scale', 'title': '窓口が直した題', 'plan_summary': '要約の行', 'status': 'open'}],
+                 'questions': [{'id': 'old', 'title': '前の質問'}]}
+        path = os.path.join(self.dash, 'state.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(state, f, ensure_ascii=False)
+        before = os.stat(path).st_mtime_ns
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(coord_checkpoint.main(['pull', 'scale']), 0)
+        self.assertEqual(json.loads(out.getvalue())['title'], '窓口が直した題')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(coord_checkpoint.main(['pull', 'scale', '--field', 'plan_summary']), 0)
+        self.assertEqual(json.loads(out.getvalue()), {'plan_summary': '要約の行'})
+        code, text = self.run_cli('pull', 'none')
+        self.assertEqual(code, 1)
+        self.assertIn('一覧に無い', text)
+        self.assertEqual(os.stat(path).st_mtime_ns, before)
+        self.assertFalse(os.path.exists(os.path.join(self.root, coord_checkpoint.FOLDER)))  # 下書きも作らない
+
+    def test_pull_looks_in_the_same_lists_as_the_coord(self):
+        import coord_decisions
+        self.assertEqual(coord_checkpoint.ITEM_LISTS, coord_decisions.ITEM_LISTS)
+
+    def run_cli(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                code = coord_checkpoint.main(list(argv))
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def list_args(self, *extra):
+        return ('list', 'scale', '--kind', 'question', '--title', '地図の下に縮尺の帯を置くか', '--decide', '縮尺の帯を置くか',
+                '--why', 'あなたが前に「距離が分からない」と書いたため。帯は 1 km ごとに目盛りが付く', '--why-owner', '地図の飾りはあなたが選ぶ', '--checked', '試しの地図に帯を置いて見た',
+                '--option', '置く|距離が読める', '--option', '置かない|地図が広く見える', *extra)
+
+    def test_list_writes_the_item_and_check_passes(self):
+        code, out = self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図'))
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.root, '.scratch', 'coord-points', 'scale.json')) as f:
+            item = json.load(f)['item']
+        self.assertEqual(item['images'], [{'path': self.image, 'caption': '帯の無い地図'}])
+        self.assertEqual(self.run_cli('check', 'scale')[0], 0)
+
+    def test_reader_problems_are_recorded_not_blocking(self):
+        """読み手 (Haiku) の指摘は、本人が比べの結果を見るまで止めずに注意で出し、窓口のフォルダに記録する"""
+        self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図'))
+        found = ('{"problems": [{"kind": 1, "quote": "縮尺の帯", "fix": "何の帯かを書く"}]}', 0.0013)
+        with mock.patch.object(item_reader, 'ask', return_value=found):
+            code, out = self.run_cli('check', 'scale')
+        self.assertEqual(code, 0, out)
+        self.assertIn('注意 (止めない。item_reader の指摘を記録した', out)
+        self.assertIn('「縮尺の帯」 → 何の帯かを書く', out)
+        with open(os.path.join(self.dash, 'item-reader.jsonl'), encoding='utf-8') as f:
+            row = json.loads(f.readlines()[-1])
+        self.assertEqual((row['child'], row['name'], row['problems'][0]['quote'], row['cost']), ('child-a', 'scale', '縮尺の帯', 0.0013))
+
+    def test_long_item_stops_before_the_reader(self):
+        """区切りの無い平文の塊が長いと止める (モデルを使わない)。当たらない理由を書けば通る"""
+        self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図', '--why', '帯の話。' * 300))
+        with mock.patch.object(item_reader, 'ask') as ask:
+            code, out = self.run_cli('check', 'scale')
+        self.assertEqual(code, 1, out)
+        self.assertIn('本文に、区切りの無い平文の塊が 1200 字ある。200 字以内ごとに', out)
+        ask.assert_not_called()  # 字数で止まれば呼び名の確認と読み手に費用を使わない
+        with open(os.path.join(self.dash, 'item-reader.jsonl'), encoding='utf-8') as f:
+            row = json.loads(f.readlines()[-1])
+        self.assertEqual((row['kind'], row['stop']), ('length', True))
+        self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図', '--why', '帯の話。' * 300, '--checked', '凡例を原典と照らした\n読み手の指摘は当たらない: 地図の凡例をそのまま引いた'))
+        c, o = self.run_cli('check', 'scale')
+        self.assertEqual(c, 0, o)
+
+    def test_reader_reply_is_moved_out_of_checked(self):
+        """読み手への「当たらない」の返しは、coord-checkpoint list で checked から reader_reply へ移る (本人には出ない)。検査は両方を見るので通る。
+        窓口の todo add --from-child で取り込んでも reader_reply は残る"""
+        self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図', '--why', '帯の話。' * 300, '--checked', '凡例を原典と照らした\n読み手の指摘は当たらない: 地図の凡例をそのまま引いた'))
+        path = os.path.join(self.root, '.scratch', 'coord-points', 'scale.json')
+        with open(path) as f:
+            item = json.load(f)['item']
+        self.assertEqual((item['checked'], item['reader_reply']), ('凡例を原典と照らした', '読み手の指摘は当たらない: 地図の凡例をそのまま引いた'))
+        self.assertEqual(self.run_cli('check', 'scale')[0], 0)  # checked から移しても、長さの検査は通る
+        state = os.path.join(self.dash, 'state.json')
+        with open(state, 'w') as f:
+            json.dump({'todo': [], 'todo_drafts': [], 'questions': [], 'children': [{'key': 'child-a'}]}, f)
+        with mock.patch.object(coord, 'STATE', state), contextlib.redirect_stdout(io.StringIO()):
+            coord.todo_add(argparse.Namespace(id='item-scale', kind=None, task='child-a', title=None, decide=None, why_owner=None, checked=None, why=None, how=None,
+                                              work_stage=None, option=None, step=None, multi=False, reply_to=None, reply_choice=None, at=None, from_child=path))
+        with open(state) as f:
+            got = json.load(f)['todo_drafts'][0]
+        self.assertEqual(got['reader_reply'], '読み手の指摘は当たらない: 地図の凡例をそのまま引いた')
+        self.assertNotIn('当たらない', got['checked'])
+
+    def test_long_body_cut_by_leads_and_lists_passes(self):
+        """全体が長くても、太字の頭・空行・箇条書きで区切ってあれば字数では止めない (読みにくさは全体の字数でなく、区切りの無い平文の塊の長さで決まる)"""
+        why = '\n'.join(['決めること: ' + '帯の幅。' * 30, '', 'なぜ今: ' + '凡例が重なる。' * 20, '- ' + '縮尺の帯を下へ。' * 20, '- ' + '凡例を右へ。' * 20])
+        self.assertGreater(len(why), 500)
+        self.assertEqual(item_reader.length_errors({'why': why}), [])
+        self.assertEqual(item_reader.plain_blocks('一行目\n二行目\n\nなぜ今: 三\n四'), [6, 7])
+        self.assertTrue(item_reader.length_errors({'why': 'あ' * 201}))
+
+    def test_unexplained_name_is_recorded_not_blocking(self):
+        """呼び名の確認 (狭い質問) がチケットの文にある呼び名を当てても止めず、注意で出して記録する。チケットに無い語を引いた答えは当てない"""
+        self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図'))
+        def answer(quote):
+            return lambda text, *a, **k: ('{"hit": true, "quote": "%s"}' % quote if '見るのは 1 つだけ' in text else '{"problems": []}', 0.0009)
+        with mock.patch.object(item_reader, 'ask', side_effect=answer('ふくろうの羽根')):
+            self.assertEqual(self.run_cli('check', 'scale')[0], 0)
+        self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図', '--decide', '縮尺の帯を地図の下に置くか'))  # 内容を変えて、前の結果を使わせない
+        with mock.patch.object(item_reader, 'ask', side_effect=answer('縮尺の帯')):
+            code, out = self.run_cli('check', 'scale')
+        self.assertEqual(code, 0, out)
+        self.assertIn('注意 (止めない。呼び名の確認の指摘を記録した', out)
+        self.assertIn('説明の無い呼び名: 「縮尺の帯」', out)
+        with open(os.path.join(self.dash, 'item-reader.jsonl'), encoding='utf-8') as f:
+            rows = [json.loads(x) for x in f]
+        self.assertTrue(any(r.get('kind') == 'names' and r.get('hit') and not r.get('stop') for r in rows))
+
+    def test_check_reports_missing_figure_video_and_secret(self):
+        self.run_cli(*self.list_args('--image', '/no/such.png', '--checked', 'token: abcdefghijklmnop1234'))  # gitleaks:allow (秘密の検査の試しに使う作り物の値)
+        code, out = self.run_cli('check', 'scale')
+        self.assertEqual(code, 1)
+        self.assertIn('図のファイルが無い', out)
+        self.assertIn('秘密の値', out)
+        self.run_cli(*self.list_args('--image', os.path.join(self.root, 'demo.mp4')))
+        self.assertIn('動画を images に入れない', self.run_cli('check', 'scale')[1])
+
+    def test_check_applies_the_coordinators_later_gates_too(self):
+        """窓口がチケットを出すときに掛ける検査 (根拠の欄・推測のまま など) を、担当の側の check でも同じく掛ける。
+担当のローカルで直せれば、窓口とのやり取りが 1 往復減るため"""
+        self.run_cli('list', 'scale', '--kind', 'question', '--title', '縮尺の帯', '--decide', '帯を置くか', '--why', '距離のため',
+                     '--option', '置く|距離が読める', '--option', '置かない|広い')
+        code, out = self.run_cli('check', 'scale')
+        self.assertEqual(code, 1)
+        self.assertIn('why_owner の欄が無い', out)
+        self.assertIn('checked の欄が無い', out)
+
+    def test_old_flags_are_accepted(self):
+        """前の版との互換: 動いている窓口が前の版の引数を案内したままでも、担当の下書きを止めない (受けて使わない)"""
+        code, out = self.run_cli(*self.list_args('--moment', 'PR を作る前', '--area', '地図の画面', '--decides-on', 'screen'))
+        self.assertEqual(code, 0, out)
+
+    def test_draft_path_is_read_as_its_name(self):
+        """名前の代わりに下書きのパスを渡しても同じ下書きを見る。別の場所の下書きの絶対パスは断る"""
+        self.assertEqual(self.run_cli(*self.list_args())[0], 0)
+        self.assertEqual(self.run_cli('check', '.scratch/coord-points/scale.json')[0], 0)
+        self.assertEqual(self.run_cli('check', 'coord-points/scale.json')[0], 0)
+        self.assertEqual(self.run_cli('check', os.path.join(self.root, '.scratch', 'coord-points', 'scale.json'))[0], 0)
+        other = os.path.join(os.path.dirname(self.root), 'child-b', '.scratch', 'coord-points', 'scale.json')
+        self.assertNotEqual(self.run_cli('check', other)[0], 0)
+
+    def test_bad_name_is_refused(self):
+        self.assertNotEqual(self.run_cli('list', '../x', '--title', 't', '--decide', 'd')[0], 0)
+
+    def test_coordinator_imports_the_child_item(self):
+        self.run_cli(*self.list_args())
+        path = os.path.join(self.root, '.scratch', 'coord-points', 'scale.json')
+        state = os.path.join(self.dash, 'state.json')
+        with open(state, 'w') as f:
+            json.dump({'todo': [], 'todo_drafts': [], 'questions': [], 'children': [{'key': 'child-a'}]}, f)
+        with mock.patch.object(coord, 'STATE', state), contextlib.redirect_stdout(io.StringIO()):
+            coord.todo_add(argparse.Namespace(id='item-scale', kind=None, task='child-a', title=None, decide=None, why_owner=None, checked=None, why=None, how=None,
+                                              work_stage=None, option=None, step=None, multi=False, reply_to=None, reply_choice=None, at=None, from_child=path))
+        with open(state) as f:
+            item = json.load(f)['todo_drafts'][0]
+        self.assertEqual((item['id'], item['task'], item['child'], item['source']), ('item-scale', 'child-a', 'child-a', 'child_item'))
+        self.assertEqual(len(item['options']), 2)
+        # 受け方が live のとき窓口のスクリプトも同じ下書きを取り込む。2 度目は別の id でも止める
+        args = argparse.Namespace(id='item-scale-2', kind=None, task='child-a', title=None, decide=None, why_owner=None, checked=None, why=None, how=None,
+                                  work_stage=None, option=None, step=None, multi=False, reply_to=None, reply_choice=None, at=None, from_child=path)
+        with mock.patch.object(coord, 'STATE', state), mock.patch.object(coord, 'die', side_effect=lambda msg: (_ for _ in ()).throw(SystemExit(msg))), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as e:
+                coord.todo_add(args)
+        self.assertIn('item-scale として取り込み済み', str(e.exception))
+
+
+
+
+class ListHelpShowsLimits(unittest.TestCase):
+    """list の --help に、check が止める字数と図の幅の決まりを、check と同じ関数の値で出す (書いてから止められて知る往復を減らす)"""
+
+    def test_help_has_block_max_and_widths_from_the_same_values(self):
+        from fakes import FakeLayers
+        with FakeLayers(project={'layer.json': {'item_block_max_chars': 150, 'owner_view_px': {'min': 800, 'max': 900, 'check': 850, 'wide': 1000},
+                                                'pc_screenshot_px': 1300}}):
+            import coord_item_checks
+            text = coord_checkpoint.writing_limits()
+            self.assertIn(f'{item_reader.block_max()} 字まで', text)
+            self.assertIn('150 字まで', text)
+            self.assertIn('1000px を超える図', text)
+            self.assertIn(f'「{coord_item_checks.owner_check_width()} で開いて読めた」', text)
+            self.assertIn('1300px 以上', text)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                coord_checkpoint.main(['list', '--help'])
+            self.assertIn('書く前の決まり', out.getvalue())
+
+
+
+class CoordCommonFromTheCoordFolder(unittest.TestCase):
+    """担当の側の check は、窓口のフォルダの coord_common を使う (config.json の coordinator_worktree を引くため)。
+    引数を構築するときに coord-template の coord_common を先に読み込むと、load_common が窓口の版を読めず、
+    計画の検査が「動かさない」と見て plan_summary を書かなかった"""
+
+    def test_parsing_does_not_import_coord_common_before_load_common(self):
+        import subprocess
+        code = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[2]]\n"
+                "import coord_checkpoint as c\n"
+                "def found(*a):\n"
+                "    print('loaded' if 'coord_common' in sys.modules else 'not loaded'); raise SystemExit(0)\n"
+                "c.find_child = found\n"
+                "for argv in (['check', 'x'], ['list', 'x', '--title', 't'], ['ask', 'x']):\n"
+                "    try: c.main(argv)\n"
+                "    except SystemExit: pass\n")
+        r = subprocess.run([sys.executable, '-c', code, os.path.join(HERE, '..'), os.path.join(HERE, '..', 'coord-template')],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.stdout.split(), ['not', 'loaded'] * 3, r.stderr)
+
+if __name__ == '__main__':
+    unittest.main()

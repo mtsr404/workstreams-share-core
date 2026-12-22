@@ -1,0 +1,4 @@
+#!/bin/bash
+# coord_report.py のエントリーポイント。担当が進捗を inbox に入れずに窓口へ残す。使い方は coord-report -h
+. "$(dirname "$0")/coord-template/layers.sh"; PY="$(coord_python)"  # この PC で使う python はレイヤーのシェルが決める (無ければ python3)
+exec "$PY" "$(cd "$(dirname "$0")" && pwd)/coord_report.py" "$@"

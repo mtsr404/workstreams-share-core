@@ -1,0 +1,55 @@
+{
+ "_説明": "エージェントのアダプター Claude Code の値: 会話の記録の保存先・プロセスの見分け方・ツール名・モデル名。キーを読むのはこのアダプターの impl.py だけ (コアはインターフェース agent.py の関数で読む)。claude の場所は tools の claude (layers.tool)。実行環境がアカウントごとに分ける設定の保存先は、実行環境のアダプターのインターフェース runtime.agent_profiles から足す",
+ "name": "Claude Code",
+ "transcript_roots": [
+  "$CLAUDE_CONFIG_DIR/projects",
+  "~/.claude/projects"
+ ],
+ "process_suffix": "/claude",
+ "config_dir_env": "CLAUDE_CONFIG_DIR",
+ "accounts_key": "claude",
+ "ask_ui_tool": "AskUserQuestion",
+ "subagent_tools": [
+  "Agent",
+  "Task"
+ ],
+ "_subagent_tools_説明": "下位のエージェント (サブエージェント) に作業を渡すツール。担当がこれを呼ぶとき、フック coord-step-guard.py が依頼の文の「step: <id>」(coord-report step add で記録した作業) を確認する",
+ "subagent_prompt_field": "prompt",
+ "tasks_dir": "{tmp}/claude-{uid}/{project}/{session}/tasks",
+ "other_session_prefixes": [
+  "Another Claude session"
+ ],
+ "models": {
+  "strong": "opus",
+  "standard": "sonnet",
+  "light": "haiku"
+ },
+ "self_wake_tools": [
+  "ScheduleWakeup",
+  "CronCreate"
+ ],
+ "recurring_wake_tools": [
+  "CronCreate"
+ ],
+ "_ask_ui_words_説明": "フック coord-no-ask-ui.py の止める文で、コアの一般の「選択肢のウィンドウ」をこのエージェントの呼び名にする (_hook.reword)",
+ "ask_ui_words": [
+  [
+   "選択肢のウィンドウは",
+   "選択肢 UI は"
+  ]
+ ],
+ "lite_models": "Sonnet|Haiku",
+ "_lite_models_説明": "一覧のチケットのモデルのラベルを目立たせる、軽いモデルの呼び名 (model_label の返す形) の正規表現 (インターフェース agent.lite_models)",
+ "agent_settings_file": ".claude/settings.json",
+ "_agent_settings_file_説明": "worktree の中の、エージェントがプロセスの起動時に読む設定 (フック) のファイル。実行環境のアダプターの、設定の書き換えの後の起動し直しが読む",
+ "test_home_links": [
+  ".claude/bin",
+  ".claude/hooks",
+  ".claude/skills"
+ ],
+ "_test_home_links_説明": "scripts/run-tests.sh が一時のホームに本物へのリンクで見せる、読むだけのエージェントのフォルダ (ホームからの道)",
+ "page_url_patterns": [
+  "https://claude\\.ai/(?:code/)?artifact/[\\w-]+"
+ ],
+ "_page_url_patterns_説明": "本人が触るページの URL の形 (Claude の Artifact)。文に書いたのに開くボタンに無いチケットに注意を出す"
+}

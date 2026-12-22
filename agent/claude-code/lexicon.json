@@ -1,0 +1,21 @@
+{
+ "_説明": "エージェント Claude Code の語: コアに出てはいけない名前・ツール名・モデル名。組み立てたフォルダのコアのテスト (scripts/tests/test_layer_check.py) が layers/<種類>/lexicon.json を集めて layer_check.py に渡す",
+ "names": [
+  "claude",
+  "~/.claude",
+  "PushNotification",
+  "AskUserQuestion",
+  "CronCreate",
+  "ScheduleWakeup",
+  "opus",
+  "sonnet",
+  "haiku"
+ ],
+ "_test_ok": [
+  "*"
+ ],
+ "shapes": [
+  "isSidechain",
+  "tool_use"
+ ]
+}

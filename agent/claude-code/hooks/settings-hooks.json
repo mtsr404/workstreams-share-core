@@ -1,0 +1,162 @@
+{
+ "_説明": "窓口のフック (エージェントのレイヤー: Claude Code)。WORKSTREAMS_HOOKS にこのフォルダの場所、WORKSTREAMS_PYTHON に使う python (無ければ python3) を入れ、settings.json の hooks に足す。フックを組み立てたフォルダ (<スキル>/layers/agent/hooks) の外へコピーするときは WORKSTREAMS_SKILL にスキルのフォルダを入れる",
+ "hooks": {
+  "UserPromptSubmit": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-delivery-ack.py\"",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-interrupt-not-stop.py\""
+     }
+    ]
+   },
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-answers-context.py\"",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-idle-children.py\"",
+      "timeout": 5
+     }
+    ]
+   }
+  ],
+  "Stop": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-queue-stop.py\"",
+      "timeout": 10
+     },
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-owner-reply-gate.py\"",
+      "timeout": 70
+     }
+    ]
+   }
+  ],
+  "SessionStart": [
+   {
+    "matcher": "compact|clear|startup",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-after-compact.py\"",
+      "timeout": 10
+     }
+    ]
+   }
+  ],
+  "PreToolUse": [
+   {
+    "matcher": "Bash",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-child-status-guard.py\""
+     }
+    ]
+   },
+   {
+    "matcher": "Bash",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-self-reply-guard.py\""
+     }
+    ]
+   },
+   {
+    "matcher": "AskUserQuestion",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-no-ask-ui.py\"",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "matcher": "Bash",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-answers-context.py\"",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "matcher": "Agent|Task",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-step-guard.py\"",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "matcher": "Bash",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-op-guard.py\"",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "matcher": "Monitor",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-ci-watch-guard.py\"",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "matcher": "Bash",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-pr-ready-guard.py\"",
+      "timeout": 20
+     }
+    ]
+   }
+  ],
+  "PostToolUse": [
+   {
+    "matcher": "Bash",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-child-status-guard.py\"",
+      "timeout": 5
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,181 @@
+"""本人が答えたチケットを一覧に残さない。
+- 同じ質問のチケットが 2 枚あるとき、片方に答えたらもう片方も閉じる (答えた 1 枚だけが消えて複製が残った)
+- 画面: 答えを送る前に始めた読み直しの返事が後から届いても、答えたチケットを一覧に戻さない
+- チケットの置き換えで、新しいチケットに担当の欄が無くても、待っている担当のカードの古い id を書き換える"""
+import copy
+import json
+import os
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', 'coord-template'))
+sys.path.insert(0, HERE)
+import coord_common as cc  # noqa: E402
+import layers  # noqa: E402
+import server_harness  # noqa: E402  ローカルの server と試しの実行環境の土台
+from test_publish import ItemCommands  # noqa: E402
+
+INDEX = os.path.join(HERE, '..', 'coord-template', 'dashboard', 'index.html')
+AT = '2015-03-09 14:20:31'
+
+
+def ticket(iid, **kw):
+    return dict({'id': iid, 'kind': 'question', 'status': 'open', 'title': '地図の凡例を足すか', 'decide': '凡例を右下に置くか',
+                 'why': '色の意味が読めない', 'options': [{'label': '置く'}, {'label': '置かない'}]}, **kw)
+
+
+class Twins(unittest.TestCase):
+    def test_answering_one_closes_the_copy_and_hands_over_the_child(self):
+        s = {'todo': [ticket('map-legend', task='T-map'), ticket('map-legend-2', child='map-kid', task='map-kid'), ticket('other', title='別の話')],
+             'children': [{'key': 'map-kid', 'wait_until': '2015-03-10 09:00 map-legend-2 の答え'}],
+             'ledger': {'found': [{'id': 'T-map', 'mover': {'kind': 'owner', 'name': 'map-legend-2'}}]}}
+        self.assertEqual(cc.close_answered_twins(s, 'map-legend', AT), ['map-legend-2'])
+        self.assertEqual([t['id'] for t in s['todo']], ['map-legend', 'other'])
+        self.assertEqual(s['todo'][0]['child'], 'map-kid', '担当の欄が無いと答えを自動で渡せない')
+        self.assertEqual((s['questions'][0]['status'], s['questions'][0]['closed_note']),
+                         ('closed', 'map-legend と同じチケットの複製。本人が 2015-03-09 14:20 に map-legend で答えた'))
+        self.assertEqual(s['ledger']['found'][0]['mover']['name'], 'map-legend')
+        self.assertEqual(s['children'][0]['wait_until'], '2015-03-10 09:00 map-legend の答え')
+
+    def test_answering_the_copy_closes_the_first_one(self):
+        s = {'todo': [ticket('map-legend', why='窓口が説明を直した'), ticket('map-legend-2', child='map-kid')]}
+        self.assertEqual(cc.close_answered_twins(s, 'map-legend-2', AT), ['map-legend'])
+
+    def test_other_questions_stay(self):
+        for other in (ticket('map-legend-b', why='説明を直した別の版'), ticket('map-legend-2', decide='凡例を左上に置くか'),
+                      ticket('map-legend-2', options=[{'label': '置く'}]), ticket('map-legend-2', kind='action')):
+            s = {'todo': [ticket('map-legend'), other]}
+            self.assertEqual(cc.close_answered_twins(s, 'map-legend', AT), [])
+            self.assertEqual(len(s['todo']), 2)
+
+    def test_items_without_title_or_decide_are_never_twins(self):
+        for blank in ({'title': ''}, {'decide': ''}):
+            self.assertFalse(cc.same_question(ticket('a', **blank), ticket('b', **blank)))
+
+    def test_unknown_item_changes_nothing(self):
+        s = {'todo': [ticket('map-legend'), ticket('map-legend-2')]}
+        before = copy.deepcopy(s)
+        self.assertEqual(cc.close_answered_twins(s, 'gone', AT), [])
+        self.assertEqual(s, before)
+
+    def test_publishing_a_copy_replaces_the_first_even_when_the_child_differs(self):
+        s = {'todo': [ticket('map-legend', child='map-kid')]}
+        self.assertEqual([t['id'] for t in cc.near_same_open_items(s, ticket('legend-hand', task='T-map'))], ['map-legend'])
+        self.assertEqual(cc.near_same_open_items(s, ticket('legend-hand', task='T-map'), skip=['map-legend']), [])
+        self.assertEqual(cc.near_same_open_items(s, ticket('legend-hand', task='T-map', why='別の説明')), [])
+
+
+class Cards(unittest.TestCase):
+    def test_cards_are_rewritten_when_the_new_item_has_no_child(self):
+        s = {'children': [{'key': 'map-kid', 'wait_until': 'zoom の答え'}, {'key': 'b', 'now': '別の作業'}]}
+        self.assertEqual(cc.retarget_all_cards(s, None, ['zoom'], 'zoom-b'), [('map-kid', ['wait_until'])])
+        self.assertEqual(s['children'][0]['wait_until'], 'zoom-b の答え')
+
+    def test_an_id_that_is_also_a_childs_name_is_kept_on_other_cards(self):
+        s = {'children': [{'key': 'zoom', 'now': 'zoom の答え待ち'}, {'key': 'b', 'now': '担当 zoom の結果を待つ'}]}
+        self.assertEqual(cc.retarget_all_cards(s, 'zoom', ['zoom'], 'zoom-b'), [('zoom', ['now'])])
+        self.assertEqual(s['children'][1]['now'], '担当 zoom の結果を待つ')
+
+
+class PublishWithoutChild(ItemCommands, unittest.TestCase):
+    def test_replacing_with_an_item_without_a_child_sends_nothing_and_rewrites_the_card(self):
+        import coord
+        self.assertEqual(self.add(id='zoom')[0], 0)
+        self.assertEqual(self.publish('zoom')[0], 0)
+        self.assertEqual(self.add(id='zoom-2')[0], 0)
+        s = self.read()
+        s['children'][0]['wait_until'] = '2015-03-10 09:00 zoom の答え'
+        draft = s['todo_drafts'][0]
+        draft.pop('child', None)
+        draft['task'] = 'T-zoom'
+        with open(self.state, 'w') as f:
+            json.dump(s, f)
+        with mock.patch.object(coord, 'load_config', return_value={'children': {'kid': 'sid-kid'}}), \
+                mock.patch.object(coord, 'chat_send', side_effect=AssertionError('担当へ送った')) as chat, \
+                mock.patch.object(coord, 'deliver', side_effect=AssertionError('担当へ送った')) as sent:
+            code, out = self.publish('zoom-2', closes=['zoom'])
+        self.assertEqual(code, 0, out)
+        sent.assert_not_called()
+        chat.assert_not_called()
+        self.assertEqual([x['id'] for x in self.read()['todo']], ['zoom-2'])
+        self.assertEqual(self.read()['children'][0]['wait_until'], '2015-03-10 09:00 zoom-2 の答え')
+
+
+class AnswerEndpoint(server_harness.LocalServer):
+    """server の /api/answer を通る道で、選択・コメントのどちらでも複製が一覧に残らない"""
+
+    def answer(self, **kw):
+        with open(os.path.join(self.dash, 'state.json'), 'w') as f:
+            json.dump({'todo': [ticket('map-legend'), ticket('map-legend-2', child='child-a'), ticket('other', title='別の話')], 'children': [{'key': 'child-a'}]}, f)
+        self.post(dict({'question_id': 'map-legend', 'choices': [], 'note': ''}, **kw))
+        with open(os.path.join(self.dash, 'state.json')) as f:
+            return json.load(f)
+
+    def test_choice(self):
+        s = self.answer(choices=['置く'])
+        self.assertNotIn('map-legend-2', [t['id'] for t in s['todo']])
+        self.assertIn('other', [t['id'] for t in s['todo']])
+
+    def test_comment(self):
+        s = self.answer(note='左上のほうが見やすい')
+        self.assertEqual([t['id'] for t in s['todo']], ['other'])
+        self.assertEqual([t['id'] for t in s['todo_waiting']], ['map-legend'])
+
+
+class Page(unittest.TestCase):
+    """index.html の load・renderTodo・deferAnswer をそのまま node で動かし、読み直しの返事の順を入れ替える"""
+
+    def run_page(self, scenario):
+        with open(os.environ.get('INDEX_HTML') or INDEX, encoding='utf-8') as f:
+            html = f.read()
+        part = html[html.index('const UNDO_MS'):html.index("window.addEventListener('pagehide'")] \
+            + html[html.index('function renderTodo('):html.index('// どこから来たかを、広い画面では')]
+        head = html[html.index('let loadSeq') if 'let loadSeq' in html else html.index('async function load(force)'):]
+        load = head[:head.index('  window.__liveAge')] + '\n  renderTodo(state, answers, {});\n}\n'
+        js = """
+const window = {}, prioLocal = {}; let lastStamp = null, shownIds = [];
+const el = () => ({ setAttribute() {}, querySelector: () => ({}), classList: { toggle() {} } }), els = {};
+const document = { getElementById: id => els[id] = els[id] || el(), createElement: el, body: { appendChild() {} } };
+const alerts = [], alert = t => alerts.push(t), itemCard = () => '', emptyArt = () => '', bindItems = () => {}, fitOrigins = () => {};
+const patchKeyed = (_, rows) => { shownIds = rows.map(r => r[0]); return true; };
+const server = { todo: [{ id: 'q1' }, { id: 'q2' }], answers: [] }, waiting = [];
+const reply = () => { const body = JSON.parse(JSON.stringify({ state: { todo: server.todo }, answers: server.answers })); return { json: async () => body }; };
+const fetch = () => new Promise(res => { const r = reply(); waiting.push(() => res(r)); });
+const tick = () => new Promise(r => setImmediate(r));
+const settle = async i => { waiting.splice(i, 1)[0](); await tick(); await tick(); };
+const accept = at => { server.answers.push({ question_id: 'q1', at, choices: ['A'] }); return { ok: true }; };
+const drain = async () => { while (waiting.length) await settle(0); };
+""" + part + load + f"""
+(async () => {{ const out = {{}}; load(true); await drain(); {scenario}; out.alerts = alerts; console.log(JSON.stringify(out)); process.exit(0); }})();"""
+        node = os.environ.get('COORD_TOOL_NODE') or layers.tool('node')
+        r = subprocess.run([node, '-'], input=js, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_reload_started_before_the_answer_does_not_bring_it_back(self):
+        out = self.run_page("""
+          let done; const p = deferAnswer('q1', () => new Promise(r => { done = r; })); await drain(); out.pressed = shownIds;
+          pendingSend.get('q1').send(); load(false); await settle(0); out.sending = shownIds;   // 送っている間の 10 秒ごとの読み直し
+          load(false); done(accept('2015-03-09 14:20:31')); await p; load(true);                // 古い読み直しが残ったまま、送った後の読み直し
+          await settle(1); out.after = shownIds; await settle(0); out.late = shownIds;""")
+        self.assertEqual(out, {'pressed': ['q2'], 'sending': ['q2'], 'after': ['q2'], 'late': ['q2'], 'alerts': []})
+
+    def test_item_comes_back_when_the_coordinator_revises_it(self):
+        out = self.run_page("""
+          const p = deferAnswer('q1', async () => accept('2015-03-09 14:20:31')); pendingSend.get('q1').send(); await p;
+          server.todo[0].revised_at = '2015-03-09 14:25:00'; load(true); await drain(); out.revised = shownIds;""")
+        self.assertEqual(out['revised'], ['q1', 'q2'])
+
+    def test_failed_send_puts_the_item_back(self):
+        for send, alerts in (("async () => ({ ok: false })", 0), ("async () => { throw new Error('net'); }", 1)):
+            out = self.run_page(f"""
+              const p = deferAnswer('q1', {send}); pendingSend.get('q1').send(); const r = await p; out.r = r && r.ok;
+              load(true); await drain(); out.back = shownIds;""")
+            self.assertEqual((out['back'], len(out['alerts'])), (['q1', 'q2'], alerts))
+
+
+if __name__ == '__main__':
+    unittest.main()

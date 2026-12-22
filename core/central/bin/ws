@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# 中央の記録の CLI。`ws daemon ...` は中央を起動する。それ以外は、動いている中央に頼む。
+# TypeScript のファイルを、ビルドせずにそのまま実行する (Node.js 24 以上)。Node は環境変数 NODE か PATH の node。
+set -euo pipefail
+self="$0"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac
+done
+root="$(cd "$(dirname "$self")/.." && pwd)"
+node_bin="${NODE:-$(command -v node)}"
+if [ "${1:-}" = "daemon" ]; then
+  shift
+  exec "$node_bin" "$root/src/daemon/main.ts" "$@"
+fi
+exec "$node_bin" "$root/src/cli/entry.ts" "$@"

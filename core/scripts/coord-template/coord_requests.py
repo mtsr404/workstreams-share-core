@@ -1,0 +1,1079 @@
+"""本人の言葉を「要求」として残し、済むまで監視する。
+
+本人のメッセージ・チケットの選択・コメントを、タスクの元になる要求として記録する。
+言葉の原文は owner-words.jsonl (coord_owner_words)。ここは、どの言葉がどの要求か・要求をどのタスクが渡しているか・済んだかだけを持つ。
+
+dashboard/requests.json: {since, rows, none, no_request}
+  rows: {id, what, kind (依頼|質問), words [w-…], tasks, state (open|hold|done|stopped), opened_at, touched_at, closed {at, by},
+         wait (開いたタスクが無いまま待っている理由), result (結果)}
+  tasks: 'ledger:<タスクの id>' 'item:<チケット>' 'pr:#<番号>' 'pr:<別名>#<番号>' 'child:<担当>'
+  none: {w-…: 応える物が無い理由}  no_request: {タスク: 本人の言葉が元でない理由}
+  result: {kind (出した|答えで決まった|取り下げ|保留|空=分からない), evidence [証拠], closed_at, told_at, told_in, seen_at, text}
+since が空の間は何もしない (request start で始める)。
+済んだとするのは、依頼は PR が入った・配り終えた・成果物を渡したとき、質問は答えを返して開いたタスクが無いとき。
+本人の決定に付ける記録 (coord-decision の in) は「形に入れた」の記録で、要求を閉じる根拠にしない。
+
+出典 (本人の言葉) → 要求 → タスク → 結果 の 4 段階:
+- 要求・結果・要求からタスクと出典への結び付きは、中央の記録 (SQLite) も持つ。requests.json は今の形のまま書き続け、書く前に中央と合わせる
+  (中央は要求を消させない。前の版のスクリプトに戻しても要求と結果が残る)
+- 結果の種類・証拠・本人に伝わった時刻はプログラムが記録から埋める (fill_results)。モデルが書くのは結果の文 (request result) だけ
+- 抜け 7 つ (分けていない出典・要求も理由も無いタスク・タスクも理由も無い要求・誰の番かが無いか古い要求・ほかを待つのに待つものが無い要求・証拠の無い結果・伝わっていない結果) を数え (gaps)、
+  窓口の見回りに出す。足す・閉じるときには断らない
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+import calendar
+
+import codehost
+import coord_common
+import coord_lang
+import coord_owner_words
+import layers
+import ledger_central
+from coord_common import ANSWERS, DASH, STATE, file_lock, load_config, read_json, write_json_atomic
+
+REQUESTS = os.path.join(DASH, 'requests.json')
+STALLED_FILE = os.path.join(DASH, 'requests-stalled.json')
+QUIET_FILE = os.path.join(DASH, 'requests-quiet.json')  # 動いていない要求の id (監視が refresh のたびに書く。一覧の頭のバーが読む)
+KINDS = ('依頼', '質問')
+UNSORTED_S = 30 * 60   # どの要求とも付いていない言葉を窓口へ出すまで
+STALL_S = 12 * 3600    # どのタスクも動かないとき窓口へ出すまで
+NO_WORKER_S = 3600     # 渡す担当がいない要求を窓口へ出すまで
+TASK = re.compile(r'(ledger|item|child):(\S+)|pr:([^\s#:]*#\d+)')
+
+
+def _pattern(key):
+    """言い回しの表 (coord_lang) のキー key に、レイヤーの値 <key>_extra (正規表現) を足したもの"""
+    extra = layers.value(key + '_extra')
+    return re.compile(coord_lang.phrase(key) + (f'|{extra}' if extra else ''))
+
+
+def skip_sections():
+    """監視しない作業の記録の区分: 本人の保留と、ほかの人の持ち分 (レイヤーの値 request_skip_sections)"""
+    return ('on_hold', *(layers.value('request_skip_sections') or ()))
+
+
+
+def _fmt(sec):
+    return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(sec))
+
+
+def _sec(text):
+    for form, n in (('%Y-%m-%d %H:%M:%S', 19), ('%Y-%m-%d %H:%M', 16)):
+        try:
+            return time.mktime(time.strptime(str(text)[:n], form))
+        except ValueError:
+            continue
+    return 0.0
+
+
+def _shape(d):
+    d = d if isinstance(d, dict) else {}
+    return {'since': d.get('since') or '', 'rows': d.get('rows') or [], 'none': d.get('none') or {}, 'no_request': d.get('no_request') or {}}
+
+
+def load(path=None):
+    return _shape(read_json(path or REQUESTS, {}) or {})
+
+
+def _actor():
+    """中央の出来事に残す書き手 (coord.py request new など)"""
+    return ' '.join([os.path.basename(sys.argv[0] or 'python')] + [a for a in sys.argv[1:3] if not a.startswith('-')])[:80]
+
+
+def central_merge(path, data):
+    """書く前に中央と合わせた requests.json。中央が使えなければ、そのまま (要求の記録は止めない。次に書くときに合わせる)"""
+    try:
+        merged, warns = ledger_central.requests_sync(os.path.dirname(os.path.abspath(path)), data, _actor())
+    except ledger_central.LedgerUnavailable as e:
+        print(f'要求を中央に渡せなかった (requests.json だけ書いた。次に書くときに渡す): {e}', file=sys.stderr)
+        return data
+    for w in warns:
+        print(w, file=sys.stderr)
+    return _shape(merged)
+
+
+class Edit:
+    """requests.json をロックして読み、落ちずに抜けたら、中央と合わせて書く"""
+
+    def __init__(self, path=None):
+        self.path = path or REQUESTS
+
+    def __enter__(self):
+        self._lock = file_lock(self.path)
+        self._lock.__enter__()
+        self.data = load(self.path)
+        return self.data
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type is None:
+                merged = central_merge(self.path, self.data)
+                if merged is not self.data:
+                    self.data.clear()
+                    self.data.update(merged)
+                write_json_atomic(self.path, self.data)
+        finally:
+            self._lock.__exit__(exc_type, exc, tb)
+
+
+def push_central(path=None):
+    """今の requests.json を中央に渡す (中央がどのタスクが要求に結ばれているかを知る。取り下げの決まりに使う)。
+    requests.json が無いフォルダ (要求の記録を始めていない) は、ファイルを作らずに空の要求を渡す"""
+    path = path or REQUESTS
+    if os.path.exists(path):
+        with Edit(path):
+            pass
+        return
+    try:
+        ledger_central.requests_sync(os.path.dirname(os.path.abspath(path)), _shape({}), _actor())
+    except ledger_central.LedgerUnavailable as e:
+        print(f'要求を中央に渡せなかった: {e}', file=sys.stderr)
+
+
+def find(data, rid):
+    return next((r for r in data['rows'] if r['id'] == rid), None)
+
+
+def task_error(task):
+    return None if TASK.fullmatch(str(task)) else f'タスク {task} の形が違う (ledger:<タスクの id> / item:<チケット> / pr:#<番号> / pr:<別名>#<番号> / child:<担当>)'
+
+
+def new(data, what, kind, words=(), tasks=(), now_s=None):
+    now_s = now_s or time.time()
+    day = time.strftime('%m%d', time.localtime(now_s))
+    n = 1 + max([int(r['id'].rsplit('-', 1)[1]) for r in data['rows'] if r['id'].startswith(f'r-{day}-')] or [0])
+    row = {'id': f'r-{day}-{n}', 'what': what, 'kind': kind, 'words': [], 'tasks': [], 'state': 'open', 'opened_at': _fmt(now_s), 'touched_at': _fmt(now_s)}
+    data['rows'].append(row)
+    link(data, row, words, tasks, now_s)
+    return row
+
+
+def unlinked_refs(row):
+    """外したまま (付け直していない) の言葉とタスク"""
+    return {u['ref'] for u in row.get('unlinked') or [] if isinstance(u, dict) and u.get('ref') and not u.get('relinked')}
+
+
+def link(data, row, words=(), tasks=(), now_s=None, relink_by=None, reopen=True):
+    """要求に言葉とタスクを足す。済んだ要求に新しい言葉が付いたら開き直す。
+    request unlink で外したものは、付け直す人 (relink_by。request add の手) がいるときだけ付け直し、外した記録に付け直しを足す。
+    答えの振り分けなどの自動の結び付けでは付け直さない (外したのを黙って戻さない)。
+    reopen=False は、誤ったつながりを別の要求へ移すとき (request unlink --to)。済んだ要求に移しても開き直さない (新しい依頼ではないので)"""
+    gone = unlinked_refs(row)
+    if gone:
+        back = [r for r in (*words, *tasks) if r in gone] if relink_by else []
+        for u in row.get('unlinked') or []:
+            if isinstance(u, dict) and u.get('ref') in back and not u.get('relinked'):
+                u['relinked'] = {'at': _fmt(now_s or time.time()), 'by': relink_by}
+        words = [w for w in words if w not in gone or w in back]
+        tasks = [t for t in tasks if t not in gone or t in back]
+    fresh = [w for w in words if w not in row['words']]
+    row['words'] += fresh
+    for w in fresh:
+        data['none'].pop(w, None)
+    more = [t for t in tasks if t not in row['tasks']]
+    row['tasks'] += more
+    if fresh or more:
+        row['touched_at'] = _fmt(now_s or time.time())
+        if reopen and row['state'] in ('done', 'stopped'):
+            closed = row.pop('closed', None)
+            if 'result' in row:  # 前の結果は開き直しの記録に移す (閉じ直したら埋め直す)
+                closed = {**(closed or {}), 'result': row.pop('result')}
+            row.setdefault('reopened', []).append(closed)
+            row['state'] = 'open'
+
+
+# ---- 誰の番かと次の手 (要求を記録するときにモデルが要求ごとに書く) ----
+TURNS = ('owner', 'worker', 'other', 'none')
+TURN_TITLES = {'owner': 'あなたの番', 'worker': '担当が作業中', 'other': 'ほかを待っている', 'none': '誰も持っていない'}
+TURN_NOTES = {'owner': '担当か窓口が、あなたの答えか操作を待っている', 'worker': '', 'other': 'ほかの担当・チェック・リリースなどを待っている',
+              'none': '開いたままなのに、動かす担当がいない'}
+NEXT_MAX = 200
+
+
+def set_turn(row, turn, text, by='', now_s=None):
+    """要求の誰の番か (TURNS) と次の手の文を書く。by は次の手を動かす担当 (無ければ空)"""
+    if turn not in TURNS:
+        raise ValueError(f'誰の番かは {" / ".join(TURNS)} のどれか')
+    text = ' '.join(str(text or '').split())[:NEXT_MAX]
+    if not text:
+        raise ValueError('次の手の文が要る')
+    row['turn'] = {'who': turn, 'next': text, 'at': _fmt(now_s or time.time()), **({'by': by} if by else {})}
+
+
+def turn_stale(row):
+    """開いた要求の誰の番かが無いか、書いた後に言葉かタスクが足された (古い)"""
+    t = row.get('turn') or {}
+    return not t.get('who') or str(row.get('touched_at') or '') > str(t.get('at') or '')
+
+
+def sorted_words(data):
+    return {w for r in data['rows'] for w in r['words']} | set(data['none'])
+
+
+def by_task(data, task):
+    return next((r for r in reversed(data['rows']) if task in r['tasks']), None)
+
+
+def for_item(data, item):
+    """チケットの要求: そのチケットか、チケットのタスクが付いた要求。担当が同じだけでは付けない (別の件の PR が入ったときに、作っていない依頼まで済みになる)"""
+    item = item or {}
+    return by_task(data, f"item:{item.get('id')}") or (by_task(data, f"ledger:{item['ledger_row']}") if item.get('ledger_row') else None)
+
+
+def link_shown_items(data, state, now_s=None):
+    """一覧に出たチケットを、同じタスクの要求に付ける (本人に聞いている間は黙れるように、答えの前に付ける)"""
+    for t in state.get('todo') or []:
+        row = for_item(data, t)
+        if row and row['state'] in ('open', 'hold'):
+            link(data, row, (), [x for x in item_tasks(t) if x.startswith(('item:', 'pr:'))], now_s)
+
+
+def items_by_id(state):
+    return {t['id']: t for k in ('questions', 'todo_drafts', 'todo_waiting', 'todo') for t in state.get(k) or [] if isinstance(t, dict) and t.get('id')}
+
+
+def item_tasks(item):
+    out = [f"item:{item['id']}"]
+    if item.get('ledger_row'):
+        out.append(f"ledger:{item['ledger_row']}")
+    if item.get('child'):
+        out.append(f"child:{item['child']}")
+    return out + [f'pr:{p}' for p in coord_common.pr_field_refs(item.get('pr'))]
+
+
+def is_go(choices):
+    text = ' / '.join(choices or [])
+    return bool(_pattern('request_go').search(text)) and not _pattern('request_not_go').search(text)
+
+
+def sort_answers(data, words, answers, state, now_s=None):
+    """チケットへの答えを、チケットの要求に自動で付ける。付いた言葉の id を返す (AI の判定は使わない)"""
+    items = items_by_id(state)
+    answer_of = {coord_owner_words.word_id(f'answer:{i}'): a for i, a in enumerate(answers)}
+    known, out = sorted_words(data), []
+    for w in words:
+        a = answer_of.get(w['id'])
+        if w['id'] in known or w['at'] < data['since'] or not a:
+            continue
+        item = items.get(a.get('question_id')) or {'id': a.get('question_id')}
+        note, choices = str(a.get('note') or '').strip(), a.get('choices') or []
+        row = for_item(data, item)
+        if not note and choices and all(_pattern('request_said_done').match(c) for c in choices):
+            data['none'][w['id']] = '本人が済ませた・見たという選択'
+        elif row:
+            link(data, row, [w['id']], [t for t in item_tasks(item) if t.startswith(('item:', 'pr:'))], now_s)
+        elif note or is_go(choices):  # 作ると決めた選択か、チケットへのコメント。決めただけの選択は窓口が分ける
+            new(data, str(item.get('title') or a.get('question_id'))[:80], '依頼', [w['id']], item_tasks(item), _sec(a.get('at')) or now_s)
+        else:
+            continue
+        out.append(w['id'])
+    return out
+
+
+def unsorted(data, words, trace, now_s):
+    """30 分たっても、要求にも「応える物が無い」にもなっていない言葉 (古い順)"""
+    known, line = sorted_words(data), _fmt(now_s - UNSORTED_S)
+    return [w for w in words if data['since'] and data['since'] <= w['at'] <= line and w['id'] not in known
+            and (trace.get(w['id']) or {}).get('state') != 'no_action']
+
+
+def _rows(state):
+    return {str(r.get('id')): r for rows in (state.get('ledger') or {}).values() if isinstance(rows, list) for r in rows if isinstance(r, dict)}
+
+
+def pr_refs(row, state):
+    """要求の PR: 書いた PR と、要求のタスク・チケットが持つ PR"""
+    refs = [t[3:] for t in row['tasks'] if t.startswith('pr:')]
+    led = {**{str(r.get('id')): r for r in state.get('ledger_done') or [] if isinstance(r, dict)}, **_rows(state)}
+    items = items_by_id(state)
+    for t in row['tasks']:
+        kind, _, name = t.partition(':')
+        src = led.get(name) if kind == 'ledger' else items.get(name) if kind == 'item' else None
+        refs += coord_common.pr_field_refs((src or {}).get('pr'))
+    return list(dict.fromkeys(refs))
+
+
+def open_tasks(row, state, pr):
+    """まだ開いているタスク (タスク・一覧のチケット・PR)。担当は数えない"""
+    led, out = _rows(state), []
+    shown = {t.get('id') for k in ('todo', 'todo_waiting', 'todo_drafts') for t in state.get(k) or []}
+    for t in row['tasks']:
+        kind, _, name = t.partition(':')
+        if (kind == 'ledger' and name in led) or (kind == 'item' and name in shown):
+            out.append(t)
+    return out + [f'pr:{p}' for p in pr_refs(row, state) if (pr(p) or {}).get('state') not in ('merged', 'closed')]
+
+
+def child_moved(child, config=None):
+    """担当の最後の報告か commit の時刻 (秒)"""
+    reports = coord_common.read_reports(child)
+    last = max([_sec(r.get('at')) for r in reports if isinstance(r, dict)] or [0.0])
+    wt = coord_common.resolve_worktree(child, config if config is not None else load_config())
+    try:
+        r = subprocess.run(['git', '-C', wt, 'log', '-1', '--format=%ct'], capture_output=True, text=True, timeout=15) if wt and os.path.isdir(wt) else None
+        return max(last, float(r.stdout.strip() or 0)) if r and r.returncode == 0 else last
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return last
+
+
+def open_rows_of(row, state):
+    """要求の、まだ開いているタスク {id: タスク} (監視しない区分を除く)"""
+    led = {str(r.get('id')): r for sec, rows in (state.get('ledger') or {}).items() if sec not in skip_sections() and isinstance(rows, list) for r in rows if isinstance(r, dict)}
+    return {t[7:]: led[t[7:]] for t in row['tasks'] if t.startswith('ledger:') and t[7:] in led}
+
+
+def workers(row, state):
+    """要求を渡す担当: 書いた担当と、要求のタスクを持つ担当"""
+    movers = [r.get('mover') or {} for r in open_rows_of(row, state).values()]
+    return {t[6:] for t in row['tasks'] if t.startswith('child:')} | {m.get('name') for m in movers if m.get('kind') == 'child'}
+
+
+def unanswered(item, answers):
+    shown = max(str(item.get(k) or '') for k in ('published_at', 'revised_at', 'reply_at'))
+    return not any(a.get('question_id') == item.get('id') and str(a.get('at') or '') > shown for a in answers)
+
+
+class Watch:
+    """要求の監視の材料 (1 回の監視の間だけ使う)"""
+
+    def __init__(self, data, state, answers, words_at, pr, live, child_at=None, reports=None):
+        self.data, self.state, self.answers, self.words_at, self.pr, self.live = data, state, answers, words_at, pr, live
+        self.items = items_by_id(state)
+        self.cards = {c.get('key'): ' '.join(str(c.get(k) or '') for k in ('stage', 'now', 'next')) for c in state.get('children') or []}
+        self._child_at, self._reports, self._memo, self._said = child_at or child_moved, reports or coord_common.read_reports, {}, {}
+        self.load = {}  # 担当 → その担当が渡す開いた要求の数
+        for r in data['rows']:
+            for c in workers(r, state) if r['state'] == 'open' else ():
+                self.load[c] = self.load.get(c, 0) + 1
+
+    def child_at(self, child):
+        if child not in self._memo:
+            self._memo[child] = self._child_at(child)
+        return self._memo[child]
+
+    def said(self, child, keys):
+        """担当の報告のうち、keys (タスク・チケット・PR・要求の id) のどれかに触れたものの時刻"""
+        if child not in self._said:
+            self._said[child] = [(_sec(x.get('at')), str(x.get('text') or '')) for x in self._reports(child) if isinstance(x, dict)]
+        hit = [re.compile(re.escape(k) + r'(?![\w-])') for k in keys]
+        return [at for at, text in self._said[child] if any(h.search(text) for h in hit)]
+
+    def moved(self, row, keys, kids):
+        """keys に結び付く動きの最後の時刻。担当の報告は keys に触れたものだけ。担当がこの要求だけを渡すか、カードに keys があれば、その担当の報告と commit も数える"""
+        times = [0.0]
+        for c in kids:
+            times += self.said(c, keys)
+            if c in self.live and (self.load.get(c, 0) <= 1 or any(k in self.cards.get(c, '') for k in keys)):
+                times.append(self.child_at(c))
+        for k in keys:
+            item = self.items.get(k)
+            times += [_sec(item.get(f)) for f in ('drafted_at', 'published_at', 'revised_at', 'reply_at')] if item else []
+            if '#' in k:
+                times.append(float((self.pr(k) or {}).get('updated_s') or 0))
+        return max(times)
+
+    def asking(self, ids):
+        return any(t.get('id') in ids and unanswered(t, self.answers) for t in self.state.get('todo') or [])
+
+
+def stalled(w, now_s):
+    """止まっている所 [(要求, タスクの id か '', わけ)]。w は Watch。
+    開いたタスクが 2 つ以上ある要求は行ごとに見る。
+    渡す担当がいなければ 1 時間、いれば 12 時間で出す (外の出来事を待つタスク・窓口が持つタスク・担当が閉じたタスクは、渡す担当がいない)。
+    黙るのは本人の保留・そのタスクか要求を本人に聞くチケットが一覧にある間・社内の人が動かすタスクだけ"""
+    out = []
+    for r in w.data['rows']:
+        if r['state'] != 'open':
+            continue
+        rows = open_rows_of(r, w.state)
+        direct = {t[6:] for t in r['tasks'] if t.startswith('child:')}
+        item_ids = {t[5:] for t in r['tasks'] if t.startswith('item:')}
+        if not r['tasks']:
+            if now_s - _sec(r['opened_at']) >= UNSORTED_S:
+                out.append((r, '', 'タスクが 1 つも無い'))
+            continue
+        said_at = max([_sec(r['opened_at'])] + [_sec(w.words_at.get(x)) for x in r['words']])
+        if len(rows) <= 1:
+            kids, only = workers(r, w.state), next(iter(rows.values()), {})
+            if w.asking(item_ids) or (only.get('mover') or {}).get('kind') == 'person':
+                continue
+            keys = [r['id']] + [t.partition(':')[2] for t in r['tasks'] if not t.startswith('child:')] + pr_refs(r, w.state)
+            base = max(said_at, _sec((only.get('mover') or {}).get('at')) if kids & w.live else 0)
+            units = [(next(iter(rows), ''), kids, keys, base)]
+        else:
+            units = []
+            for rid, led in rows.items():
+                m = led.get('mover') or {}
+                mine = {t['id'] for t in w.items.values() if t.get('ledger_row') == rid} | ({m.get('name')} if m.get('kind') == 'owner' else set())
+                if m.get('kind') == 'person' or w.asking(mine):
+                    continue
+                kids = {m['name']} if m.get('kind') == 'child' else {c for c in direct if rid in w.cards.get(c, '')}
+                base = max(_sec(r['opened_at']), _sec(led.get('added_at')), _sec(m.get('at')) if m.get('kind') == 'child' else 0)
+                units.append((rid, kids, [rid, *sorted(mine), *coord_common.pr_field_refs(led.get('pr'))], base))
+        for rid, kids, keys, base in units:
+            if not kids & w.live:
+                if now_s - base >= NO_WORKER_S:
+                    out.append((r, rid, '渡す担当がいない'))
+                continue
+            quiet = now_s - max(base, w.moved(r, [k for k in keys if k], kids))
+            if quiet >= STALL_S:
+                out.append((r, rid, f'{int(quiet // 3600)} 時間動いていない'))
+    return out
+
+
+def waits_on_closed(state):
+    """閉じたチケットを待ったままのタスク [(タスクの id, チケットの id)]。動かす人 (本人・出来事) か待ちの欄が、もう一覧にも作り直しにも無いチケットを指すもの。"""
+    gone = {t.get('id') for t in state.get('questions') or [] if not t.get('held')} - {t.get('id') for k in ('todo', 'todo_waiting', 'todo_drafts') for t in state.get(k) or []}
+    out = []
+    for sec, rows in (state.get('ledger') or {}).items():
+        for r in rows if isinstance(rows, list) and sec not in skip_sections() else ():
+            m = r.get('mover') or {}
+            named = [m.get('name')] if m.get('kind') in ('owner', 'event') else []
+            words = [x for t in named + [b.get('on') for b in r.get('blocked_by') or []] for x in re.findall(r'[A-Za-z][\w-]+', str(t or ''))]
+            out += [(str(r.get('id')), x) for x in dict.fromkeys(words) if x in gone]
+    # 待ちを文にだけ書いたタスク
+    for _, rid, text in coord_common.owner_wait_rows_without_item(state):
+        hit = next((x for x in re.findall(r'[A-Za-z][\w-]+', text) if x in gone), None)
+        if hit and (str(rid), hit) not in out:
+            out.append((str(rid), hit))
+    return out
+
+
+def close_merged(data, state, pr, words_at, now_s):
+    """依頼の PR が全部入り、開いたタスクが無ければ済みにする。配る版に入るだけの PR (ships_later) は配り終えるまで済みにしない。閉じた要求を返す"""
+    done = []
+    for r in data['rows']:
+        if r['state'] != 'open' or r['kind'] != '依頼':
+            continue
+        refs = pr_refs(r, state)
+        facts = [pr(p) or {} for p in refs]
+        if not any(f.get('state') == 'merged' for f in facts) or any(f.get('state') not in ('merged', 'closed') or f.get('ships_later') for f in facts):
+            continue
+        # 言葉より前に入った PR では済まない (前の PR への続きの依頼)
+        if max(float(f.get('merged_s') or 0) for f in facts) < max([_sec(words_at.get(w)) for w in r['words']] or [0]) or open_tasks(r, state, pr):
+            continue
+        r['state'], r['closed'] = 'done', {'at': _fmt(now_s), 'by': ' '.join(refs) + ' が入った'}
+        done.append(r)
+    return done
+
+
+PR_FILE = os.path.join(DASH, 'request-prs.json')
+PR_FRESH_S = 30 * 60
+
+
+def _utc(v):
+    return calendar.timegm(time.strptime(v[:19], '%Y-%m-%dT%H:%M:%S')) if v else 0
+
+
+def pr_fact(ref, now_s=None, path=None, view=None):
+    """PR の {state, merged_s, updated_s, ships_later}。入った PR は読み直さない。読めなければ前のコピーか None"""
+    now_s = now_s or time.time()
+    path = path or PR_FILE
+    cache = read_json(path, {})
+    hit = cache.get(ref)
+    if hit and (hit.get('state') == 'merged' or now_s - hit.get('read_s', 0) < PR_FRESH_S):
+        return hit
+    repo, n = coord_common.pr_repo_num(ref.lstrip('#'))
+    p = (view or codehost.pr_view)(n, repo=repo, fields='state,merged_at,updated_at,files') if repo else None
+    if not p:
+        return hit
+    later = tuple(layers.value('later_release_paths') or ())  # ここを変える PR は、入っただけでは使う人に届かない (配る版を出して済む)
+    fact = {'state': p.get('state'), 'merged_s': _utc(p.get('merged_at')), 'updated_s': _utc(p.get('updated_at')),
+            'ships_later': bool(later) and any(str(f).startswith(later) for f in p.get('files') or []), 'read_s': now_s}
+    write_json_atomic(path, {**read_json(path, {}), ref: fact})
+    return fact
+
+
+def add_meeting_word(quote, meeting, at):
+    """会議での本人の言葉を発言の記録に 1 つ足し、id を返す (同じ会議の同じ言葉は 1 回)"""
+    wid = coord_owner_words.word_id(f'meeting:{meeting}:{quote}')
+    with file_lock(coord_owner_words.WORDS):
+        if not any(w['id'] == wid for w in coord_owner_words.read_rows()):
+            with open(coord_owner_words.WORDS, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'id': wid, 'at': at, 'place': '会議', 'meeting': meeting, 'text': f'[会議 {meeting}] {quote}'[:3000]}, ensure_ascii=False) + '\n')
+    return wid
+
+
+def owner_said(text, words=None):
+    """本人が本当にそう言ったか (発言の記録にその文がある)。空白・句読点・括弧の違いは見ない (「止めて, 保留」を「止めて、保留」と引いても当たる)。
+    記録に無ければ、窓口のタブに書いたばかりでまだ集めていない発言かもしれないので、1 回集め直してから見る"""
+    squeeze = lambda t: re.sub(r'[\s、。，,.．!！?？「」『』()（）]+', '', str(t or ''))  # noqa: E731
+    text = squeeze(text)
+    if len(text) < 4:
+        return False
+    found = lambda rows: any(text in squeeze(w.get('text')) for w in rows)  # noqa: E731
+    if words is not None:
+        return found(words)
+    if found(coord_owner_words.read_rows()):
+        return True
+    try:
+        coord_owner_words.collect()
+    except Exception:  # noqa: BLE001  集め直せなくても、今ある記録で決める
+        return False
+    return found(coord_owner_words.read_rows())
+
+
+def finish_error(row, evidence, state, pr):
+    """済みにできない理由。ローカルのコードや決定の記録だけでは済みにしない"""
+    left = open_tasks(row, state, pr)
+    if left:
+        return f"開いたタスクが残っている: {' '.join(left)}"
+    ev = str(evidence or '').strip()
+    if len(ev) < 4:
+        return '--evidence に、入った PR・配った版・渡した物 (URL・チケット)・答えた時刻を書く'
+    if row['kind'] == '依頼' and re.fullmatch(r'[0-9a-f]{7,40}', ev):
+        return 'commit だけでは済みにしない。入った PR か、配った・渡した証拠を書く'
+    m = re.fullmatch(r'(?:PR\s*)?([^\s#]*#\d+)', ev)
+    if m and (pr(m.group(1)) or {}).get('state') != 'merged':
+        return f'{m.group(1)} はまだ入っていない'
+    return None
+
+
+def asked_again(words, since_s, until_s):
+    """本人が進みや抜けを聞き直した回数 (言い回しはレイヤーの値 asked_again)"""
+    again = re.compile(str(layers.value('asked_again') or coord_lang.phrase('asked_again')))
+    return sum(1 for w in words if since_s <= _sec(w.get('at')) < until_s and not w.get('choice_only') and again.search(str(w.get('text') or '')))
+
+
+def daily_counts(since_s, until_s, data=None, words=None):
+    data = load() if data is None else data
+    inside = lambda t: since_s <= _sec(t) < until_s  # noqa: E731
+    return {'open': sum(r['state'] == 'open' for r in data['rows']), 'opened': sum(inside(r['opened_at']) for r in data['rows']),
+            'done': sum(r['state'] == 'done' and inside((r.get('closed') or {}).get('at')) for r in data['rows']),
+            'asked_again': asked_again(coord_owner_words.read_rows() if words is None else words, since_s, until_s)}
+
+
+def refresh(now_s=None, pr=None):
+    """答えを要求に付け、入った PR の要求を閉じ、閉じた要求の結果を記録から埋める。(データ, 付いていない言葉, 止まっている要求) を返す。監視が 10 分ごとに呼ぶ"""
+    now_s = now_s or time.time()
+    pr = pr or pr_fact
+    state, answers, words = read_json(STATE, {}), read_json(ANSWERS, []), coord_owner_words.read_rows()
+    words_at = {w['id']: w['at'] for w in words}
+    data = load()
+    if not data['since']:
+        return data, [], []
+    # PR はキーの外で先に読む (コードホストへの問い合わせは遅い)。結果を埋める閉じた要求の PR も読む (入った PR はコピーから)
+    facts = {p: pr(p) for r in data['rows'] if r['state'] == 'open' for p in pr_refs(r, state)}
+    facts.update({p: pr(p) for r in data['rows'] if r['state'] in CLOSED_STATES and not result_done(r.get('result'))
+                  for p in result_pr_refs(r, state)})
+    try:
+        pairs = chat_pairs()
+    except Exception as e:  # noqa: BLE001  チャットが読めなくても、結果の残りは埋める
+        print('chat error', e, flush=True)
+        pairs = []
+    with Edit() as data:
+        sort_answers(data, words, answers, state, now_s)
+        link_shown_items(data, state, now_s)
+        close_merged(data, state, facts.get, words_at, now_s)
+        fill_results(data, state, answers, words, facts.get, pairs, now_s)
+        data = {**data}
+    quiet = stalled(Watch(data, state, answers, words_at, facts.get, set((load_config() or {}).get('children') or {})), now_s)
+    write_json_atomic(QUIET_FILE, {'at': _fmt(now_s), **quiet_split(quiet, data, state)})
+    return data, unsorted(data, words, read_json(coord_owner_words.TRACE, {}), now_s), quiet
+
+
+def quiet_split(quiet, data, state):
+    """止まっている要求 (stalled の返り値) を、誰を待っているかで分ける。ids は AI の側 (担当・窓口) の番なのに動いていない要求 (一覧の頭のバーの放置)。
+    owner は本人の答え待ち (要求のチケットか、要求のタスクを待つチケットが一覧・待ちにある。または誰の番が owner)、event は外の出来事待ち
+    (開いたタスクが全部、外の出来事か社内の人が進めるもの。または、要求か要求のタスクに監視が確認する待つ物 (coord_waits の waiting) がある)。
+    待っている理由の文 (request wait) や次の手 (request next) を書いただけでは外さない (書くだけで放置が見えなくなるため)。
+    社内の人が進めるタスクは stalled が初めから拾わない"""
+    shown = {t.get('id') for k in ('todo', 'todo_waiting') for t in state.get(k) or [] if isinstance(t, dict)}
+    out = {'ids': [], 'owner': [], 'event': [], 'why': {}}
+    for r0, _, why in quiet:
+        out['why'].setdefault(r0['id'], why)
+    for rid in sorted({r['id'] for r, _, _ in quiet}):
+        r = find(data, rid) or {}
+        rows = open_rows_of(r, state) if r else {}
+        items = {t[5:] for t in r.get('tasks') or [] if t.startswith('item:')} | {t.get('id') for t in state.get('todo') or [] if isinstance(t, dict) and t.get('ledger_row') in rows}
+        kinds = {(x.get('mover') or {}).get('kind') for x in rows.values()}
+        if items & shown or (r.get('turn') or {}).get('who') == 'owner':
+            out['owner'].append(rid)
+        elif (kinds and kinds <= {'event', 'person'}) or has_open_wait(r, state):
+            out['event'].append(rid)
+        else:
+            out['ids'].append(rid)
+    out['why'] = {k: v for k, v in out['why'].items() if k in out['ids']}
+    return out
+
+
+def band(data, state, quiet):
+    """一覧の頭のバーの数。本人が見てすることのある数だけ (本人が見てすることの無い、要求の総数・増減・済みの数・答え待ちの数は出さない)。
+    quiet: 放置 (AI の側の番なのに動いていない要求。監視が QUIET_FILE に書いた ids のうち、まだ開いている物)。本人がすること: 多ければ窓口に直させる。目標 0。
+    rows: 放置の要求の題と止まっている理由 (開いた古い順。バーを押すと開く一覧)。
+    persons: 社内の人を待っている要求の数を人ごとに (要求のタスクとその子孫・要求のチケットのタスクのうち、保留でない開いたタスクを社内の人が進めているもの。
+    1 件の要求は 1 人に 1 回)。本人がすること: その人に声をかける"""
+    live = {str(r.get('id')): r for sec, rows in (state.get('ledger') or {}).items() if sec != 'on_hold' and isinstance(rows, list)
+            for r in rows if isinstance(r, dict)}
+    items, per = items_by_id(state), {}
+    for r in data['rows']:
+        if r['state'] != 'open':
+            continue
+        extra = [f"ledger:{items[t[5:]]['ledger_row']}" for t in r['tasks'] if t.startswith('item:') and (items.get(t[5:]) or {}).get('ledger_row')]
+        names = {str((live[i].get('mover') or {}).get('name') or '') for i in ledger_subtree({**r, 'tasks': r['tasks'] + extra}, state)
+                 if i in live and (live[i].get('mover') or {}).get('kind') == 'person'}
+        for n in names - {''}:
+            per[n] = per.get(n, 0) + 1
+    opened = {r['id']: r for r in data['rows'] if r['state'] == 'open'}
+    ids = [i for i in (quiet or {}).get('ids') or [] if i in opened]
+    why = (quiet or {}).get('why') or {}
+    # 数の根拠の式 (バーを押すと開く中に出す)。止まりと見なす時間は stalled の値から埋める (値を変えても文がずれない)
+    basis = [f'放置 = 開いた依頼のうち、担当か窓口の番なのに {STALL_S // 3600} 時間動いていない (渡す担当がいなければ {NO_WORKER_S // 3600} 時間・'
+             f'タスクが無ければ {UNSORTED_S // 60} 分) 物。本人の答え待ち・社内の人待ち・外の出来事待ちは数えない。目標 0',
+             '社内の人を待っている依頼 = 開いた依頼のうち、保留でない開いたタスク (子・孫も) を社内の人が進めている物を、人ごとに 1 件ずつ数える']
+    return {'persons': sorted(per.items(), key=lambda x: (-x[1], x[0])), 'quiet': len(ids), 'quiet_at': (quiet or {}).get('at') or '', 'basis': basis,
+            'rows': [{'what': str(opened[i].get('what') or '')[:80], 'why': str(why.get(i) or '')} for i in sorted(ids, key=lambda i: opened[i]['opened_at'])]}
+
+
+def still_open(lines, data):
+    """前の通知の行から、その後に済み・保留・止めになった要求を除く"""
+    closed = {r['id'] for r in data['rows'] if r['state'] != 'open'}
+    return [x for x in lines if x.split(' ', 1)[0] not in closed]
+
+
+# ---- 結果 (要求が最後どうなったか。要求ごとに 1 件) ----
+# 種類・証拠・本人に伝わった時刻は、プログラムが記録 (PR・本人の答え・閉じたタスク・チャットの返事・一覧のチケット) から埋める。
+# モデルが書くのは結果の文 (request result) だけで、証拠は書かせない。埋まらなくても閉じるのは止めず、抜けとして数える (gaps)。
+
+CLOSED_STATES = ('done', 'stopped', 'hold')
+STATE_RESULT = {'stopped': '取り下げ', 'hold': '保留'}
+
+
+def _squeeze(text):
+    return re.sub(r'\s+', '', str(text or ''))
+
+
+def _key_hit(keys, text):
+    """文 text が keys (要求・タスク・チケット・PR の番号) のどれかに触れているか (番号の続きの文字には当てない)"""
+    return any(re.search(re.escape(k) + r'(?![\w-])', str(text or '')) for k in keys if k)
+
+
+def _linked_items(row, state):
+    """要求に結ばれた本人の一覧のチケット (チケットそのものか、要求のタスクを持つチケット)"""
+    rows = {t[7:] for t in row['tasks'] if t.startswith('ledger:')}
+    ids = {t[5:] for t in row['tasks'] if t.startswith('item:')}
+    return {i: t for i, t in items_by_id(state).items() if i in ids or (t.get('ledger_row') and str(t['ledger_row']) in rows)} | \
+        {i: {'id': i} for i in ids if i not in items_by_id(state)}
+
+
+def _owner_quote_words(row, words):
+    """閉じた理由に引いた本人の原文 (「…」) を含む本人の言葉"""
+    quotes = [q for q in re.findall(r'「([^」]{4,})」', str((row.get('closed') or {}).get('by') or ''))]
+    return [w for w in words if any(_squeeze(q) in _squeeze(w.get('text')) for q in quotes)]
+
+
+def result_pr_refs(row, state):
+    """結果の証拠に見る PR: 要求の PR (pr_refs) と、済みにしたときの証拠の文に書いた PR"""
+    by = str((row.get('closed') or {}).get('by') or '')
+    return list(dict.fromkeys(pr_refs(row, state) + re.findall(r'(?<![\w#])([\w.-]*#\d+)', by)))
+
+
+def result_of(row, state, answers, words, pr, pairs, now_s=None):
+    """要求 row の結果 (row['result'] の形)。閉じていない要求は None。前の結果の文 (text) は残す"""
+    if row.get('state') not in CLOSED_STATES:
+        return None
+    prev = row.get('result') or {}
+    closed_at = str((row.get('closed') or {}).get('at') or '')
+    kind, evidence, ev_s, told = STATE_RESULT.get(row['state'], ''), [], 0.0, None
+    items = _linked_items(row, state)
+    keys = [row['id']] + [t.partition(':')[2] for t in row['tasks'] if not t.startswith('child:')] + result_pr_refs(row, state)
+    if row['state'] in STATE_RESULT:
+        said = _owner_quote_words(row, words)
+        evidence = [w['id'] for w in said]
+        if said:
+            told = (said[0]['at'], '本人の言葉', said[0]['at'])
+    else:
+        merged = [(p, pr(p) or {}) for p in result_pr_refs(row, state)]
+        merged = [(p, f) for p, f in merged if f.get('state') == 'merged']
+        if merged:
+            kind = '出した'
+            evidence = [f"{p} ({time.strftime('%Y-%m-%d', time.localtime(f.get('merged_s') or 0))} に入った)" for p, f in merged]
+            ev_s = max(float(f.get('merged_s') or 0) for _, f in merged)
+        if not evidence:
+            # 担当の作業が済んだ: 要求のタスクを、確認して閉じたか PR が入って閉じた
+            done = {str(r.get('id')): r for r in state.get('ledger_done') or [] if isinstance(r, dict)}
+            closed_rows = [done[t[7:]] for t in row['tasks'] if t.startswith('ledger:') and t[7:] in done
+                           and done[t[7:]].get('closed_how') in ('verified', 'pr_merged')]
+            if closed_rows:
+                kind = '出した'
+                evidence = [f"ledger:{r.get('id')} ({r.get('closed_how')}: {' '.join(str(r.get('evidence') or '').split())[:80]})" for r in closed_rows]
+                ev_s = max(_sec(r.get('closed_at')) for r in closed_rows)
+        if not evidence:
+            # 本人がチケットに答えて決まった: 要求の言葉のうちチケットへの答えか、要求のチケットへの答え (閉じるより前の最後)
+            item_words = [w for w in words if w.get('item') and (w['id'] in row['words'] or w.get('item') in items)
+                          and (not closed_at or str(w.get('at') or '') <= closed_at)]
+            if item_words:
+                last = max(item_words, key=lambda w: str(w.get('at') or ''))
+                kind = '答えで決まった'
+                evidence = [last['id'], f"item:{last.get('item')}"]
+                told = (last['at'], '本人の答え', last['at'])
+        if not evidence and row.get('kind') == '質問':
+            # 質問に窓口がチャットで答えた: 要求の言葉の原文への返事
+            said = {_squeeze(w.get('text'))[:200] for w in words if w['id'] in row['words']}
+            hit = [p for p in pairs if p.get('reply') and _squeeze(p.get('said'))[:200] in said]
+            if hit:
+                first = min(hit, key=lambda p: str(p.get('reply_at') or ''))
+                kind = '出した'
+                evidence = [f"chat:{str(first.get('reply_at') or '')[:16]}"]
+                told = (first['reply_at'], 'チャット', None)
+    # 伝わったか: 本人の言葉・答えで閉じた物は、その時に本人が知っている。ほかは、証拠の後に本人の画面 (チャットの返事・一覧のチケット) に出したか
+    since = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ev_s)) if ev_s else closed_at
+    if told is None and since:
+        shown = [(str(p.get('reply_at') or ''), 'チャット') for p in pairs if p.get('reply') and str(p.get('reply_at') or '') >= since and _key_hit(keys, p['reply'])]
+        for i, t in items.items():
+            shown += [(str(t.get(k) or ''), f'一覧のチケット {i}') for k in ('published_at', 'revised_at', 'reply_at') if str(t.get(k) or '') >= since]
+        if shown:
+            at, place = min(shown)
+            told = (at, place, None)
+    if told and told[2] is None:
+        # 本人が見た証拠: 伝えた後の本人の発言 (チャット) か、そのチケットへの答え
+        after = [str(p.get('at') or '') for p in pairs if str(p.get('at') or '') > told[0]] + \
+            [str(a.get('at') or '') for a in answers if a.get('question_id') in items and str(a.get('at') or '') >= told[0]]
+        told = (told[0], told[1], min(after) if after else None)
+    return {'kind': kind, 'evidence': evidence, 'closed_at': closed_at,
+            'told_at': told[0][:19] if told else None, 'told_in': told[1] if told else None, 'seen_at': (told[2] or '')[:19] or None if told else None,
+            'text': prev.get('text') or '', 'filled_at': _fmt(now_s or time.time())}
+
+
+def result_done(result):
+    """結果がもう埋め直さなくてよいか (証拠も、伝わった記録もある)"""
+    return bool(result and result.get('evidence') and result.get('told_at'))
+
+
+def fill_results(data, state, answers, words, pr, pairs, now_s=None):
+    """閉じた要求の結果を記録から埋める (埋まり切った結果は埋め直さない。文は残す)。埋めた要求の id"""
+    out = []
+    for r in data['rows']:
+        if r.get('state') not in CLOSED_STATES or result_done(r.get('result')):
+            continue
+        got = result_of(r, state, answers, words, pr, pairs, now_s)
+        if got and {k: v for k, v in got.items() if k != 'filled_at'} != {k: v for k, v in (r.get('result') or {}).items() if k != 'filled_at'}:
+            r['result'] = got
+            out.append(r['id'])
+    return out
+
+
+# ---- 抜け (どこかの段階で切れている物) ----
+# 数えるのはこの 5 つだけ。足す・閉じるときに断らず、窓口の定期チェックに出す。窓口が自分で直して片付け、本人には出さない
+
+GAP_KINDS = ('words', 'tasks', 'requests', 'turn', 'wait', 'evidence', 'told')
+GAP_TITLES = {'words': '分けていない出典', 'tasks': '要求も理由も無いタスク', 'requests': 'タスクも理由も無い要求',
+              'turn': '誰の番かが無いか古い要求', 'wait': 'ほかを待つのに待つものが無い要求', 'evidence': '証拠の無い結果', 'told': '伝わっていない結果'}
+GAP_HOW = {'words': 'request new / add / none で分ける',
+           'tasks': 'request add r-… --task <タスク> で要求に結ぶか、request reason --task <タスク> --why "<理由>"',
+           'requests': 'タスクを立てて request add r-… --task で結ぶか、request wait r-… --why "<待っている理由>"',
+           'turn': 'request next r-… --turn owner|worker|other|none --text "<次の手>" で、誰の番かと次の手を書き直す (書いた後に言葉かタスクが足されたら古い)',
+           'wait': 'coord.py wait add --on r-…|<タスク> --what "<何を待つか>" --check pr:#…|ci:#…|item:…|look:<担当> --wake <担当> で、何をどこで確認するかを書く (監視が確認して担当を再開させる)',
+           'evidence': '証拠が記録に無い (PR・本人の答え・閉じたタスク・チャットの返事のどれも結ばれていない)。結ぶか、request add r-… --task で証拠のタスクを足す',
+           'told': '本人に伝えていない。一覧かチャットで伝える (伝えた記録はプログラムが拾う)'}
+OPEN_ITEM_KEYS = ('todo', 'todo_waiting')
+
+
+def has_open_wait(row, state):
+    """要求か、要求に結んだタスクが、開いた待つもの (coord_waits) を持つか"""
+    def waiting(x):
+        return any(isinstance(w, dict) and w.get('state') == 'waiting' for w in x.get('waits') or [])
+    return waiting(row) or any(waiting(r) for r in open_rows_of(row, state).values())
+
+
+def _ledger_open(state):
+    return [(sec, r) for sec, rows in (state.get('ledger') or {}).items() if sec not in skip_sections() and isinstance(rows, list)
+            for r in rows if isinstance(r, dict) and r.get('id') is not None]
+
+
+def linked_tasks(data, state):
+    """要求か、要求が元でない理由に結ばれたタスク {タスク: 'r-…' か '理由'}。
+    タスクは、結ばれたタスクの子孫と、結ばれたチケットのタスクも結ばれたとみなす。チケットは、そのタスクが結ばれていれば結ばれたとみなす。
+    担当は、結ばれたタスクを動かすか、結ばれたチケットの担当なら結ばれたとみなす"""
+    out = {}
+    for r in data['rows']:
+        for t in r['tasks']:
+            out.setdefault(t, r['id'])
+    for t, why in (data.get('no_request') or {}).items():
+        out.setdefault(t, '理由: ' + str(why))
+    items = items_by_id(state)
+    for i, t in items.items():
+        if t.get('ledger_row') and f'item:{i}' in out:
+            out.setdefault(f"ledger:{t['ledger_row']}", out[f'item:{i}'])
+    rows = _ledger_open(state)
+    parent = {str(r['id']): str(r.get('parent') or '') for _, r in rows}
+    for _, r in rows:
+        at, seen = str(r['id']), set()
+        while at and at not in seen and f'ledger:{at}' not in out:
+            seen.add(at)
+            at = parent.get(at, '')
+        if at and f'ledger:{at}' in out:
+            out.setdefault(f"ledger:{r['id']}", out[f'ledger:{at}'])
+    for i, t in items.items():
+        if t.get('ledger_row') and f"ledger:{t['ledger_row']}" in out:
+            out.setdefault(f'item:{i}', out[f"ledger:{t['ledger_row']}"])
+        if t.get('child') and f'item:{i}' in out:
+            out.setdefault(f"child:{t['child']}", out[f'item:{i}'])
+    for _, r in rows:
+        m = r.get('mover') or {}
+        if m.get('kind') == 'child' and m.get('name') and f"ledger:{r['id']}" in out:
+            out.setdefault(f"child:{m['name']}", out[f"ledger:{r['id']}"])
+    return out
+
+
+def open_task_list(state, live):
+    """開いたタスク [(タスク, 足した時刻, 一言)]: 作業の記録の開いたタスク・本人の一覧に出ているチケット・生きている担当"""
+    out = [(f"ledger:{r['id']}", str(r.get('added_at') or ''), str(r.get('what') or '')) for _, r in _ledger_open(state)]
+    out += [(f"item:{t['id']}", str(t.get('published_at') or t.get('created_at') or ''), str(t.get('title') or ''))
+            for k in OPEN_ITEM_KEYS for t in state.get(k) or [] if isinstance(t, dict) and t.get('id')]
+    out += [(f'child:{c}', '', '') for c in sorted(live)]
+    return list({t[0]: t for t in out}.values())
+
+
+def request_has_open_task(row, state, pr, live):
+    return bool(open_tasks(row, state, pr) or (workers(row, state) & set(live)))
+
+
+def gaps(data, state, words, trace, live, pr, now_s):
+    """抜け 7 つ {種類: [{key, at, what}]}。足したばかり (30 分以内) の物は数えない (窓口が結ぶ間)"""
+    out = {k: [] for k in GAP_KINDS}
+    line = _fmt(now_s - UNSORTED_S)
+    out['words'] = [{'key': w['id'], 'at': w['at'], 'what': ' '.join(str(w.get('text') or '').split())[:80]} for w in unsorted(data, words, trace, now_s)]
+    linked = linked_tasks(data, state)
+    for task, added, what in open_task_list(state, live):
+        if task not in linked and (not added or added[:19] <= line):
+            out['tasks'].append({'key': task, 'at': added[:19], 'what': ' '.join(what.split())[:80]})
+    for r in data['rows']:
+        if r['state'] == 'open' and not r.get('wait') and r['opened_at'] <= line and not request_has_open_task(r, state, pr, live):
+            out['requests'].append({'key': r['id'], 'at': r['opened_at'], 'what': r['what'][:80]})
+        if r['state'] == 'open' and r['opened_at'] <= line and turn_stale(r):
+            out['turn'].append({'key': r['id'], 'at': str((r.get('turn') or {}).get('at') or r['opened_at']), 'what': r['what'][:80]})
+        res = r.get('result') or {}
+        if r['state'] in CLOSED_STATES:
+            if not res.get('evidence'):
+                out['evidence'].append({'key': r['id'], 'at': res.get('closed_at') or '', 'what': r['what'][:80]})
+            if not res.get('told_at'):
+                out['told'].append({'key': r['id'], 'at': res.get('closed_at') or '', 'what': r['what'][:80]})
+    out['wait'] = _gap_wait(data, state, line)
+    return out
+
+
+GAPS_FILE = os.path.join(DASH, 'request-gaps.json')
+
+
+def chat_pairs():
+    import coord_chat
+    return coord_chat.view().get('pairs') or []
+
+
+GAP_WAIT_CHECK = 'request_gap_wait'
+
+
+def wait_gaps(data, state, line):
+    """抜け「ほかを待つのに待つものが無い要求」[{key, at, what}]"""
+    return [{'key': r['id'], 'at': str((r.get('turn') or {}).get('at') or r['opened_at']), 'what': r['what'][:80]} for r in data['rows']
+            if r['state'] == 'open' and r['opened_at'] <= line and (r.get('turn') or {}).get('who') == 'other' and not has_open_wait(r, state)]
+
+
+def _gap_wait(data, state, line):
+    """試しのチェック request_gap_wait として数える (1 回ごとの時間を試しの記録に残す)。強さが off なら数えない"""
+    try:
+        import coord_findings
+        import coord_trials
+        if coord_findings.level(coord_findings.Finding('', GAP_WAIT_CHECK)) == 'off':
+            return []
+        return coord_trials.measured(GAP_WAIT_CHECK, 'watch', wait_gaps)(data, state, line)
+    except ImportError:
+        return wait_gaps(data, state, line)
+
+
+def _note_gap_wait(before, now):
+    """前の数えから新しく抜けに出た要求を試しの記録の gate に、抜けから外れた要求を resolved に残す (同じ要求を数え直さない)"""
+    old, new = {g['key'] for g in before}, {g['key']: g for g in now}
+    added, gone = [g for k, g in new.items() if k not in old], sorted(old - set(new))
+    try:
+        import coord_findings
+        import coord_trials
+        if added:
+            coord_trials.note_gate([(f, coord_findings.level(f), None) for f in coord_findings.tag(GAP_WAIT_CHECK, [f"{g['key']} {g['what']}" for g in added])])
+        if gone:
+            coord_trials.record({'t': 'resolved', 'check': GAP_WAIT_CHECK, 'n': len(gone), 'sample': ' '.join(gone)[:300]})
+    except Exception:  # noqa: BLE001  試しの記録が書けなくても数えは止めない
+        pass
+
+
+def gap_report(now_s=None, pr=None, data=None, write=True):
+    """今の抜けを数えて request-gaps.json に書く。{at, counts, gaps}"""
+    now_s = now_s or time.time()
+    state, words = read_json(STATE, {}), coord_owner_words.read_rows()
+    data = load() if data is None else data
+    live = set((load_config() or {}).get('children') or {})
+    out = gaps(data, state, words, read_json(coord_owner_words.TRACE, {}), live, pr or (lambda p: pr_fact(p, now_s)), now_s)
+    report = {'at': _fmt(now_s), 'counts': {k: len(v) for k, v in out.items()}, 'gaps': out}
+    if write:
+        _note_gap_wait(((read_json(GAPS_FILE, {}) or {}).get('gaps') or {}).get('wait') or [], out['wait'])
+        write_json_atomic(GAPS_FILE, report)
+    return report
+
+
+def flow(data, state, words, live, gap):
+    """出典 → 要求 → タスク → 結果 の全体の数 (見え方のア)。gap は gaps() の形"""
+    linked = linked_tasks(data, state)
+    tasks = {t for r in data['rows'] for t in r['tasks']}
+    open_tasks_now = [t for t, _, _ in open_task_list(state, live)]
+    return {'words': len([w for w in words if not data['since'] or w['at'] >= data['since']]),
+            'requests': len(data['rows']), 'requests_open': sum(r['state'] == 'open' for r in data['rows']),
+            'tasks': len(tasks), 'tasks_open': len(open_tasks_now), 'tasks_open_linked': sum(t in linked for t in open_tasks_now),
+            'results': sum(r['state'] in CLOSED_STATES for r in data['rows']),
+            'gaps': {k: len(v) for k, v in gap.items()}}
+
+
+def thread(row, state, words, pr=None):
+    """要求 1 件の糸 (見え方のイ): 出典の言葉 → 要求 → タスク (開いているか) → 結果"""
+    by_id = {w['id']: w for w in words}
+    led_open = {str(r['id']): r for _, r in _ledger_open(state)}
+    led_done = {str(r.get('id')): r for r in state.get('ledger_done') or [] if isinstance(r, dict)}
+    shown = {t.get('id') for k in OPEN_ITEM_KEYS for t in state.get(k) or [] if isinstance(t, dict)}
+    items = items_by_id(state)
+    tasks = []
+    for t in row['tasks']:
+        kind, _, name = t.partition(':')
+        if kind == 'ledger':
+            r = led_open.get(name) or led_done.get(name) or {}
+            tasks.append({'task': t, 'kind': 'タスク', 'open': name in led_open, 'what': str(r.get('what') or '')[:80],
+                          'closed': (f"{r.get('closed_how') or ''} {r.get('closed_at') or ''}".strip() if name in led_done else '')})
+        elif kind == 'item':
+            tasks.append({'task': t, 'kind': '一覧のチケット', 'open': name in shown, 'what': str((items.get(name) or {}).get('title') or '')[:80], 'closed': ''})
+        elif kind == 'child':
+            tasks.append({'task': t, 'kind': '担当', 'open': None, 'what': name, 'closed': ''})
+        else:
+            f = (pr(name) if pr else None) or {}
+            tasks.append({'task': t, 'kind': 'PR', 'open': f.get('state') not in ('merged', 'closed') if f else None, 'what': name, 'closed': f.get('state') or ''})
+    return {'id': row['id'], 'what': row['what'], 'kind': row['kind'], 'state': row['state'], 'opened_at': row['opened_at'], 'wait': row.get('wait') or '',
+            'words': [{'id': w, 'at': (by_id.get(w) or {}).get('at') or '', 'text': ' '.join(str((by_id.get(w) or {}).get('text') or '').split())[:300]} for w in row['words']],
+            'tasks': tasks, 'result': row.get('result')}
+
+
+# ---- 要求の板: 誰の番かで分けた板と、1 件の木 ----
+LANES = TURNS + ('hold', 'done')
+LANE_TITLES = {**TURN_TITLES, 'hold': '保留', 'done': '済んだ'}
+NO_TURN = '誰の番かと次の手が、まだ書かれていない'
+
+
+def masks():
+    """本人の画面で伏せる名前の型 [(型, 置き換え)]。レイヤーの値 request_masks: [[正規表現, 置き換え], ...] (お客さまの名前など)"""
+    out = []
+    for pair in layers.value('request_masks') or []:
+        try:
+            out.append((re.compile(str(pair[0])), str(pair[1])))
+        except (re.error, IndexError, TypeError):
+            continue
+    return out
+
+
+def masked(obj, rules=None):
+    """文字列を全部、伏せる型で置き換えたコピー"""
+    rules = masks() if rules is None else rules
+    if isinstance(obj, dict):
+        return {k: masked(v, rules) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [masked(v, rules) for v in obj]
+    if isinstance(obj, str):
+        for pat, rep in rules:
+            obj = pat.sub(rep, obj)
+    return obj
+
+
+def ledger_subtree(row, state):
+    """要求のタスクと、その子孫のタスクの id (開いたタスクと閉じたタスク)"""
+    rows = {**{str(r.get('id')): r for r in state.get('ledger_done') or [] if isinstance(r, dict)}, **_rows(state)}
+    kids = {}
+    for i, r in rows.items():
+        if r.get('parent'):
+            kids.setdefault(str(r['parent']), []).append(i)
+    out, todo = [], [t[7:] for t in row['tasks'] if t.startswith('ledger:')]
+    while todo:
+        i = todo.pop(0)
+        if i not in out:
+            out.append(i)
+            todo += kids.get(i, [])
+    return out
+
+
+def card(row, state, live, step_counts, pr=None):
+    """板の 1 行: 題・誰の番か・動かす担当・次の手・開いた時刻・タスクの済み/全部・結果を伝えたか"""
+    t = row.get('turn') or {}
+    if row['state'] == 'open':
+        lane = t.get('who') if t.get('who') in TURNS else 'none'
+        nxt = t.get('next') or NO_TURN
+    else:
+        lane = 'hold' if row['state'] == 'hold' else 'done'
+        nxt = ''
+    ws = workers(row, state)
+    alive = sorted(w for w in ws if w in live)
+    who = t.get('by') or (alive[0] if alive else (sorted(ws)[-1] + ' (終わった)' if ws else '窓口'))
+    tasks = thread(row, state, [], pr)['tasks']
+    done_n = sum(x['open'] is False for x in tasks)
+    all_n = len(tasks)
+    for i in ledger_subtree(row, state):
+        c = step_counts.get(i) or {}
+        all_n += int(c.get('all') or 0)
+        done_n += int(c.get('all') or 0) - int(c.get('open') or 0)
+    res = row.get('result') or {}
+    return {'id': row['id'], 'what': row['what'], 'kind': row['kind'], 'state': row['state'], 'lane': lane, 'who': who, 'next': nxt,
+            'turn_at': t.get('at') or '', 'stale': row['state'] == 'open' and turn_stale(row), 'opened_at': row['opened_at'],
+            'closed_at': (row.get('closed') or {}).get('at') or '', 'result': {'kind': res.get('kind') or '', 'told_at': res.get('told_at') or '',
+                                                                                 'evidence': bool(res.get('evidence'))},
+            'done': done_n, 'all': all_n, 'words': len(row['words'])}
+
+
+def board(data, state, live, step_counts, pr=None):
+    """板の行を誰の番か (LANES) ごとに。開いた列は開いた古い順、済んだ列は結果を伝えていない物を先に新しい順"""
+    cards = [card(r, state, live, step_counts, pr) for r in data['rows']]
+    out = {k: [c for c in cards if c['lane'] == k] for k in LANES}
+    for k in TURNS + ('hold',):
+        out[k].sort(key=lambda c: c['opened_at'])
+    out['done'].sort(key=lambda c: c['closed_at'] or c['opened_at'], reverse=True)
+    out['done'].sort(key=lambda c: bool(c['result']['told_at']))
+    return out
+
+
+def tree(row, state, live, steps, pr=None):
+    """1 件の木: 要求のタスク → 作業の記録の子のタスク → 担当が分けた作業 (steps) → その下の作業。セクションは {kind, id, what, open, note, by, children}"""
+    led_open = _rows(state)
+    led_all = {**{str(r.get('id')): r for r in state.get('ledger_done') or [] if isinstance(r, dict)}, **led_open}
+    led_kids, step_kids = {}, {}
+    for i, r in led_all.items():
+        if r.get('parent'):
+            led_kids.setdefault(str(r['parent']), []).append(i)
+    for x in steps:
+        step_kids.setdefault(str(x.get('parent')), []).append(x)
+
+    def step_node(x):
+        note = ('やめた: ' if x.get('state') == 'dropped' else '') + str(x.get('evidence') or '')
+        return {'kind': '作業', 'id': x['id'], 'what': x.get('what') or '', 'open': x.get('state') == 'open', 'note': note[:160], 'by': x.get('by') or '',
+                'children': [step_node(k) for k in step_kids.get(x['id'], [])]}
+
+    def led_node(i, seen):
+        r = led_all.get(i) or {}
+        mover = r.get('mover') or {}
+        kids = [led_node(c, seen | {i}) for c in led_kids.get(i, []) if c not in seen]
+        note = '' if i in led_open else ' '.join(str(r.get(k) or '') for k in ('closed_how', 'evidence')).strip()[:160]
+        return {'kind': 'タスク', 'id': i, 'what': str(r.get('what') or '')[:160], 'open': i in led_open, 'note': note,
+                'by': mover.get('name') or mover.get('kind') or '', 'children': kids + [step_node(x) for x in step_kids.get(i, [])]}
+
+    stages = {c.get('key'): str(c.get('stage') or '') for c in state.get('children') or [] if isinstance(c, dict)}
+    nodes = []
+    for x in thread(row, state, [], pr)['tasks']:
+        kind, _, name = x['task'].partition(':')
+        if kind == 'ledger':
+            nodes.append(led_node(name, frozenset()))
+        elif kind == 'child':
+            alive = name in live
+            nodes.append({'kind': '担当', 'id': name, 'what': name, 'open': alive, 'note': stages.get(name, '')[:120] if alive else '終わった',
+                          'by': name, 'children': []})
+        else:
+            nodes.append({'kind': 'あなたへの質問' if kind == 'item' else 'PR', 'id': name, 'what': x['what'] or name, 'open': x['open'],
+                          'note': x['closed'], 'by': '', 'children': []})
+    return nodes

@@ -1,0 +1,130 @@
+{
+ "_説明": "実行環境のアダプター Orca の値: CLI・本体の場所・コマンドの書き方・見分ける正規表現・言葉・エージェントのアカウントごとの設定の保存先 (agent_profiles)。キーを読むのはこのアダプターの impl.py だけ (コアはインターフェース runtime.py の関数で読む)",
+ "cli": "orca",
+ "name": "Orca",
+ "session_env": "ORCA_AGENT_SESSION_ID",
+ "cli_env": "ORCA_CLI_COMMAND",
+ "injected_prefixes": [
+  "[Orca: ",
+  "You have ",
+  "Orca restarted",
+  "──── From:",
+  "Continue where you left off"
+ ],
+ "transcript_injected": [
+  "[Orca: ",
+  "Continue where you left off",
+  "You have ",
+  "Orca restarted",
+  "Name this chat",
+  "Generate a short git branch name"
+ ],
+ "worktrees_mark": "/.orca/worktrees/",
+ "words": {
+  "owner_view": "本人の Orca のタブ",
+  "view": "Orca のタブ",
+  "owner_view_short": "本人のタブ",
+  "handed_place": "タブ",
+  "worktree_small": "orca worktree create で小さく 1 つ",
+  "sent_marker": "──── From",
+  "ask_kind": "question",
+  "session_gone": "タブが無い",
+  "opened_unseen": "担当の worktree に開いたタブは本人の目に入らない。",
+  "worktree_list_failed": "orca worktree ps が読めず",
+  "session_place": "タブ",
+  "status_kind": "status",
+  "not_idle_log": "まだ作業中"
+ },
+ "_words_説明": "ask_kind: 担当が窓口へ答えを待つ質問として送るメッセージの種類 (orchestration send --type question)。session_gone: 担当のセッションが閉じているときの言い方。opened_unseen: 担当の worktree に開いたタブが本人に届かない理由。worktree_list_failed・session_place: worktree の一覧が読めないときの注意の文 (「<worktree_list_failed>、<担当> の<session_place>が開いているかを確認せずに送る」)",
+ "commands": {
+  "ask": "orca orchestration send --type question",
+  "status": "orca orchestration send --type status",
+  "reply_to_coord": "orca orchestration send --to run:{run} --type status --subject \"<件名>\" --body-file <本文のファイルの絶対パス>",
+  "send": "orca orchestration send",
+  "reply": "orca orchestration reply --id <id>",
+  "inbox_check": "orca orchestration check --run {run} --json → --ack",
+  "inbox_full": "orca orchestration inbox --json --full",
+  "run_current": "orca orchestration run-current",
+  "run_use": "orca orchestration run-use --id <前の run>",
+  "worktree_ps": "orca worktree ps",
+  "worktree_create": "orca worktree create --prompt",
+  "worktree_activate": "orca worktree activate --worktree {sel}",
+  "set_parent": "orca worktree set --worktree path:{child} --parent-worktree path:{parent}"
+ },
+ "patterns": {
+  "ask_sent": "orchestration\\s+(?:send|ask)\\b[^\\n]*--type[=\\s]+question|orchestration\\s+ask\\b",
+  "send_or_reply": "orchestration\\s+(send|reply)",
+  "handed_to_owner": "Orca の?タブ|タブに(開|用意|出)",
+  "owner_view_checked": "本人の\\s*(Orca\\s*の)?\\s*タブで(開|押)",
+  "mock_shown": "タブに開いて|タブで開いて|タブを開いて",
+  "notice_line": "You have \\d+ orchestration message",
+  "message_id": "msg_[0-9A-Za-z]+",
+  "message_id_issued": "msg_[0-9a-f]{6,}",
+  "message_id_written": "msg_[0-9a-f]{12}",
+  "command_failed": "\\s*error:"
+ },
+ "_patterns_説明": "mock_shown: 画面をタブで開いて見せる話 (見せるのに画像が要るチケットの見分け。コアの既定は「本人の画面に開いて」など)。message_id: inbox のメッセージの id の形。message_id_written: 担当が文に書いた inbox の id (Orca が付ける id は msg_ と 16 進の 12 字。文の中から探すので、広い形だと「msg_id」のような語にも当たる)",
+ "session_handle_prefix": "orca_session_id:",
+ "transcript_injected_anywhere": [
+  "This is a naming-only task",
+  "Name this chat from the user",
+  "Output only the title"
+ ],
+ "_chat_説明": "窓口とのやりとり (口 runtime.chat_prefixes) で数えない文の頭 (chat_ignored: 利用枠の上限が戻った後に Orca が自動で送る続きの依頼と、会話・ブランチの名前を付けさせる依頼) と、本人以外から届いた連絡として返事の区切りにする文の頭 (chat_other: 届けた連絡・inbox の通知・再起動の通知)。どこかに含めば数えない文は transcript_injected_anywhere",
+ "chat_ignored": [
+  "Continue where you left off",
+  "Name this chat",
+  "Generate a short git branch name"
+ ],
+ "chat_other": [
+  "[Orca: ",
+  "──── From",
+  "You have ",
+  "Orca restarted"
+ ],
+ "_not_owner_prefixes_説明": "本人の発言を集めるとき (インターフェース runtime.not_owner_prefixes) に外す、Orca が担当の会話に入れる文の頭: 届けた連絡の罫線・Orca の再起動の通知・利用枠の上限が戻った後に Orca が自動で送る続きの依頼。inbox の通知の行は patterns の notice_line で外す",
+ "not_owner_prefixes": [
+  "[Orca: ",
+  "────",
+  "Orca restart",
+  "Continue where",
+  "Name this chat from the user"
+ ],
+ "_agent_profiles_説明": "homes の {app_support} は、Orca の設定の保存先 (インターフェース machine.app_support_dir(app_support_name)。PC のアダプターが決める) で埋める。PC のアダプターがフォルダを持たなければ、その homes は使わない",
+ "app_support_name": "orca",
+ "agent_profiles": {
+  "claude": {
+   "homes": [
+    "{app_support}/claude-profiles/*/home"
+   ],
+   "id_pattern": "/claude-profiles/([0-9a-f-]{36})"
+  }
+ },
+ "agent_types": [
+  "claude",
+  "codex"
+ ],
+ "_ask_ui_words_説明": "フック coord-no-ask-ui.py の止める文で、担当・監査役の会話を Orca での呼び名 (タブ) にし、担当には送りの種類 (question) だけを書く (_hook.reword)",
+ "ask_ui_words": [
+  [
+   "子の会話に",
+   "子のタブに"
+  ],
+  [
+   "監査役の会話にも",
+   "監査役のタブにも"
+  ],
+  [
+   "会話で本人に質問を出さない",
+   "タブで本人に質問を出さない"
+  ],
+  [
+   "本人がこの会話で",
+   "本人がこのタブで"
+  ],
+  [
+   "下書きにし、orca orchestration send --type question で窓口へ送る。",
+   "下書きにし、question で窓口へ送る。"
+  ]
+ ]
+}

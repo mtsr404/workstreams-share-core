@@ -1,0 +1,17 @@
+# Python と node の作った物
+__pycache__/
+*.pyc
+node_modules/
+.DS_Store
+
+# 窓口が動くと書く実行の跡。雛形 (coord-template) の dashboard/ には画面のファイルだけを置く
+# (窓口は new-coord.sh で別のフォルダに写して動くので、ここに出来たものは試しの跡)
+core/scripts/coord-template/dashboard/thumbs/
+core/scripts/coord-template/dashboard/reports/
+core/scripts/coord-template/dashboard/night/
+core/scripts/coord-template/dashboard/*.json
+core/scripts/coord-template/dashboard/*.jsonl
+core/scripts/coord-template/dashboard/*.log
+core/scripts/coord-template/dashboard/*.pid
+core/scripts/coord-template/dashboard/launch-intent-*
+core/scripts/coord-template/config.json.tmp

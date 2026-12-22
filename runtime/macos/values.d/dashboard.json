@@ -1,0 +1,4 @@
+{
+ "_説明": "dashboard: 画面 (index.html・stats.html・doc.html) の書体の並び (font_stack。server.py の /theme.css が渡す)。macOS の日本語の書体を先に",
+ "font_stack": "-apple-system, BlinkMacSystemFont, \"Hiragino Sans\", \"Noto Sans JP\", sans-serif"
+}

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>効果検証中</title>
+<!-- スキルに足して効き目を測っているチェック・フック・判定 (試し) の一覧。/api/trials (coord_trials.page) を読む。
+     期限ごとに見出しでまとめ、1 件ずつ題・数・期限を先に見せ、長い文は開いて読む。一覧とは別のページで、小さい画面の幅でも崩れないようにする -->
+<link rel="stylesheet" href="theme.css">
+<style>
+  :root {
+    --green:#007C57; --green-weak:#E6F2EE; --blue:#2F6FDB; --blue-weak:#EAF1FC;
+    --ink:#1A2027; --sub:#5F6B76; --faint:#8A949D; --line:#E3E7EA; --grid:#EEF1F3; --bg:#F5F6F7; --card:#fff;
+    --warn:#B54708; --warn-weak:#FEF3EB;
+  }
+  * { box-sizing:border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; font:14px/1.6 var(--font, system-ui, sans-serif); color:var(--ink); background:var(--bg); }
+  .v, .n b { font-variant-numeric:tabular-nums; }
+  header { background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:2; }
+  .bar { max-width:980px; margin:0 auto; padding:12px 24px; display:flex; align-items:center; gap:8px 16px; flex-wrap:wrap; }
+  .bar h1 { font-size:16px; margin:0; white-space:nowrap; }
+  .bar .meta { color:var(--faint); font-size:12px; white-space:nowrap; }
+  .bar a { font-size:13px; color:var(--green); text-decoration:none; white-space:nowrap; }
+  .bar a:hover { text-decoration:underline; }
+  main { max-width:980px; margin:0 auto; padding:20px 24px 64px; display:grid; gap:20px; }
+  .lead { margin:0; color:var(--sub); font-size:13px; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 16px; min-width:0; font:inherit; color:inherit; text-align:left; cursor:pointer; }
+  .kpi:hover { border-color:var(--faint); }
+  .kpi.on { outline:2px solid var(--ink); outline-offset:-2px; }
+  .kpi .hint { color:var(--faint); font-size:11px; }
+  .kpi .l { color:var(--sub); font-size:12px; }
+  .kpi .v { font-size:26px; font-weight:700; line-height:1.25; margin-top:2px; }
+  .kpi .v small { font-size:13px; font-weight:600; color:var(--sub); margin-left:3px; }
+  .kpi.soon .v { color:var(--blue); }
+  .kpi.over { border-color:#F2C5A5; background:var(--warn-weak); }
+  .kpi.over .v { color:var(--warn); }
+  .kpi.calm .v { color:var(--faint); }
+  h2 { font-size:15px; margin:0 0 10px; display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+  h2 .left { font-size:12px; font-weight:600; color:var(--sub); }
+  h2 .left.soon { color:var(--blue); }
+  h2 .left.past { color:var(--warn); }
+  .group { display:grid; gap:10px; }
+  .trial { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; min-width:0; }
+  .trial.over { border-color:#F2C5A5; }
+  .trial .top { display:flex; align-items:flex-start; justify-content:space-between; gap:6px 12px; flex-wrap:wrap; }
+  .trial h3 { font-size:15px; margin:0; line-height:1.45; min-width:0; overflow-wrap:anywhere; }
+  .chip { font-size:11px; font-weight:600; border-radius:999px; padding:1px 9px; white-space:nowrap; background:var(--grid); color:var(--sub); }
+  .chip.adopted { background:var(--green-weak); color:var(--green); }
+  .nums { display:flex; flex-wrap:wrap; gap:4px 18px; margin:10px 0 0; }
+  .n { font-size:12px; color:var(--sub); white-space:nowrap; }
+  .n b { font-size:18px; color:var(--ink); margin-right:3px; }
+  .n.hit b { color:var(--warn); }
+  .n.zero b { color:var(--faint); }
+  .who { margin:6px 0 0; font-size:12px; color:var(--sub); }
+  .who b { color:var(--ink); font-weight:600; }
+  .alert { margin:10px 0 0; padding:6px 10px; border-radius:6px; background:var(--warn-weak); color:var(--warn); font-size:13px; font-weight:600; }
+  .silent { margin:10px 0 0; color:var(--faint); font-size:12px; }
+  details { margin-top:10px; border-top:1px solid var(--grid); padding-top:8px; }
+  summary { cursor:pointer; font-size:13px; color:var(--green); font-weight:600; list-style:none; }
+  summary::-webkit-details-marker { display:none; }
+  summary::before { content:'＋ '; }
+  details[open] summary::before { content:'－ '; }
+  dl { margin:8px 0 0; display:grid; gap:8px; }
+  dt { font-size:12px; font-weight:700; color:var(--sub); }
+  dd { margin:2px 0 0; font-size:13px; overflow-wrap:anywhere; }
+  ol.samples { margin:2px 0 0; padding-left:20px; font-size:12px; color:var(--sub); }
+  ol.samples li { overflow-wrap:anywhere; }
+  .empty { color:var(--faint); margin:0; }
+  @media (max-width:600px) {
+    .bar, main { padding-left:16px; padding-right:16px; }
+    .kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+    .trial { padding:12px 14px; }
+  }
+</style>
+</head>
+<body>
+<header><div class="bar"><a href="./">← 一覧へ</a><h1>効果検証中</h1><span class="meta" id="meta"></span></div></header>
+<main>
+  <p class="lead">スキルに入れて、期限まで効果を検証している検査・フック・判定の一覧。期限の日に、本採用・延長・外すのどれにするかのチケットが一覧に出ます。数は入れた日から今日まで。</p>
+  <div class="kpis" id="kpis"></div>
+  <div id="groups"></div>
+</main>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (k, v) => v == null ? '-' : k === 'override_rate' ? `${Math.round(v * 100)}%` : k === 'ms_p95' ? `${(v / 1000).toFixed(v < 10000 ? 2 : 0)} 秒` : Number(v).toLocaleString('ja-JP');
+const md = d => { const m = String(d || '').match(/^\d{4}-(\d{2})-(\d{2})/); return m ? `${+m[1]}/${+m[2]}` : esc(d); };
+function leftText(n) {
+  if (n == null) return ['', ''];
+  if (n < 0) return [`期限を ${-n} 日過ぎた・答え待ち`, 'past'];
+  if (n === 0) return ['今日が期限', 'soon'];
+  return [`あと ${n} 日`, n <= 7 ? 'soon' : ''];
+}
+function nums(t) {
+  const s = t.summary || {};
+  const cell = (v, label, hit) => `<span class="n${hit ? ' hit' : ''}${!v ? ' zero' : ''}"><b>${v ?? '-'}</b>${label}</span>`;
+  const out = [cell(s.runs, '回動いた'), cell(s.blocks, '回 AI の操作を止めた', s.blocks > 0), cell(s.warns, '回 止めずに注意した'), cell(s.passes, '回 止めた後に AI が理由を書いて通した')];
+  if (t.kind === 'llm' || s.tokens) out.push(cell(fmt('tokens_per_day', s.tokens_per_day), 'トークン/日'));
+  return `<div class="nums">${out.join('')}</div>`;
+}
+function card(t, words, kinds) {
+  const over = t.over || [];
+  const s = t.summary || {};
+  const rows = [['何を測るか', t.effect], ['どう決めるか', t.decide], ['頼んだ言葉', t.asked_by], ['外し方', t.remove]];
+  const harms = Object.entries(t.harms || {}).map(([k, v]) => `${words[k] || k} ${fmt(k, v)} まで`).join('・');
+  if (harms) rows.push(['許容の上限', harms]);
+  const samples = (t.samples || []).filter(Boolean);
+  return `<article class="trial${FILTERS.over(t) ? ' over' : ''}">
+    <div class="top"><h3>${esc(t.label)}</h3><span class="chip${t.status === 'adopted' ? ' adopted' : ''}">${t.status === 'adopted' ? '本採用' : esc(kinds[t.kind] || t.kind)}</span></div>
+    <p class="who">決める人: <b>${esc(who(t.decider))}</b>${t.status === 'trial' && t.days_left != null && t.days_left < 0 ? '・期限を過ぎて答え待ち' : ''}</p>
+    ${nums(t)}
+    ${t.decider_closed ? `<p class="alert">決める担当 ${esc(who(t.decider))} はもう閉じている。期限の日に誰もチケットを出さない</p>` : ''}
+    ${over.length ? `<p class="alert">上限を超えた: ${over.map(o => `${esc(words[o.key] || o.key)} ${fmt(o.key, o.value)} (上限 ${fmt(o.key, o.limit)})`).join('、')}</p>` : ''}
+    ${t.kind !== 'external' && !s.runs ? '<p class="silent">足してから 1 回も動いていない</p>' : ''}
+    ${(t.errors || []).length ? `<p class="alert">欄の誤り: ${t.errors.map(esc).join(' / ')}</p>` : ''}
+    <details><summary>何を測り、どう決めるか${samples.length ? `・止めた例 ${samples.length} 件` : ''}</summary>
+      <dl>${rows.filter(r => r[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}
+      <div><dt>入れた日</dt><dd>${md(t.added)}</dd></div>
+      ${samples.length ? `<div><dt>止めた・注意した例 (新しいもの)</dt><dd><ol class="samples">${samples.map(x => `<li>${esc(x)}</li>`).join('')}</ol></dd></div>` : ''}</dl>
+    </details>
+  </article>`;
+}
+const FILTERS = {
+  all: t => true,
+  soon: t => t.status === 'trial' && t.days_left != null && t.days_left <= 7,
+  over: t => (t.over || []).length > 0 || t.decider_closed || (t.status === 'trial' && t.days_left != null && t.days_left < 0),
+  silent: t => t.kind !== 'external' && !(t.summary || {}).runs,
+};
+let DATA = null, FILTER = 'all', NAMES = {};
+const who = d => NAMES[d] ? `${NAMES[d]} の担当` : d;
+async function load() {
+  let p;
+  try { p = await (await fetch('/api/trials', {cache: 'no-store'})).json(); }
+  catch (e) { document.getElementById('groups').innerHTML = '<p class="empty">読めなかった。窓口のダッシュボードが動いているかを確認してください。</p>'; return; }
+  DATA = p;
+  document.getElementById('meta').textContent = `${md(p.today)} 時点・期限の近い順`;
+  draw();
+  // 決める担当は worktree の名前でなく、窓口の担当の一覧の題で出す (読めたら描き直す。読めなければ名前のまま)
+  try { const st = (await (await fetch('/api/state', {cache: 'no-store'})).json()).state || {}; NAMES = Object.fromEntries((st.children || []).map(c => [c.key, c.title])); draw(); } catch (e) {}
+}
+function draw() {
+  const p = DATA, all = p.trials || [];
+  const words = {...(p.harm_words || {}), ms_p95: '時間 (95% の回がこの長さ以内)'}, kinds = p.kinds || {};  // 時間は秒で書くので、ms の言葉を替える
+  const count = f => all.filter(FILTERS[f]).length;
+  const live = all.filter(t => t.status === 'trial').length, soon = count('soon'), over = count('over'), silent = count('silent');
+  document.getElementById('kpis').innerHTML = [
+    ['all', '効果検証中', live, ''], ['soon', '7 日以内に期限', soon, soon ? 'soon' : 'calm'],
+    ['over', '上限超え・期限切れ', over, over ? 'over' : 'calm', '上限は時間・止めすぎ・費用'], ['silent', '1 回も動いていない', silent, silent ? '' : 'calm'],
+  ].map(([f, l, v, c, sub]) => `<button type="button" class="kpi ${c}${FILTER === f ? ' on' : ''}" data-filter="${f}"><div class="l">${l}</div>${sub ? `<div class="hint">${sub}</div>` : ''}<div class="v">${v}<small>件</small></div>${f !== 'all' && v ? `<div class="hint">${FILTER === f ? '押すと全部に戻す' : '押すと絞り込む'}</div>` : ''}</button>`).join('');
+  const list = all.filter(FILTERS[FILTER]);
+  if (!list.length) { document.getElementById('groups').innerHTML = `<p class="empty">${all.length ? '当てはまるものはありません。' : '効果検証中のものはありません。'}</p>`; return; }
+  const groups = [];
+  for (const t of list) {
+    const key = t.status === 'adopted' ? 'adopted' : t.until;
+    let g = groups.find(x => x.key === key);
+    if (!g) groups.push(g = {key, items: [], t});
+    g.items.push(t);
+  }
+  document.getElementById('groups').innerHTML = groups.map(g => {
+    const [left, cls] = g.key === 'adopted' ? ['', ''] : leftText(g.t.days_left);
+    const title = g.key === 'adopted' ? '本採用にしたもの' : `${md(g.key)} が期限`;
+    return `<section><h2>${title} <span class="left ${cls}">${left ? esc(left) + '・' : ''}${g.items.length} 件</span></h2>
+      <div class="group">${g.items.map(t => card(t, words, kinds)).join('')}</div></section>`;
+  }).join('');
+}
+document.getElementById('kpis').addEventListener('click', e => {
+  const b = e.target.closest('[data-filter]');
+  if (!b || !DATA) return;
+  FILTER = FILTER === b.dataset.filter ? 'all' : b.dataset.filter;
+  draw();
+});
+load();
+</script>
+</body>
+</html>

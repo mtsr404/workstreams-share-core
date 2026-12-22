@@ -1,0 +1,14 @@
+{
+ "_説明": "コードホスト GitHub の語: コアに出てはいけない名前とコマンド。組み立てたフォルダのコアのテスト (scripts/tests/test_layer_check.py) が layers/codehost/lexicon.json を集めて layer_check.py に渡す",
+ "names": [
+  "github",
+  "gh"
+ ],
+ "patterns": [
+  "\\bgh\\s+(pr|run|repo|issue|api)\\b",
+  "/pull/\\\\?\\("
+ ],
+ "_test_ok": [
+  "*"
+ ]
+}

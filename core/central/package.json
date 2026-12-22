@@ -1,0 +1,25 @@
+{
+  "name": "workstreams-ledger-central",
+  "version": "0.0.0",
+  "private": true,
+  "description": "中央の記録: タスクを消させず、証拠の無い閉じ方を受け付けず、放置されているタスクを数える常駐のプログラム",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "./scripts/check",
+    "format": "biome check --write .",
+    "lint": "biome check .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2"
+  },
+  "bin": {
+    "ws": "bin/ws"
+  }
+}

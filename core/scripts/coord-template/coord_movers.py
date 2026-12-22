@@ -1,0 +1,246 @@
+"""タスクの「動かす人」(mover)。抜けを後で探すのでなく、作業が生まれる・手を離れる瞬間に窓口のスクリプトが渡す・止める。
+
+タスクの待つ相手を自由文で書くと、渡したか・相手が動いているかをスクリプトが知らず、抜けが繰り返し起きる。
+そこでタスクは必ず動かす人を 1 つ持ち、次のようにスクリプトが扱う。
+  child:<担当>   タスクを持たせた時点で自動で担当へ送る。見直しの時刻が来たら窓口を通さず担当へ送り直す。タスクを持つ担当は閉じられない。
+                 見直しの時刻を過ぎたタスクを持つ担当は止まれない (止まる前の検査)
+  owner:<チケット>   本人の一覧のチケットに載っている。チケットが一覧に無ければ持たせられない。答えが来たら窓口へ戻る
+  coord          窓口が決める。見直しは 24 時間以内
+  event:<出来事> / person:<人>   外を待つ。見直しは 14 日以内
+"""
+import re
+import time
+
+import layers
+
+KINDS = ('child', 'owner', 'coord', 'event', 'person')
+COORD_MAX_S = 24 * 3600
+OUTSIDE_MAX_S = 14 * 86400
+CHILD_DEFAULT_S = 24 * 3600
+REMIND_LIMIT = 2  # 担当へ 2 回送り直しても動かなければ窓口へ上げる
+ROW_MARK = '[タスク {}]'
+_MD_HM = slice(5, 16)  # 'YYYY-MM-DD HH:MM' の月日と時分
+
+
+def parse(spec):
+    """'child:api-fix' → {'kind': 'child', 'name': 'api-fix'}。形が違えばエラーの文"""
+    spec = str(spec or '').strip()
+    kind, _, name = spec.partition(':')
+    if kind not in KINDS:
+        return None, f'--to は {" / ".join(k + (":<名前>" if k != "coord" else "") for k in KINDS)} のどれか (受けた: {spec or "空"})'
+    if kind != 'coord' and not name.strip():
+        return None, f'--to {kind}:<名前> の名前が無い'
+    return {'kind': kind, **({'name': name.strip()} if kind != 'coord' else {})}, None
+
+
+def _s(text):
+    return time.mktime(time.strptime(str(text)[:16], '%Y-%m-%d %H:%M'))
+
+
+def _fmt(sec):
+    return time.strftime('%Y-%m-%d %H:%M', time.localtime(sec))
+
+
+def self_limit(name):
+    """待つ出来事の名前が、AI の側の都合 (レイヤーの値 self_limit_wait_words の正規表現。利用枠の類) か。値が無ければ見ない"""
+    pat = layers.value('self_limit_wait_words')
+    try:
+        return bool(pat and re.search(str(pat), str(name or ''), re.I))
+    except re.error:
+        return False
+
+
+def errors(mover, state, children, revisit, now_s):
+    """持たせられない理由。children は config の今いる担当"""
+    kind, name = mover['kind'], mover.get('name')
+    if kind == 'child' and name not in (children or {}):
+        return [f'担当 {name} は今いない (config の children に無い)。閉じた担当には持たせない']
+    if kind == 'owner':
+        items = {t.get('id') for k in ('todo', 'todo_waiting', 'todo_drafts') for t in state.get(k) or []}
+        if name not in items:
+            return [f'本人の一覧・待ち・下書きにチケット {name} が無い。本人を待つタスクは、質問を一覧のチケットにしてからその id で持たせる (一覧に無い「本人待ち」は誰も動かさない)']
+    if kind in ('event', 'person') and self_limit(name):
+        return [f'「{name}」は外の出来事でない (AI の側の都合)。それを待つ形でタスクを先へ送らない' + layers.note('coord_movers_errors_self_limit')]
+    if revisit:
+        left = _s(revisit) - now_s
+        if kind == 'coord' and left > COORD_MAX_S:
+            return ['窓口が持つタスクの見直しは 24 時間以内にする' + layers.note('coord_movers_errors', ' (窓口が決めると書いたまま決めずに残るタスクを作らない)')]
+        if kind in ('event', 'person') and left > OUTSIDE_MAX_S:
+            return ['外を待つタスクの見直しは 14 日以内にする']
+    elif kind in ('event', 'person'):
+        return ['外を待つタスクは --revisit (待つ相手の状態を見る時刻) が要る']
+    return []
+
+
+def default_revisit(mover, now_s):
+    if not mover:
+        return None
+    if mover['kind'] == 'child':
+        return _fmt(now_s + CHILD_DEFAULT_S)
+    if mover['kind'] == 'coord':
+        return _fmt(now_s + 4 * 3600)
+    return None
+
+
+def label(mover):
+    if not mover:
+        return '動かす人なし'
+    return mover['kind'] + (f":{mover['name']}" if mover.get('name') else '')
+
+
+def hand_text(rows, child, reminded=False):
+    import runtime
+    from coord_common import spaced
+    from coord_item_checks import ORIGIN_HEAD  # 出所の書き方は、質問の止めるチェック (origin_missing_errors) と同じ形
+    ask = spaced(runtime.word('ask_kind'))  # 担当が窓口へ答えを待つ質問として送るメッセージの種類 (実行環境の言葉)
+    lines = [f'タスクを {len(rows)} 件あなたに持たせた (窓口が決めた。タスクの id で窓口へ返す)。' if not reminded else
+             f'あなたが持っているタスクの見直しの時刻が来た ({len(rows)} 件)。進みを返す。']
+    for r in rows:
+        lines.append(f"- {ROW_MARK.format(r['id'])} {str(r.get('what') or '')[:160]}" + (f" / 要るもの: {str(r.get('needs'))[:100]}" if r.get('needs') else ''))
+    lines.append('全文 (切れていない内容・元の 1 通の本文・その id を書いた commit) は coord-report task <タスクの id> で読む (読むだけ)。')
+    lines.append(f'このタスクを本人に聞くチケットにするときは、説明の冒頭に{ORIGIN_HEAD}を書く (タスクの id は本人に要らないので本文に書かない) '
+                 f"(古いタスクは本人には文脈の無い話に見える{layers.note('hand_text')})。")
+    lines.append('受けたら今の作業の後に並べ、カードの next にタスクの id を書く。済んだら coord-report で「<タスクの id> 済み: <何で済んだか>」。'
+                 f'引き受けられない・別の担当のもの・本人の答えが要るなら、タスクの id を書いて{ask}で窓口へ返す。'
+                 '見直しの時刻を過ぎたタスクを持ったままでは止まれない (止まる前の検査)')
+    return '\n'.join(lines)
+
+
+def open_rows(state):
+    return [(sec, r) for sec, rows in (state.get('ledger') or {}).items() for r in (rows if isinstance(rows, list) else []) if isinstance(r, dict)]
+
+
+def rows_of_child(state, child):
+    return [r for _, r in open_rows(state) if (r.get('mover') or {}).get('kind') == 'child' and r['mover'].get('name') == child]
+
+
+def overdue(rows, now_s):
+    return [r for r in rows if r.get('revisit_at') and _s(r['revisit_at']) <= now_s]
+
+
+def sections_without_mover():
+    """動かす人が無くてよい作業の記録の区分。保留 (本人の言葉が進める人) と、レイヤーの値 ledger_sections_without_mover
+    (例: 組織のほかの人が持つ作業の区分)。使う時に読む"""
+    return ('on_hold',) + tuple(layers.value('ledger_sections_without_mover') or ())
+
+
+def missing(state, skip=None):
+    """動かす人の無い開いたタスク (sections_without_mover() の区分は除く)"""
+    skip = sections_without_mover() if skip is None else skip
+    return [(sec, r) for sec, r in open_rows(state) if sec not in skip and not r.get('mover')]
+
+
+def unblock(state, item_id, now_s):
+    """本人の答えが item_id に届いたとき、その答えを待っていた行から待ちを外す。
+    外したタスクを返す: [(タスク, 送る担当 or None)]。進める人が owner:<item_id> なら窓口へ戻す (答えを読んで次を決める)"""
+    out = []
+    pat = re.compile(r'(^|[\s(（:])' + re.escape(item_id) + r'($|[\s)）])')
+    for _, r in open_rows(state):
+        deps = r.get('blocked_by') or []
+        keep = [d for d in deps if not pat.search(str(d.get('on') or ''))]
+        mover = r.get('mover') or {}
+        owner_wait = mover.get('kind') == 'owner' and mover.get('name') == item_id
+        if len(keep) == len(deps) and not owner_wait:
+            continue
+        if len(keep) != len(deps):
+            if keep:
+                r['blocked_by'] = keep
+            else:
+                r.pop('blocked_by', None)
+        if owner_wait:
+            r['mover'] = {'kind': 'coord', 'from_owner_item': item_id}
+        r['revisit_at'] = _fmt(now_s)
+        r['status'] = f"{_fmt(now_s)[5:]} 窓口の{layers.scripts_word()}: 待っていた本人の答え ({item_id}) が届いた。" + str(r.get('status') or '')[:300]
+        out.append((r, mover.get('name') if mover.get('kind') == 'child' else None))
+    return out
+
+
+def child_said(child, dash):
+    """担当が窓口へ返した文 [(時刻, 文)]: 報告 (dashboard/reports/<担当>.jsonl) と、受付の記録の担当の質問・通知"""
+    import json
+    import os
+    out = []
+    try:
+        with open(os.path.join(dash, 'reports', f'{child}.jsonl'), encoding='utf-8') as f:
+            out += [(str(r.get('at') or ''), str(r.get('text') or '')) for r in map(json.loads, filter(str.strip, f))]
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(os.path.join(dash, 'events.jsonl'), encoding='utf-8') as f:
+            for line in f:
+                if child not in line:
+                    continue
+                e = json.loads(line)
+                if e.get('child') == child and e.get('kind') in ('child_ask', 'child_flag'):
+                    out.append((str(e.get('at') or ''), f"{e.get('subject') or ''}\n{e.get('body') or ''}"))
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def answered(row, said):
+    """持たせた後に、担当がタスクの id を書いて返したか"""
+    since = str((row.get('mover') or {}).get('handed_at') or (row.get('mover') or {}).get('at') or '')[:16]
+    return any(row['id'] in text and at[:16] >= since for at, text in said)
+
+
+def said_done(row, said):
+    since = str((row.get('mover') or {}).get('handed_at') or '')[:16]
+    return any(re.search(re.escape(row['id']) + r'\S{0,4}\s*済', text) and at[:16] >= since for at, text in said)
+
+
+def waiting_on_child(state, child, now_s, said):
+    """見直しの時刻を過ぎ、持たせた後に担当が返していないタスク"""
+    return [r for r in overdue(rows_of_child(state, child), now_s) if not answered(r, said)]
+
+
+ROW_HEAD = re.compile(r'^\s*(?:\[(?:タスク|台帳の行)\s*)?([A-Za-z][\w.-]{2,80})\]?[\s:：]')
+
+
+def absorb_row_reports(state, reports, seen):
+    """担当が自分の持つタスクの id で始めた進みの報告を、そのタスクの状態に転記して読んだ扱いにする。
+    古い順に見て、タスクの報告が続く間だけ取り込み、ほかの報告に当たったらそこで止める (窓口が読む分として残す)。
+    返す: (転記した [(担当, タスクの id)], 新しい既読の位置)。タスクの進みの報告で窓口の未読が埋まらないようにする"""
+    done, new_seen = [], dict(seen)
+    rows = {}
+    for _, r in open_rows(state):
+        m = r.get('mover') or {}
+        if m.get('kind') == 'child':
+            rows.setdefault(m.get('name'), {})[r['id']] = r
+    for child, items in reports.items():
+        pos = seen.get(child, 0)
+        held = rows.get(child) or {}
+        for rep in items[pos:]:
+            m = ROW_HEAD.match(str(rep.get('text') or ''))
+            row = held.get(m.group(1)) if m else None
+            if not row:
+                break
+            text = ' '.join(str(rep.get('text') or '').split())
+            row['status'] = f"{str(rep.get('at'))[_MD_HM]} {child}: {text[:400]}"
+            row.setdefault('mover', {})['reported_at'] = rep.get('at')
+            done.append((child, row['id']))
+            pos += 1
+        new_seen[child] = pos
+    return done, new_seen
+
+
+GONE_HAND_S = 30 * 60  # セッションが無くなってからこれだけたったら、持ち物を窓口へ移す (起動し直しの間は移さない)
+
+
+def hand_to_coord(state_path, child, why, now_s=None):
+    """進める人が消えた担当の作業の記録のタスクを窓口へ移し、移したタスクの id を返す。
+    担当の worktree が閉じる処理 (child archive のタスクの引き継ぎ) を通らずに消えると、その担当宛ての依頼・通知・点検がどこにも届かなくなる"""
+    from coord_common import file_lock, read_json, write_json_atomic
+    now_s = now_s or time.time()
+    mover = {'kind': 'coord', 'at': time.strftime('%Y-%m-%d %H:%M', time.localtime(now_s)), 'handed_from': child, 'why': why}
+    ids = []
+    with file_lock(state_path):
+        state = read_json(state_path, None)
+        if isinstance(state, dict):
+            for r in rows_of_child(state, child):
+                r['mover'] = dict(mover)
+                r['revisit_at'] = default_revisit(mover, now_s) or r.get('revisit_at')
+                ids.append(r['id'])
+            if ids:
+                write_json_atomic(state_path, state)
+    return ids

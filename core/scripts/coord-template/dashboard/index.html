@@ -1,0 +1,1620 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>窓口</title>
+<link rel="stylesheet" href="theme.css"><!-- 画面の既定の書体などをレイヤーの値で替える (server.py の /theme.css。無ければ下の既定) -->
+<style>
+  :root { --green:#007C57; --green-weak:#E6F2EE; --ink:#1F2933; --sub:#5B6770; --line:#DCE1E5; --bg:#F2F3F5; --plate:0 0 0 1px rgba(0,0,0,.035), 0 1px 2px rgba(0,0,0,.04), 0 12px 30px -12px rgba(40,40,60,.2); --warn:#B54708; --warn-weak:#FEF0E6; --red:#B42318; --red-weak:#FDECEA; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.55 var(--font, system-ui, sans-serif); -webkit-font-smoothing:antialiased; color:var(--ink); background:var(--bg); }
+  html { scroll-padding-top:64px; }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:12px 24px; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; position:sticky; top:0; z-index:1; }
+  header h1 { font-size:16px; margin:0; white-space:nowrap; }
+  header .meta { color:var(--sub); font-size:12px; }
+  header .stats-link { margin-left:auto; font-size:13px; color:var(--green); white-space:nowrap; }
+  header .stats-link + .stats-link { margin-left:0; }  /* 2 つ目のリンク (効果検証中) は統計の隣に並べる */
+  /* コンテナのメモリはヘッダーにいつも出す。高いときは色だけ変える (出したり引っ込めたりしない) */
+  header .mem { color:var(--sub); font-size:13px; white-space:nowrap; }
+  header .mem.high { color:var(--red); font-weight:600; }
+  /* 放置されているタスクの数 (sync_live が毎分 state.ledger_neglect に書く) */
+  .neglect { margin:0 0 12px; padding:6px 12px; border-radius:6px; font-size:14px; background:#fff; border:1px solid var(--line); color:var(--ink); }
+  #neglect-band .band-sub { font-size: .85em; color: var(--sub); margin: 4px 0; }
+  .neglect > details > summary { font-size:14px; }
+  .neglect b.ok { color:var(--green); } .neglect b.bad { color:var(--red); }
+  .neglect .ng .who { color:var(--sub); }
+  .neglect b { font-variant-numeric:tabular-nums; }
+  .neglect small { display:block; color:var(--sub); font-size:12px; overflow-wrap:anywhere; margin-top:6px; }
+  .neglect details { margin-top:6px; color:var(--text, inherit); }
+  .neglect summary { cursor:pointer; font-size:13px; }
+  .neglect .ng { margin:6px 0 0; font-size:13px; }
+  .neglect .ng ul { margin:2px 0 0; padding-left:18px; }
+  .neglect .ng li { margin:2px 0; overflow-wrap:anywhere; }
+  .neglect .ng li span { color:var(--sub); font-size:12px; margin-left:4px; }
+  .busy { display:grid; grid-template-columns:minmax(0, 1fr); gap:4px; }
+  /* 混み具合は一覧の一番下に置く。何件待ちで最初に見える所を取らない */
+  #main-todo > #busy { order:1; }
+  .busy h2 { margin:0; flex-wrap:wrap; }
+  .busy h2 .upd { margin-left:auto; font-size:12px; font-weight:400; color:var(--sub); }
+  .busy h2 .upd.stale { color:var(--warn); font-weight:600; }
+  .busy .hero { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 20px; margin-bottom:4px; }
+  .busy .big { font-size:28px; line-height:1.1; font-weight:700; font-variant-numeric:tabular-nums; }
+  .busy .big small { font-size:13px; font-weight:600; color:var(--sub); margin-left:4px; }
+  .busy .sub { display:flex; flex-wrap:wrap; gap:2px 16px; font-size:13px; color:var(--sub); font-variant-numeric:tabular-nums; }
+  .busy .sub b { color:var(--ink); font-weight:600; margin-left:4px; }
+  .busy .plot { position:relative; min-width:0; }
+  .busy svg { display:block; overflow:hidden; touch-action:pan-y; }
+  .busy svg text { font-size:11px; fill:var(--sub); font-variant-numeric:tabular-nums; }
+  .busy .tip { position:absolute; top:0; pointer-events:none; background:var(--ink); color:#fff; font-size:12px; border-radius:6px; padding:6px 8px; white-space:nowrap; transform:translateX(-50%); }
+  .busy .tip[hidden] { display:none; }
+  .busy .stuck { background:var(--red-weak); color:var(--red); border-radius:6px; padding:8px 12px; font-size:13px; margin-top:8px; }
+  .busy .stuck b::before { content:'!'; display:inline-flex; width:16px; height:16px; border-radius:8px; background:var(--red); color:#fff; font-size:11px; align-items:center; justify-content:center; margin-right:6px; }
+  .busy .stuck ul { margin:4px 0 0; padding-left:20px; }
+  /* 狭い画面: 見出しの名前を折らず、更新の時刻は下の行へ */
+  @media (max-width:700px) { header { padding:10px 16px; gap:4px 12px; } header .meta { order:3; width:100%; } main { padding:16px 16px 48px; } }
+  @media (max-width:700px) { .busy .sub { display:grid; grid-template-columns:auto auto; width:100%; } .busy .sub span { display:contents; } .busy .sub b { text-align:right; } }
+  /* 列は内容の最小幅で広げない (長い URL や表で、狭い画面の一覧が横にはみ出していた) */
+  main { max-width:1180px; margin:0 auto; padding:20px 24px 60px; display:grid; grid-template-columns:minmax(0, 1fr); gap:20px; }
+  section { background:#fff; border:0; border-radius:20px; box-shadow:var(--plate); padding:18px 24px; }  /* 角の丸い板と柔らかい影 (狭い画面では板を外し、カードだけを板にする) */
+  section h2 { font-size:15px; margin:0 0 12px; display:flex; align-items:center; gap:8px; }
+  .count { font-size:12px; font-weight:600; background:var(--green); color:#fff; border-radius:10px; padding:0 8px; }
+  .count.zero { background:var(--line); color:var(--sub); }
+  .count.lowered-count { background:var(--line); color:var(--sub); font-weight:500; }
+  summary { cursor:pointer; font-size:15px; }
+  .hint { color:var(--sub); font-size:13px; margin:-4px 0 12px; }
+  ol.todo { list-style:none; margin:0; padding:0; counter-reset:t; }  /* 左に余白を足さない (カードの左端は main の余白 24px のまま) */
+  /* チケットは 1 枚ずつ離れたカード (枠・影・間)。カードの間を線 1 本にしてつなげない。
+     枠を二重にしないため、一覧を包むパネル (section.todo-panel) の枠と地は外す */
+  section.todo-panel { background:transparent; border:0; border-radius:0; box-shadow:none; padding:0; }  /* 板の影 (--plate) と丸みも外す。残すと透明な囲みの周りに線が出る */
+  section.todo-panel > h2 { margin:0 0 12px 2px; }
+  ol.todo > li { counter-increment:t; background:#fff; border:1px solid var(--line); border-radius:14px; box-shadow:0 1px 2px rgba(0,0,0,.04), 0 6px 16px -10px rgba(40,40,60,.18); padding:16px 18px; margin:0 0 14px; position:relative; }
+  ol.todo > li:last-child { margin-bottom:0; }
+  /* 並び順 (上にチケットが足されると変わる) は、今ある main の左の余白 (24px) の中、カードの外に控えめに出す。余白は足さない。
+     チケットの持つ情報 (タスクの id) と混ざって見えないように。余白の狭い画面 (700px 以下) は下でカードの頭の行に入れる */
+  ol.todo > li::before { content:counter(t); position:absolute; left:-22px; top:18px; width:18px; text-align:right; color:#9AA3AB; font-size:12px; font-weight:500; font-variant-numeric:tabular-nums; }
+  @media (max-width:700px) { ol.todo > li::before { position:static; float:left; width:auto; margin:0 8px 0 0; line-height:24px; } }  /* main の余白が 16px 以下で外に置けないので、頭の行の先頭に入れる (余白は足さない) */
+  .todo .task-id { display:inline-block; white-space:nowrap; font-size:12px; font-weight:700; color:var(--green); background:var(--green-weak); border-radius:6px; padding:1px 8px; margin:0 8px 4px 0; vertical-align:middle; line-height:20px; font-variant-numeric:tabular-nums; }  /* チケットが結ぶタスクの id (作り直しても変わらない) */
+  .todo .reply { background:#eef6f1; border-left:3px solid #0b7a55; border-radius:4px; padding:10px 12px; margin:8px 0; }
+  .todo .reply .asked { color:var(--sub); font-size:13px; margin-bottom:6px; white-space:pre-wrap; }
+  ol.todo > li.sent::before { color:#B7BDC3; }
+  /* 空のときの「いまはありません。」には番号も枠も付けない (空なのに 1 と出さない) */
+  ol.todo > li.empty { counter-increment:none; border:0; background:transparent; box-shadow:none; padding:4px 0; margin:0; }
+  ol.todo > li.empty::before { content:none; }
+  ol.todo { overflow-anchor:none; }
+  /* 高・中・低は頭の行に入れ、押せる大きさ (24px 四方) の下限まで縮める (別の行にすると題が下に押される) */
+  .todo .prio { display:inline-flex; align-items:center; gap:2px; padding:0 1px; background:#EEF0F3; border-radius:999px; margin:0 6px 0 0; vertical-align:1px; }  /* 頭の行のラベルと同じ丸い形・字の大きさ。選んだ段階は製品の色の淡い塗り (黒く塗ると重く、ずれて見えた) */
+  .todo .prio-btn { display:inline-flex; align-items:center; justify-content:center; margin:0; border:0; border-radius:999px; background:transparent; color:var(--sub); font-size:12px; font-weight:700; line-height:1; padding:0 7px; min-width:24px; min-height:24px; cursor:pointer; }  /* 押せる大きさは 24px 四方。カードのボタンの上の余白は外す */
+  .todo .prio-btn.on { background:#fff; color:var(--ink); box-shadow:0 0 0 1px var(--line), 0 1px 2px rgba(16,24,40,.12); }
+  .todo .prio-btn.on[data-level="high"] { color:var(--red); box-shadow:0 0 0 1px #F4C7C2, 0 1px 2px rgba(16,24,40,.12); }
+  #undo-toast { position:fixed; left:50%; bottom:calc(20px + env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:50; width:max-content; max-width:calc(100vw - 32px); display:flex; align-items:center; gap:16px; background:#1F2933; color:#fff; border-radius:12px; padding:10px 12px 10px 18px; font-size:15px; box-shadow:0 6px 20px rgba(0,0,0,.25); }
+  #undo-toast[hidden] { display:none; }
+  #undo-toast span, #undo-toast button { white-space:nowrap; }  /* 1 行に収める (折れると読みにくい) */
+  #undo-toast button { border:0; background:none; color:#7FD8B4; font:inherit; font-weight:700; padding:8px 10px; cursor:pointer; }  /* スクロールの合わせは patchKeyed が自分でする (ブラウザの合わせと二重にしない) */
+  .empty-art { display:flex; flex-direction:column; align-items:center; gap:10px; padding:28px 0 20px; color:var(--sub); }
+  .empty-art svg, .empty-art img { width:56px; height:56px; }
+  .empty-art svg { fill:none; stroke:#B7B9C0; stroke-width:1.4; stroke-linecap:round; stroke-linejoin:round; }
+  ol.todo > li.lowered { background:var(--bg); }
+  ol.todo > li.lowered::before { color:#B7BDC3; }
+  .todo .stage-tag { display:inline-block; font-size:12px; font-weight:700; color:#fff; background:#5b6472; border-radius:999px; padding:1px 10px; margin-right:6px; vertical-align:1px; }
+  /* 段階ごとに色を分け、一覧を流し見しても段階が分かるようにする。段階の名前と色は server.py が meta.stage_colors で渡す (applyStageColors)。
+     画面は段階の名前を持たず、色の無い段階は上の灰色 */
+  .todo .lowered-mark { display:inline-block; font-size:12px; color:var(--sub); border:1px solid var(--line); border-radius:4px; padding:0 6px; margin-left:6px; }
+  .todo button.lower.morning { margin-right:6px; }
+  .todo button.lower { float:right; border:1px solid var(--line); background:var(--bg); border-radius:6px; padding:2px 10px; font-size:12px; color:var(--sub); cursor:pointer; }
+  .todo button.lower.icon { border:0; background:none; font-size:18px; line-height:1; padding:6px 8px; min-width:36px; min-height:36px; color:var(--sub); }  /* 下げるボタンはアイコンだけ (名前は title と aria-label) */
+  .todo button.lower.icon:hover { background:var(--bg); border-radius:8px; }
+  .todo button.lower.icon svg { width:18px; height:18px; display:block; margin:auto; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+  .todo .reply { border-radius:0 12px 12px 0; }
+  .kind { display:inline-block; font-size:12px; font-weight:700; border-radius:4px; padding:1px 6px; margin-right:6px; }  /* ラベルを途中で折らない */
+  .kind.question { background:var(--warn-weak); color:var(--warn); }
+  .kind.action { background:#EEF2FF; color:#3730A3; }
+  .todo .why { margin:4px 0; white-space:pre-wrap; font-size:15px; line-height:1.65; }  /* 本文は段階ごとの太字の頭・箇条書き・段階の間の空きで区切って読ませる */
+  .todo .md { white-space:normal; }
+  .todo .more-body { position:relative; }
+  .todo .more-body.folded { max-height:240px; overflow:hidden; }
+  .todo .more-body.folded::after { content:''; position:absolute; left:0; right:0; bottom:0; height:64px; background:linear-gradient(rgba(255,255,255,0), var(--card, #fff)); pointer-events:none; }
+  .todo button.more { display:none; margin:4px 0 8px; border:1px solid var(--line); background:var(--bg); border-radius:6px; padding:4px 12px; font-size:13px; color:var(--green); cursor:pointer; }
+  .todo button.more.show { display:inline-block; }
+  /* 図は 1 列に全幅で並べ、縮めずに読める大きさで出す (小さな並びにしない) */
+  .todo .shots { display:grid; grid-template-columns:minmax(0, 1fr); gap:12px; margin:8px 0 10px; }
+  /* チケットの枠の中で図をもう 1 重の枠で囲まない。図の中の枠と紛れる */
+  .todo .shots figure { margin:0; overflow:hidden; }
+  /* 図は元の幅より広げない (幅はカードの幅と元の幅の小さい方)。小さい図をカードの幅まで広げると
+     縦も大きくなって情報が読みにくくなるので、縦長の図は高さも抑える */
+  .todo .shots img { display:block; width:auto; max-width:100%; height:auto; max-height:480px; cursor:zoom-in; }
+  li[data-id] img, #holds .fig img { cursor:zoom-in; }
+  .todo .shots figcaption { font-size:12px; padding:4px 6px; line-height:1.4; }
+  .todo .shots figcaption b { display:block; }
+  /* 拡大は、まず図全体を画面に収め、図か「実寸で見る」を押すと実寸にして縦にも横にも送れる
+     (実寸だけにすると右が切れる)。
+     実寸で画面より大きいときも、margin:auto なら左上が切れずに送れる */
+  .shot-zoom { position:fixed; inset:0; background:rgba(0,0,0,.75); overflow:auto; z-index:50; cursor:zoom-out; padding:52px 24px 24px; box-sizing:border-box; display:flex; }
+  /* 開いたときは横幅をウィンドウに合わせ、縦はスクロールする (縦もウィンドウに収めると縦長の図が読めない) */
+  .shot-zoom img { display:block; margin:auto; width:auto; max-width:100%; height:auto; background:#fff; cursor:zoom-in; }
+  .shot-zoom.actual img { max-width:none; max-height:none; cursor:zoom-out; }
+  .shot-zoom-bar { position:fixed; top:8px; right:12px; display:flex; gap:8px; z-index:51; padding:4px; border-radius:8px; background:rgba(0,0,0,.85); }
+  .shot-zoom-bar button { font:inherit; font-size:13px; padding:6px 12px; border-radius:6px; border:1px solid rgba(255,255,255,.5); background:rgba(0,0,0,.55); color:#fff; cursor:pointer; }
+  /* 操作の流れ: 案ごとに、使う場面の始めから終わりまでのコマを左から順に並べる。押すと全画面で前後に送れる
+     (最初の画面だけでは判断できない) */
+  .todo .flows { margin:8px 0 10px; display:grid; gap:10px; }
+  .todo .flow { padding:4px 0; }
+  .todo .flow-title { font-size:13px; font-weight:600; margin-bottom:6px; }
+  .todo .flow-title span { display:block; font-weight:400; color:var(--muted, #666); font-size:12px; }
+  .todo .flow-steps { display:grid; grid-template-columns:repeat(auto-fill, minmax(132px, 1fr)); gap:8px; counter-reset:step; }
+  .todo .flow-steps figure { margin:0; overflow:hidden; }
+  .todo .flow-steps img { display:block; width:100%; height:84px; object-fit:cover; object-position:top; cursor:zoom-in; }
+  .todo .flow-steps figcaption { font-size:12px; padding:4px 6px; line-height:1.4; }
+  .todo .flow-steps figcaption b { margin-right:4px; }
+  .shot-zoom-bar button[disabled] { color:rgba(255,255,255,.35); background:rgba(0,0,0,.85); cursor:default; }
+  .shot-zoom-caption { position:fixed; left:50%; bottom:14px; transform:translateX(-50%); max-width:min(90vw, 900px); background:rgba(0,0,0,.7); color:#fff; font-size:14px; padding:6px 14px; border-radius:6px; z-index:51; }
+  .shot-zoom-bar span { color:#fff; font-size:13px; align-self:center; margin-right:4px; }
+  .todo .md h4 { font-size:14px; margin:12px 0 4px; }
+  .todo .md h4:first-child { margin-top:4px; }
+  .todo .md ul, .todo .md ol { margin:0 0 0 1em; padding-left:20px; }  /* 箇条書きは段階の頭より一段下げる */
+  .todo .md li { margin:0; }
+  .todo .md p { margin:2px 0; }
+  .todo .md .gap { margin-top:6px; }
+  .todo .md b.lead { font-weight:700; }
+  .todo .md table { margin:6px 0 10px; display:block; max-width:100%; overflow-x:auto; }
+  .todo .md, .todo .how, .todo h3 { overflow-wrap:anywhere; }
+  .todo .md th, .todo .md td { border:1px solid #E5E7EB; padding:5px 8px; vertical-align:top; text-align:left; }
+  .todo .md th { background:#F3F4F6; }
+  .todo .md code { background:#F3F4F6; padding:1px 4px; border-radius:3px; font-size:12px; }
+  .todo .how { margin:4px 0; color:var(--sub); white-space:pre-wrap; font-size:13px; }
+  .todo .how a { color:var(--green); }
+  details.steps { margin:8px 0; border:1px solid var(--line); border-radius:6px; padding:8px 12px; background:var(--bg); }
+  details.steps summary { font-size:14px; font-weight:600; color:var(--green); }
+  details.steps ol { margin:8px 0 0; padding-left:22px; }
+  details.steps li { margin-bottom:10px; }
+  details.steps li p { margin:2px 0 0; color:var(--ink); font-size:13px; white-space:pre-wrap; }
+  button.clear { background:none; color:var(--muted, #6b7280); border:none; padding:2px 0; margin:0 0 6px; font-size:13px; font-weight:normal; text-decoration:underline; cursor:pointer; }
+  .copy-block { margin:8px 0; border:1px solid var(--line); border-radius:6px; background:#fff; padding:8px 10px; }
+  .copy-label { font-size:12px; color:var(--sub); font-weight:600; margin-bottom:4px; }
+  .copy-text { white-space:pre-wrap; overflow-wrap:anywhere; max-height:420px; overflow:auto; border-left:3px solid #3730A3; padding:2px 0 2px 10px; user-select:text; -webkit-user-select:text; }
+  .copy-note { font-size:12px; color:var(--warn); margin-top:4px; }
+  button.act { background:#fff; color:#3730A3; border:1px solid #3730A3; margin:4px 4px 4px 0; font-weight:600; }
+  button.open { background:#fff; color:var(--green); border:1px solid var(--green); margin:4px 4px 4px 0; font-weight:600; }
+  /* 開く先は題の付いたボタンと、その右に寄せた小さなファイルの一覧のアイコンで 1 組にする (このボタンで大きな領域を取らない) */
+  .open-pair { display:inline-flex; align-items:stretch; margin:4px 6px 4px 0; }
+  .open-pair button.open { margin:0; }
+  .open-pair button.open:not(.reveal) { border-top-right-radius:0; border-bottom-right-radius:0; }
+  .open-pair button.reveal { margin:0 0 0 -1px; padding:4px 7px; font-weight:400; font-size:13px; border-top-left-radius:0; border-bottom-left-radius:0; }
+  .open-pair button.copylink { min-width:36px; }
+  .open-pair button.copylink.copied { font-size:12px; color:var(--green); }
+  @media (max-width:600px) { .open-pair button.copylink { min-width:44px; min-height:40px; } }
+  .q { border:1px solid var(--line); border-radius:6px; padding:12px 14px; margin-bottom:12px; }
+  .q.answered { opacity:.65; }
+  .todo .model-tag { display:inline-block; white-space:nowrap; font-size:13px; font-weight:400; color:var(--ink); background:none; border:0; padding:0; margin:0 12px 4px 0; vertical-align:middle; line-height:20px; }  /* 本体のモデルの名前だけ。本文と同じ濃さ */
+  ol.todo > li > div:first-child { min-height:36px; }  /* 右の下げるボタン (高さ 36px) の下に題を置く。低いとボタンが題の横に食い込み、題が早く折り返す */
+  .todo .item-origin { display:inline-block; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; color:var(--ink); margin:0 0 4px; vertical-align:middle; line-height:20px; }  /* どこから来たか (… にするための overflow で字の基準線が上がるので真ん中でそろえる)。広い画面は fitOrigins が番号の行に収まる幅まで縮める */
+  .todo button.item-origin { font-family:inherit; font-weight:400; background:none; border:0; border-bottom:1px dashed var(--sub); border-radius:0; padding:0; cursor:pointer; text-align:left; }  /* 押すと話の流れが開く。字は本文と同じ濃さのまま、下の点線で押せると分かる */
+  .todo button.item-origin:hover { color:var(--green); border-bottom-color:var(--green); }
+  /* 出所のラベルを押した時の「その時の話の流れ」。一覧は数秒ごとに書き直されるので、カードの中でなく上に重ねて開く */
+  .origin-pop { position:fixed; inset:0; background:rgba(0,0,0,.4); z-index:40; display:flex; align-items:flex-start; justify-content:center; padding:48px 16px; box-sizing:border-box; overflow:auto; }
+  .origin-pop .panel { background:#fff; border-radius:10px; box-shadow:var(--plate); width:100%; max-width:760px; padding:16px 20px 18px; box-sizing:border-box; }
+  .origin-pop .head { display:flex; align-items:flex-start; gap:12px; }
+  .origin-pop h3 { flex:1; margin:0; font-size:16px; line-height:1.5; }
+  .origin-pop .src { font-size:14px; color:var(--ink); margin:2px 0 10px; }  /* 説明を灰色の小さい字に詰め込まず、本文と同じ濃さで書く */
+  .origin-pop .close { background:#fff; color:var(--green); border:1px solid var(--line); border-radius:6px; font:inherit; font-size:13px; font-weight:600; padding:6px 12px; cursor:pointer; }
+  .origin-pop ul { list-style:none; margin:0; padding:0; }
+  .origin-pop li { display:grid; grid-template-columns:84px minmax(0, 1fr); gap:10px; padding:8px 6px; border-top:1px solid var(--line); font-size:14px; line-height:1.6; }
+  .origin-pop li:first-child { border-top:0; }
+  .origin-pop li.focus { background:var(--warn-weak); border-radius:6px; border-top-color:transparent; }
+  .origin-pop li.focus + li { border-top-color:transparent; }
+  .origin-pop .at { color:var(--sub); font-size:12px; padding-top:2px; }
+  .origin-pop .who { font-weight:700; margin-right:6px; } .origin-pop li[data-w="あなた"] .who { color:var(--warn); }
+  .origin-pop .tx { white-space:pre-wrap; overflow-wrap:anywhere; } .origin-pop li.focus .tx { font-weight:600; }
+  .origin-pop .miss { font-size:14px; color:var(--ink); margin:10px 0 0; }
+  @media (max-width:640px) {
+    .origin-pop { padding:0; align-items:flex-end; }
+    .origin-pop .panel { border-radius:12px 12px 0 0; max-height:88vh; overflow:auto; padding:14px 16px 20px; }
+    .origin-pop li { grid-template-columns:minmax(0, 1fr); gap:2px; }
+    .origin-pop .close { min-height:40px; }
+    .origin-pop .head { position:sticky; top:-14px; background:#fff; margin:-14px -16px 0; padding:14px 16px 8px; z-index:1; border-bottom:1px solid var(--line); }  /* 元の発言まで送っても、題と閉じるが見えるように */
+    .origin-pop .src { margin-top:8px; }
+  }
+  .todo .model-tag.lite { color:var(--warn); background:var(--warn-weak); border-color:transparent; }
+  .todo .model-tag.unknown { color:var(--red); background:var(--red-weak); border-color:transparent; }
+  .todo .task, .q .task { display:inline-block; font-size:13px; font-weight:700; color:var(--green); background:var(--green-weak); border-radius:4px; padding:1px 8px; margin-bottom:4px; }
+  .q.answered .task { color:var(--sub); background:var(--bg); }
+  .q .from { font-size:12px; color:var(--sub); margin-left:8px; }
+  .q h3 { font-size:14px; margin:2px 0 6px; }
+  .q .context { white-space:pre-wrap; margin:0 0 10px; }
+  .opt { display:flex; gap:8px; align-items:flex-start; padding:6px 8px; border-radius:6px; cursor:pointer; }
+  .opt:hover { background:var(--green-weak); }
+  .opt input { margin-top:4px; }
+  .opt .d { color:var(--sub); font-size:13px; }
+  textarea { width:100%; min-height:56px; border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; margin-top:6px; }
+  button { background:var(--green); color:#fff; border:0; border-radius:6px; padding:6px 16px; font:inherit; font-weight:600; cursor:pointer; margin-top:8px; }
+  button:disabled { background:var(--line); color:var(--sub); cursor:default; }
+  /* 差し戻し: 差し戻しのボタンで理由の行の一覧を開き、理由を押すと差し戻す (2 回押し)。理由は横幅いっぱいの行で並べ、丸いボタンの並びにしない */
+  button.rj-toggle { background:#fff; color:var(--red); border:1px solid var(--red); }
+  .rj { margin-top:12px; padding-top:12px; border-top:1px dashed var(--line); }
+  .rj[hidden] { display:none; }
+  .rj-head { font-size:13px; color:var(--sub); margin:0 0 8px; }
+  .rj-rows { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  button.rj-row { margin:0; border-radius:0; border:0; border-top:1px solid var(--line); background:#fff; color:var(--ink); font-weight:normal; font-size:15px; line-height:1.4; padding:12px 14px; text-align:left; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  button.rj-row:first-child { border-top:0; }
+  button.rj-row::after { content:'›'; color:var(--sub); font-size:18px; }
+  button.rj-row.top { color:var(--red); font-weight:600; }
+  button.rj-row:disabled { background:var(--bg); color:var(--sub); }
+  .answer { background:var(--green-weak); border-radius:6px; padding:6px 10px; margin-top:8px; font-size:13px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:12px; }
+  /* min-width:0 と折り返し: 長い URL や段階の文でカードが広がり、隣のカードに重なる */
+  .card { border:1px solid var(--line); border-radius:6px; padding:12px 14px; min-width:0; overflow-wrap:anywhere; }
+  .card .top { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 8px; align-items:baseline; }
+  .card h3 { font-size:14px; margin:0; flex:1 1 180px; min-width:0; }
+  .card .top .badge { white-space:normal; max-width:100%; border-radius:6px; }
+  .card .repo { font-size:12px; color:var(--sub); }
+  .badge { font-size:12px; border-radius:10px; padding:0 8px; white-space:nowrap; border:1px solid var(--line); }
+  .badge.wait { background:var(--warn-weak); color:var(--warn); border-color:transparent; }
+  .badge.run { background:var(--green-weak); color:var(--green); border-color:transparent; }
+  .badge.stop { background:var(--red-weak); color:var(--red); border-color:transparent; }
+  .card dl { margin:8px 0 0; display:grid; grid-template-columns:72px 1fr; gap:2px 8px; font-size:13px; }
+  .card dt { color:var(--sub); }
+  .card dd { margin:0; white-space:pre-wrap; }
+  .live { margin-top:8px; border-top:1px dashed var(--line); padding-top:6px; font-size:12px; color:var(--sub); }
+  .live .said { white-space:pre-wrap; color:var(--ink); max-height:7.5em; overflow:hidden; }
+  .live .alert { color:var(--warn); font-weight:600; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; vertical-align:top; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--sub); font-weight:600; white-space:nowrap; }
+  td.id { color:var(--sub); white-space:nowrap; }
+  .tree-mark { color:var(--sub); margin-right:6px; }
+  .tree-note { display:inline-block; margin-left:8px; padding:0 6px; border:1px solid var(--line); border-radius:8px; color:var(--sub); font-size:11px; }
+  .sections { display:flex; gap:4px; margin-bottom:10px; flex-wrap:wrap; }
+  .sections button { background:#fff; color:var(--ink); border:1px solid var(--line); margin:0; font-weight:500; }
+  .sections button.on { background:var(--green); color:#fff; border-color:var(--green); }
+  .now li { margin-bottom:4px; }
+  .empty { color:var(--sub); }
+  /* 「あなたがやること」と「窓口とのやりとり」の切り替え (窓口への質問の返事がチャットで流れず、確認できるように) */
+  /* スレッド (左に一覧、右に開いた 1 本。今の質問は 1 つ) */
+  /* やりとり・議事録のトピックの内容 (スレッドの形、1 列)。狭い幅でも読めるように 1 列にする */
+  /* 窓口とのやりとり: 本人の文と窓口の返事の組を新しい順に並べる。本人の文は 2 行、返事は 3 行で切って 1 画面に多く入れ、押すとその組を開いて返事の書式を描く */
+  main.chat-main { display:block; }
+  #chat-list .cl { background:#fff; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  #chat-list .day { padding:6px 14px; background:var(--bg); font-size:12px; font-weight:600; color:var(--sub); border-top:1px solid var(--line); }
+  #chat-list .cl > :first-child { border-top:0; }
+  #chat-list .cp { display:block; width:100%; text-align:left; background:#fff; color:var(--ink); border:0; border-top:1px solid var(--line); border-radius:0; margin:0; padding:12px 14px; font-weight:400; cursor:pointer; overflow-wrap:anywhere; }
+  #chat-list .cp:hover { background:#FAFBFB; }
+  #chat-list .s { display:flex; gap:10px; align-items:baseline; }
+  #chat-list .s .t { flex:1; min-width:0; font-weight:600; line-height:1.55; white-space:pre-wrap; }
+  #chat-list .s time { font-size:12px; color:var(--sub); white-space:nowrap; }
+  #chat-list .r { margin-top:4px; padding-left:10px; border-left:2px solid var(--green-weak); color:var(--sub); font-size:13.5px; line-height:1.6; }
+  #chat-list .r i { font-style:normal; color:var(--green); font-weight:600; margin-right:4px; }
+  #chat-list .cp:not(.open) .t { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  #chat-list .cp:not(.open) .r { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  #chat-list .cp.open .r { color:var(--ink); }
+  #chat-list .cp.open .r i { display:block; margin-bottom:2px; }
+  #chat-list .r p { margin:2px 0; } #chat-list .r ul, #chat-list .r ol { margin:2px 0 6px; padding-left:22px; } #chat-list .r li { margin:2px 0; }
+  #chat-list .r h4 { font-size:14px; margin:10px 0 4px; } #chat-list .r .gap { margin-top:10px; }
+  #chat-list .r table { display:block; max-width:100%; overflow-x:auto; margin:6px 0 10px; } #chat-list .r th, #chat-list .r td { border:1px solid var(--line); padding:5px 8px; text-align:left; vertical-align:top; }
+  #chat-list .r b b { font-weight:inherit; } #chat-list .r code { font-size:.9em; background:#F0F2F4; border-radius:3px; padding:0 3px; }
+  #chat-list .reps { margin-top:6px; font-size:12px; color:var(--sub); }
+  #chat-list .reps-t { cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
+  #chat-list .rep { margin-top:4px; padding-left:10px; border-left:2px solid var(--line); overflow-wrap:anywhere; }
+  #chat-list .rep time { margin-right:4px; }
+  #chat-list .wait { display:inline-block; margin-top:4px; font-size:12px; color:var(--warn); background:var(--warn-weak); border-radius:4px; padding:0 6px; }
+  /* 返事の差し戻しのボタンとラベル (coord_chat_flags)。組の中に置くので、押しても組は開き閉じしない */
+  .cf { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px; }
+  .cf .cf-btn, .cf .cf-add, .cf .cf-send, .cf .cf-tag.done { font:inherit; font-size:12.5px; font-weight:600; padding:5px 10px; margin:0; min-height:32px; border-radius:6px; border:1px solid var(--warn); background:#fff; color:var(--warn); cursor:pointer; }
+  .cf .cf-add, .cf .cf-send { border-color:var(--line); color:var(--sub); }
+  .cf .cf-tag { font-size:12px; border-radius:4px; padding:2px 8px; background:var(--warn-weak); color:var(--warn); }
+  .cf .cf-tag.done { background:var(--green-weak); color:var(--green); border-color:transparent; text-decoration:underline; text-underline-offset:2px; }
+  .cf .cf-note { display:flex; gap:6px; width:100%; align-items:flex-end; }
+  .cf .cf-note textarea { flex:1; min-height:38px; font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
+  @media (max-width:640px) { .cf .cf-btn { min-height:40px; } }
+  #chat-list .more { display:block; width:100%; margin:0; border-radius:0; border-top:1px solid var(--line); background:#fff; color:var(--green); }
+  main.th-main { display:block; }
+  #th-list { background:#fff; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  #th-list h4 { margin:0; padding:12px 16px 6px; font-size:13px; color:var(--sub); }
+  #th-list h4[data-s="あなた待ち"] { color:var(--warn); } #th-list h4[data-s="担当が作業中"] { color:#1d4ed8; } #th-list h4[data-s="済んだ"] { color:var(--green); }
+  #th-list .th-head { padding:12px 16px; border-bottom:1px solid var(--line); font-size:13px; color:var(--sub); }
+  #th-list .th { display:block; width:100%; text-align:left; background:#fff; color:var(--ink); border:0; border-bottom:1px solid var(--line); border-radius:0; padding:10px 16px; margin:0; font-weight:400; cursor:pointer; position:relative; }
+  #th-list .th:hover { background:var(--bg); } #th-list .th.on { background:var(--green-weak); }
+  #th-list .th b { display:block; font-size:14px; line-height:1.45; padding-right:18px; }
+  #th-list .th .l2 { display:block; font-size:12px; color:var(--sub); margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #th-list .th .dot { position:absolute; right:14px; top:14px; width:10px; height:10px; border-radius:50%; background:var(--warn); }
+  #th-list .qd { display:inline-block; font-size:11px; border:1px solid var(--line); border-radius:4px; padding:0 5px; margin-right:4px; color:var(--sub); }
+  #th-list .qd[data-q="0"] { border-color:var(--red); color:var(--red); } #th-list .qd[data-q="1"] { border-color:var(--warn); color:var(--warn); }
+  #th-list details > summary { padding:12px 16px; font-size:13px; color:var(--sub); cursor:pointer; border-bottom:1px solid var(--line); }
+  #th-open { border:0; border-radius:0; background:none; padding:0 0 40px; min-width:0; }
+  #th-open .back { background:#fff; color:var(--green); border:1px solid var(--line); font-weight:600; margin:0 0 12px; }
+  #th-open .chip { display:inline-block; white-space:nowrap; font-size:12px; font-weight:700; color:#fff; background:var(--warn); border-radius:4px; padding:1px 7px; margin-right:8px; vertical-align:3px; }
+  #th-open .chip[data-s="担当が作業中"] { background:#1d4ed8; } #th-open .chip[data-s="眠る"] { background:var(--sub); } #th-open .chip[data-s="済んだ"] { background:var(--green); } #th-open .chip[data-s="新しい話題"] { background:#7c3aed; }
+  #th-open h2 { margin:0; font-size:20px; line-height:1.45; }
+  #th-open .origin { font-size:12px; color:var(--sub); margin:6px 0 14px; }
+  #th-open .box { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px 16px; margin-bottom:14px; }
+  #th-open .box h3 { margin:0 0 6px; font-size:14px; }
+  #th-open .decided { background:var(--green-weak); border-color:#b7dccd; } #th-open .decided ul { margin:0; padding-left:18px; } #th-open .decided li { margin:3px 0; font-size:14px; }
+  #th-open .decided .about { color:var(--sub); font-size:12px; }
+  #th-open .now { background:var(--warn-weak); border-color:#f5c9a8; }
+  #th-open ol.todo.th-q { margin:0; padding:0; } #th-open ol.todo.th-q > li { padding-left:14px; background:#fff; } #th-open ol.todo.th-q > li::before { display:none; }
+  #th-open .queued { border-style:dashed; font-size:13px; color:var(--sub); }
+  #th-open .flowlist { list-style:none; margin:0; padding:0; }
+  #th-open .flowlist li { display:grid; grid-template-columns:84px minmax(0, 1fr); gap:10px; padding:8px 0; border-top:1px solid var(--line); font-size:14px; line-height:1.6; }
+  #th-open .flowlist li:first-child { border-top:0; }
+  #th-open .flowlist .at { color:var(--sub); font-size:12px; padding-top:2px; }
+  #th-open .flowlist .who { font-weight:700; margin-right:6px; } #th-open .flowlist li[data-w="あなた"] .who { color:var(--warn); } #th-open .flowlist li[data-w="あなた"] .tx { font-weight:600; }
+  #th-open .flowlist .tx { white-space:pre-wrap; overflow-wrap:anywhere; } #th-open .flowlist .kind { font-size:11px; color:var(--sub); border:1px solid var(--line); border-radius:4px; padding:0 4px; margin-right:6px; }
+  #th-open .say textarea { min-height:64px; background:#fff; } #th-open .say .hint { font-size:12px; color:var(--sub); }
+  #th-open .tbtns button { margin:4px 6px 0 0; }
+  #th-open .ctx { font-size:13px; color:var(--sub); margin:4px 0; } #th-open .ctx b { color:var(--ink); font-weight:600; }
+  #th-open .ctx-miss { display:inline-block; margin-left:6px; font-size:12px; color:var(--red); border:1px solid var(--red); border-radius:4px; padding:0 6px; }
+  /* 選択肢ごとの動画: 1 本ずつカードの幅いっぱい (狭い幅でも見えるように)。2 列・3 列にしない */
+  .vcar { margin:8px 0; border:1px solid var(--line); border-radius:8px; padding:8px; background:#fff; }
+  .vcar .vstage video { display:block; width:100%; height:auto; background:#111; border-radius:4px; }
+  .vcar .vcap { margin-top:6px; font-size:15px; } .vcar .d { font-size:13px; color:var(--sub); margin-top:2px; }
+  .vcar .vstate { margin-left:8px; font-size:12px; border-radius:4px; padding:0 6px; color:#fff; background:var(--sub); }
+  .vcar.exclude .vstate.yes { background:var(--red); } .vcar:not(.exclude) .vstate.yes { background:var(--green); }
+  .vcar .vnav { display:flex; align-items:center; justify-content:space-between; margin-top:8px; } .vcar .vcount { font-size:14px; color:var(--sub); }
+  .vcar .vnav button { font-weight:400; background:var(--bg); color:var(--ink); border:1px solid var(--line); }
+  .vcar .vpick { display:flex; gap:8px; margin-top:8px; } .vcar .vpick button { flex:1; padding:12px; font-size:16px; }
+  .vcar .vpick .vno { background:var(--bg); color:var(--ink); border:1px solid var(--line); }
+  .vcar.exclude .vpick .vyes { background:var(--red); }
+  .vcar .vgroup { margin-top:8px; } .vcar .vgroup h4 { margin:0 0 4px; font-size:14px; }
+  .vcar .vjump { margin:0 6px 6px 0; font-weight:400; background:var(--bg); color:var(--ink); border:1px solid var(--line); }
+  details.criteria { margin:4px 0 8px; font-size:13px; } details.criteria table { border-collapse:collapse; margin-top:4px; } details.criteria th { white-space:nowrap; padding-right:10px; }
+  .vids { margin:8px 0; }
+  .vids .vgrid { display:grid; grid-template-columns:minmax(0, 1fr); gap:12px; margin-top:6px; }
+  .vids figure { margin:0; border:1px solid var(--line); border-radius:6px; background:var(--bg); overflow:hidden; }
+  .vids video { display:block; width:100%; height:auto; background:#000; }
+  .vids figcaption { font-size:12px; padding:4px 6px; overflow-wrap:anywhere; }
+  .vids button.playall { font-size:13px; padding:4px 10px; }
+  main[hidden] { display:none; } /* main の display:grid が hidden を打ち消し、切り替えても両方が出ていた */
+  header .views { display:flex; flex-wrap:wrap; gap:4px; align-self:center; }  /* 狭い幅ではボタンごと次の行へ (字を途中で折らない) */
+  header .views button { white-space:nowrap; margin:0; background:#fff; color:var(--sub); border:1px solid transparent; font-weight:500; padding:4px 12px; border-radius:8px; }
+  header .views button.on { background:var(--green-weak); color:var(--green); border-color:var(--green); font-weight:700; }
+  /* 保留 (保留にしたチケット・タスクを置いておく場所) */
+  #holds { list-style:none; padding:0; margin:0; }
+  #holds > li { background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px 16px; margin-bottom:12px; }
+  #holds h3 { font-size:15px; margin:0 0 6px; }
+  #holds .said { background:var(--bg); border-radius:8px; padding:8px 12px; margin:6px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+  #holds .row { font-size:13px; color:var(--sub); margin:2px 0; }
+  #holds .sum { margin:0 0 8px; white-space:pre-wrap; }
+  #holds .part { border-top:1px solid var(--line); padding-top:8px; margin-top:8px; }
+  #holds h4 { font-size:13px; color:var(--sub); margin:0 0 4px; font-weight:600; }
+  #holds .part ul { margin:0; padding-left:18px; font-size:13px; }
+  #holds .part .at { color:var(--sub); margin-right:6px; font-variant-numeric:tabular-nums; }
+  #holds .fig { margin:8px 0; } #holds .fig img { max-width:100%; max-height:360px; border:1px solid var(--line); border-radius:6px; }
+  header .views .badge { display:inline-block; min-width:18px; padding:0 6px; border-radius:9px; background:var(--warn); color:#fff; font-size:12px; line-height:18px; text-align:center; margin-left:4px; font-weight:700; }
+  header .views .badge:empty { display:none; }
+  /* スマホの幅。PC の画面には効かない。
+     上のバーは切り替えの欄 1 列だけを貼り付ける。題・メモリ・統計・更新時刻を隠すのは、埋め込み先がそれを自分の欄に出すと
+     アダプターのインターフェースで言ったとき (coordExtensions.compactHeader。body に compact-header を付ける) だけ。ふつうのブラウザでは更新時刻 (.meta) を出す。
+     style の最後に置く (前に置くと後ろの同じ強さの指定に負ける)。入れ子の余白と左の番号の列を詰めて本文の幅を取り、押す所は高さ 40px 以上、図は幅いっぱい、表は枠の中で横にすべらせる */
+  @media (max-width:640px) {
+    html { -webkit-text-size-adjust:100%; }
+    html, body { overflow-x:clip; }  /* 右外に出たものでページが横に広がらないように。hidden だと上のバーの貼り付けが効かない */
+    header { padding:6px 8px; gap:0; }
+    header h1, header .mem, header .stats-link, header .meta { display:none; }  /* スマホの上のバーはタブ 1 行だけ */
+    body.compact-header header .meta { display:none; }
+    header .views { flex-wrap:nowrap; overflow-x:auto; width:100%; gap:6px; scrollbar-width:none; }
+    header .views::-webkit-scrollbar { display:none; }
+    header .views button { padding:9px 14px; font-size:14px; flex:none; min-height:40px; }
+    main { padding:8px 8px 150px; gap:12px; }
+    section { padding:4px 0 0; border-radius:0; background:transparent; box-shadow:none; }  /* スマホでは板を外し、カードだけを板にする */
+    section h2 { font-size:16px; }
+    ol.todo > li { padding:12px; margin-bottom:12px; }
+    .todo button.lower { float:none; display:inline-block; padding:9px 12px; font-size:13px; margin:0 6px 6px 0; }
+    ol.todo > li > div:first-child { min-height:0; }  /* 狭い画面は下げるボタンを番号の行の右に重ねる */
+    ol.todo > li > div:first-child:has(> button.lower.icon) { padding-right:94px; }  /* 右上に重ねた 2 つのアイコン (朝まで下げる・下げる) の幅を空け、高中低やタスクの id と重ねない */
+    .todo button.lower.icon { float:none; position:absolute; top:10px; right:12px; padding:0; min-width:44px; min-height:44px; margin:0; }  /* 番号の行の右に置く */
+    .todo button.lower.icon.morning { right:58px; }
+    .todo button.lower.icon svg { width:20px; height:20px; }
+    .todo button.more, .todo .acts button, main button { min-height:40px; }
+    main .todo button.prio-btn { min-height:24px; font-size:11px; }  /* 上の 40px から外す (高・中・低は小さく) */
+    .todo .prio { margin:0 6px 4px 0; }  /* タスクの id の後ろに続けて置く (並び順はカードの外へ出した) */
+    #th-open ol.todo.th-q .prio { position:static; margin:0 6px 4px 0; }  /* スレッドの今の質問は番号が無いので、頭の行の先頭のまま */
+    .todo .shots, .todo .flow-steps { grid-template-columns:minmax(0, 1fr); }
+    .todo .shots img { height:auto; max-height:320px; object-fit:contain; background:#fff; }
+    .todo .shots figcaption, .todo .flow-title span, .todo .lowered-mark { font-size:13px; }
+    .todo .stage-tag { font-size:12.5px; }
+    table { display:block; max-width:100%; overflow-x:auto; }
+    main summary { padding:9px 0; min-height:40px; box-sizing:border-box; }
+    #holds > li { padding:12px; }
+  }
+  /* コメントを返したチケット。狭い幅でも読めるように 1 列 */
+  .commented { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+  .commented li { border:1px solid var(--line); border-radius:8px; background:var(--bg); }
+  .commented summary { cursor:pointer; padding:8px 12px; display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; }
+  .commented .c-title { font-weight:600; flex:1 1 100%; }
+  .commented .c-to, .commented .c-look { color:var(--sub); font-size:13px; }
+  .commented .c-look[data-look="working"] { color:var(--green); }
+  .commented .c-look[data-look="gone"] { color:var(--red); }
+  .commented .c-stalled { color:var(--red); font-size:13px; font-weight:600; }
+  .commented .c-body { padding:0 12px 10px; font-size:13px; white-space:pre-wrap; }
+  .commented .c-body h4 { margin:8px 0 2px; font-size:12px; color:var(--sub); font-weight:600; }
+  /* チケットの添付。1 列、絵は枠の幅いっぱい */
+  .pdf { margin:10px 0; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--bg); }
+  .pdf-head { display:flex; align-items:center; gap:8px; padding:6px 10px; font-size:13px; flex-wrap:wrap; }
+  .pdf-head b { overflow-wrap:anywhere; }
+  .pdf-n { color:var(--muted, #888); }
+  .pdf-page { display:block; width:100%; height:auto; aspect-ratio:1 / 1.414; background:#fff; border-top:1px solid var(--line); }
+  .pdf-page.loaded { aspect-ratio:auto; }
+  .pdf-more { display:block; width:100%; padding:8px; border:0; border-top:1px solid var(--line); background:none; color:inherit; font:inherit; cursor:pointer; }
+  .files { margin:10px 0; display:flex; flex-direction:column; gap:10px; }
+  .files-head { font-size:12px; color:var(--sub); font-weight:600; }
+  .files figure.file { margin:0; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--bg); }
+  .files figure.file img { display:block; width:auto; max-width:100%; height:auto; max-height:480px; }
+  .files figcaption { display:flex; align-items:center; gap:8px; padding:6px 10px; font-size:13px; flex-wrap:wrap; }
+  .files figcaption b { flex:1 1 auto; word-break:break-all; }
+</style>
+</head>
+<body>
+<header><h1 id="title">窓口</h1><nav class="views" id="views"><button data-view="todo" class="on">あなたがやること <span id="vcount"></span></button><button data-view="chat">窓口とのやりとり</button><button data-view="topics">議事録のトピック<span class="badge" id="topics-badge"></span></button><button data-view="hold">保留</button></nav><span class="meta" id="meta"></span><span class="mem" id="mem"></span><a class="stats-link" href="stats.html" target="_blank">統計 (トークンと通知の数)</a><a class="stats-link trials-link" href="trials.html" target="_blank">効果検証中</a></header>
+<main id="main-chat" class="chat-main" hidden><div id="chat-list"><p class="empty">読み込んでいます…</p></div></main>
+<main id="main-threads" class="th-main" hidden><div id="th-list"><p class="empty">読み込んでいます…</p></div><section id="th-open" hidden></section></main>
+<main id="main-todo">
+  <section class="busy" id="busy" hidden></section>
+  <div class="neglect" id="neglect" hidden></div>
+  <section class="todo-panel"><h2>あなたがやること (優先度順) <span class="count" id="tcount" title="優先度を下げていないチケット"></span> <span class="count lowered-count" id="tlowcount" title="優先度を下げたチケット"></span></h2>
+    <ol class="todo" id="todo"></ol></section>
+  <section><details><summary><b>参考: 担当の worktree の状況</b></summary><div class="cards" id="children" style="margin-top:12px"></div></details></section>
+</main>
+<main id="main-hold" hidden>
+  <section class="todo-panel" id="held-box"><h2>保留にしたチケット <span class="count zero" id="held-count"></span></h2>
+    <ol class="todo" id="held"></ol></section>
+  <section><h2>ほかの保留 <span class="count zero" id="hold-upd"></span></h2>
+    <ol id="holds"></ol></section>
+</main>
+<script>
+// ページの中で移ったとき (一覧のチケットへ移る など)、上に固定したバーの下に隠れないよう、バーの高さだけ上を空けて止める。バーは幅が狭いと折り返して高くなる
+// (空けないと、作業中のカードの 1 段階目がバーの下に隠れる)
+new ResizeObserver(([e]) => { document.documentElement.style.scrollPaddingTop = `${Math.ceil(e.target.getBoundingClientRect().height) + 12}px`; }).observe(document.querySelector('header'));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let lastStamp = null, pageVersion = null;
+
+// why の本文の Markdown の一部 (## 見出し・- 箇条書き・**太字**・リンク) だけを描く。それ以外は文字のまま出す
+const mdLite = src => {
+  const inline = t => linkify(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  const isTableRow = l => /^\s*\|.*\|\s*$/.test(l);
+  const isTableRule = l => /^\s*\|[\s:|-]+\|\s*$/.test(l);
+  // 空の行を捨てて段落の間も行の間も同じにすると、本文が 1 つの塊に見えて読みにくい。
+  // 空の行は段落の間として空け (gap)、「1. 」の行は番号つきの箇条にし、行頭の「目的:」のような見出し語を太くする
+  const out = []; let list = null, gap = false; const lines = String(src ?? '').split('\n');
+  const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  const cls = () => { const c = gap && out.length ? ' class="gap"' : ''; gap = false; return c; };
+  const lead = t => { const m = t.match(/^([^\s:：/]{1,12})([:：])\s*(.+)$/); return m && !/^(https?|\d+)$/i.test(m[1]) ? `<b class="lead">${inline(m[1])}${m[2]}</b> ${inline(m[3])}` : inline(t); };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trimEnd();
+    if (isTableRow(line) && i + 1 < lines.length && isTableRule(lines[i + 1])) {
+      close();
+      const head = cells(line); const rows = []; i += 2;
+      while (i < lines.length && isTableRow(lines[i])) rows.push(cells(lines[i++]));
+      i--;
+      out.push(`<table${cls()}><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</table>`);
+      continue;
+    }
+    if (!line.trim()) { close(); gap = true; continue; }
+    const h = line.match(/^#{1,4}\s+(.*)$/) || headingMatch(line);
+    const li = line.match(/^\s*[-・]\s+(.*)$/);
+    const ol = line.match(/^\s*(\d+)[.)．]\s+(.*)$/);
+    const kind = h ? 'h' : li ? 'ul' : ol ? 'ol' : 'p';
+    if (kind !== list) close();
+    if (h) out.push(`<h4${cls()}>${inline(h[1])}</h4>`);
+    else if (li || ol) {
+      if (!list) { const c = cls(); out.push(ol ? `<ol${c}${ol[1] !== '1' ? ` start="${ol[1]}"` : ''}>` : `<ul${c}>`); list = kind; }
+      out.push(`<li>${lead(li ? li[1] : ol[2])}</li>`);
+    } else out.push(`<p${cls()}>${lead(line)}</p>`);
+  }
+  close();
+  return out.join('');
+};
+// URL に * を含めない。「**https://… **」の太字の記号まで URL にすると、リンクの属性の中に <b> が入ってタグが崩れ、後ろのボタンが太字の中に入る
+// URL に使える英数字と記号だけを拾い、末尾の閉じ括弧・句読点は外す (日本語や「)」「。」まで URL に入れると、開けないリンクになる)
+// (説明の「(http://localhost/...)」の「)」まで入れない)
+const linkify = s => esc(s).replace(/https?:\/\/(?:(?!&(?:lt|gt|quot|#39);)[A-Za-z0-9\-._~:\/?#\[\]@!$&'()+,;=%])+/g, u => {
+  let tail = '';
+  while (/[).,;:!?\]]$/.test(u) && !(u.endsWith(')') && (u.match(/\(/g) || []).length >= (u.match(/\)/g) || []).length)) { tail = u.slice(-1) + tail; u = u.slice(0, -1); }
+  return `<a href="${u}" target="_blank" rel="noopener">${u}</a>${tail}`;
+});
+function answerBox(item, done) {
+  if (done) return '';
+  // やること (kind action) でも選択肢があれば描く。種類だけを見て選択肢を捨てていたので、「送った / 直してから送る」や
+  // 次へ進めるかの 2 択が本人に見えず、「済んだ」だけが出る
+  if (item.kind === 'question' || (item.options || []).length) {
+    const type = item.multi ? 'checkbox' : 'radio';
+    // 選択肢ごとの動画は、その案のカードの中で流し、横のボタンでその場で選ぶ (別の画面に行かない)。
+    // 案が多いときに、1 本ずつ別の画面で開いて比べる手間を本人に掛けない
+    const withVideo = (item.options || []).filter(o => o.video);
+    const plain = (item.options || []).filter(o => !o.video);
+    // 1 本ずつカードの幅いっぱいに流し、下のボタンで外す・残す (選ぶ・選ばない) を決めると次の案へ進む。最後に結果の一覧を出す。
+    // (2 列・3 列にしない。横に並べると小さすぎて見えない)
+    const hidden = withVideo.map(o => `<input type="${type}" name="${esc(item.id)}" value="${esc(o.label)}" hidden>`).join('');
+    const vdata = withVideo.map(o => ({ label: o.label, description: o.description || '', src: `/api/media?path=${encodeURIComponent(o.video)}` }));
+    const grid = withVideo.length ? `<div class="vcar${item.exclude ? ' exclude' : ''}" data-i="0" data-v="${esc(JSON.stringify(vdata))}">${hidden}`
+      + `<div class="vstage"></div><div class="vnav"><button type="button" class="vprev">← 前へ</button><span class="vcount"></span><button type="button" class="vnext">次へ →</button></div>`
+      + `<div class="vpick"><button type="button" class="vyes">${item.exclude ? '外す' : '選ぶ'}</button><button type="button" class="vno">${item.exclude ? '残す' : '選ばない'}</button></div>`
+      + `<div class="vsum"></div></div>` : '';
+    const opts = grid + plain.map(o => `<label class="opt"><input type="${type}" name="${esc(item.id)}" value="${esc(o.label)}"><span><b>${esc(o.label)}</b><br><span class="d">${esc(o.description)}</span></span></label>`).join('');
+    // 選んだ選択肢は下書きに残るので、読み直しでは外れない。間違えたときに外す手段を置く
+    const doneBtn = item.kind === 'question' ? '' : ` <button data-mode="done" class="secondary">済んだ</button>`;
+    return `${opts}<button type="button" class="clear">選択を外す</button><textarea placeholder="補足や、選択肢以外の答え (任意)"></textarea><button data-mode="answer">回答する</button>${doneBtn}${rejectBox()}`;
+  }
+  return `<textarea placeholder="結果・メモ・質問 (任意)"></textarea><button data-mode="done">済んだ</button> <button data-mode="comment" class="secondary">質問・コメントだけ送る (まだ済んでいない)</button>${rejectBox()}`;
+}
+// 差し戻しの理由の並び (サーバーが meta.reject_presets で渡す。レイヤーの値 reject_presets)。持ち主の言い方で書き、先頭を目立たせる。
+// 無ければ差し戻しのボタンを出さない (一般の理由を作って並べない)
+const rejectReasons = () => (window.__meta && window.__meta.reject_presets) || [];
+const REJECT_WRITE = '書いて差し戻す…';
+// 2 回押し: 差し戻しのボタンで理由の一覧を開き、理由を押すとその理由で差し戻す (1 回で送ると押し間違いが増える)。開いたかは描き直しても rejectOpen で残す
+function rejectBox() {
+  const reasons = rejectReasons(); if (!reasons.length) return '';
+  const rows = [...reasons.map((r, i) => `<button type="button" class="rj-row${i ? '' : ' top'}" data-reason="${esc(r)}">${esc(r)}</button>`),
+    `<button type="button" class="rj-row" data-write="1">${esc(REJECT_WRITE)}</button>`].join('');
+  return ` <button type="button" class="rj-toggle" aria-expanded="false">↩ 差し戻す</button><div class="rj" hidden><p class="rj-head">理由を押すと差し戻す (${UNDO_MS / 1000} 秒は取り消せる)</p><div class="rj-rows">${rows}</div></div>`;
+}
+const rejectOpen = new Set();
+// 差し戻しの本文。上の欄に書いた文があれば理由の後ろに付ける
+const rejectNote = (reason, text) => '差し戻し: ' + reason + (text.trim() ? '\n' + text.trim() : '');
+// 長いチケットは畳んで「もっと見る」で開く。開いたチケットは描き直しても開いたまま
+const expandedItems = new Set();
+function markOverflow() {
+  for (const body of document.querySelectorAll('.more-body')) {
+    const btn = body.nextElementSibling; if (!btn || !btn.classList.contains('more')) continue;
+    const id = btn.dataset.id; const long = body.scrollHeight > 260;
+    btn.classList.toggle('show', long || expandedItems.has(id));
+    if (!long) body.classList.remove('folded');
+  }
+}
+document.addEventListener('click', e => {
+  const btn = e.target.closest('li[data-id] button.more'); if (!btn) return;
+  const id = btn.dataset.id; const body = btn.previousElementSibling;
+  if (expandedItems.has(id)) { expandedItems.delete(id); body.classList.add('folded'); btn.textContent = 'もっと見る'; }
+  else { expandedItems.add(id); body.classList.remove('folded'); btn.textContent = '閉じる'; }
+});
+// 開く先のボタンの題。label が無ければ title、それも無ければファイル名を出す (題の無い「↗」だけのボタンは、本人が 1 つずつ開かないと内容が分からない)
+// 開く先のボタン (一覧のチケットと保留の画面で同じ)。どのチケットのボタンかも送る (開かなかったとき、ダッシュボードがチケットごとに記録して窓口に通知する)
+function bindOpen(root) {
+  if (coordExt().bindOpen) { coordExt().bindOpen(root); return; }  // 埋め込み先が開く先を自分で開く (アダプターのインターフェース bindOpen)
+  document.querySelectorAll(`${root} button.open:not(.reveal)`).forEach(b => b.onclick = async () => {
+    b.disabled = true; const old = b.textContent; b.textContent = '開いています…';
+    let j;
+    try { const r = await fetch('/api/open', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id: b.closest('li[data-id]')?.dataset.id, worktree: b.dataset.wt, path: b.dataset.path, kind: b.dataset.kind || undefined }) }); j = await r.json(); }
+    catch (e) { j = { ok: false, error: 'ダッシュボードにつながりませんでした (' + e + ')' }; }
+    b.textContent = j.ok ? old : '開けませんでした'; b.disabled = false; if (!j.ok) alert('開けませんでした: ' + (j.error || j.out || j.stderr || ''));
+  });
+}
+function openTitle(o) {
+  const name = String(o.path || o.url || '').replace(/[?#].*$/, '').split('/').filter(Boolean).pop() || '開く';
+  return String(o.label || '').trim() || String(o.title || '').trim() || name;
+}
+// 開く先の動画は、カードの中に並べてその場で再生する。1 本ずつ開くと切り替えの手間が大きい
+const isVideo = o => /\.(mp4|webm|mov)$/i.test(String(o.path || o.url || ''));
+// 画面のアダプターのインターフェース: 外側のレイヤー (この画面を埋め込むアプリなど) が、画面の読み込みより先に window.coordExtensions を置く。どれも省ける:
+//   videoAsImage: true なら動画を流さず、GIF にしたものを図の通り道 (/api/img) で出す (埋め込み先が /api/media を返さないとき)
+//   threadView(答え, id): /api/thread の答えを、話 1 つの形 (id の話) にそろえて返す (埋め込み先が別の形で返すとき)
+//   compactHeader: true ならスマホの幅で上のバーの更新時刻 (.meta) も隠す (埋め込み先が自分の欄に出すとき)
+//   bindOpen(root): root の下の開く先のボタン (button.open) の動きを埋め込み先が決める (埋め込み先が窓口の PC で開く /api/open を使わないとき)
+const coordExt = () => window.coordExtensions || {};
+if (coordExt().compactHeader) document.body.classList.add('compact-header');
+const IN_APP = !!coordExt().videoAsImage;
+const appGif = src => `<img src="${src.replace('/api/media?', '/api/img?').replace(/#.*$/, '')}" alt="" style="display:block;width:auto;max-width:100%;height:auto;max-height:480px;border-radius:4px">`;
+// PDF (サーバーがページ数 pages を添えた物) は、開くボタンでなくチケットの中にページの絵を縦に並べて見せる。
+// PDF を表示できないブラウザ (埋め込みの画面) では、開くボタンの先でも PDF が出なかった。最初は 1 ページ目だけ、押すと全ページ
+const isPdf = o => !!(o && o.pages > 0 && /\.pdf$/i.test(String(o.path || '')));
+const pdfOpen = new Set();
+function pdfBlock(o, name) {
+  const n = o.pages, all = pdfOpen.has(o.path), shown = all ? n : 1;
+  const src = i => `/api/pdf?path=${encodeURIComponent(o.path)}&page=${i}`;
+  return `<div class="pdf"><div class="pdf-head"><b>${esc(name)}</b><span class="pdf-n">PDF ${n} ページ</span><button class="open reveal" data-path="${esc(o.reveal || o.path)}" title="${esc(pcWord('file_manager'))} で表示" aria-label="${esc(name)} を ${esc(pcWord('file_manager'))} で表示">📁</button></div>`
+    + Array.from({ length: shown }, (_, k) => `<img class="pdf-page" loading="lazy" onload="this.classList.add('loaded')" src="${src(k + 1)}" alt="${esc(name)} ${k + 1} / ${n} ページ">`).join('')
+    + (n > 1 ? `<button type="button" class="pdf-more" data-path="${esc(o.path)}">${all ? '1 ページ目だけにする' : `全 ${n} ページを読む`}</button>` : '') + '</div>';
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('button.pdf-more'); if (!b) return;
+  e.preventDefault();
+  const p = b.dataset.path, box = b.closest('.pdf');
+  if (pdfOpen.has(p)) { pdfOpen.delete(p); } else { pdfOpen.add(p); }
+  // 一覧の次の描き直しを待たずに、この PDF の欄だけを描き直す
+  if (box) { const o = { path: p, pages: +((box.querySelector('.pdf-n') || {}).textContent || '').replace(/\D/g, ''), reveal: (box.querySelector('.reveal') || {}).dataset?.path }; box.outerHTML = pdfBlock(o, (box.querySelector('.pdf-head b') || {}).textContent || ''); }
+});
+function videoGrid(t) {
+  const own = new Set((t.options || []).map(o => o.video).filter(Boolean));
+  const vids = (t.open || []).filter(o => isVideo(o) && !own.has(o.path));
+  if (!vids.length) return '';
+  return `<div class="vids">${vids.length > 1 ? `<button type="button" class="playall" data-id="${esc(t.id)}">▶ 全部を同時に再生</button>` : ''}<div class="vgrid">${vids.map(o => `<figure>${IN_APP ? appGif(`/api/media?path=${encodeURIComponent(o.path || o.url)}`) : `<video src="/api/media?path=${encodeURIComponent(o.path || o.url)}#t=0.5" controls muted loop playsinline preload="metadata" data-autoview="1"></video>`}<figcaption>${esc(openTitle(o))}</figcaption></figure>`).join('')}</div></div>`;
+}
+// 見えている動画だけ自動で流し、画面から外れたら止める (押すまで黒い枠のままにしない)
+const vidObserver = new IntersectionObserver(es => es.forEach(e => { const v = e.target; if (e.isIntersecting) v.play().catch(() => {}); else v.pause(); }), { threshold: 0.5 });
+new MutationObserver(() => document.querySelectorAll('video[data-autoview]:not([data-observed])').forEach(v => { v.dataset.observed = '1'; vidObserver.observe(v); })).observe(document.body, { childList: true, subtree: true });
+document.addEventListener('click', e => {
+  const b = e.target.closest('button.playall'); if (!b) return;
+  const vs = [...b.closest('.vids').querySelectorAll('video')];
+  const playing = vs.some(v => !v.paused);
+  vs.forEach(v => { if (playing) v.pause(); else { v.currentTime = 0; v.play().catch(() => {}); } });
+  b.textContent = playing ? '▶ 全部を同時に再生' : '■ 止める';
+});
+// 選択肢の動画の送り (1 本ずつ大きく)。押した結果は隠した input に入れ、「回答する」で今までどおり送る。
+// 「残す・選ばない」は input に出ないので、チケットごとに vDecided とブラウザの下書きに残す (読み直しで消えない)
+const VDEC_KEY = 'coord-vdecided';
+const vDecided = (() => { try { return JSON.parse(localStorage.getItem(VDEC_KEY) || '{}'); } catch { return {}; } })();
+const saveVDecided = () => { try { localStorage.setItem(VDEC_KEY, JSON.stringify(vDecided)); } catch {} };
+const vcarOf = car => { const id = car.closest('li[data-id]')?.dataset.id || ''; return { id, data: JSON.parse(car.dataset.v || '[]'), dec: (vDecided[id] = vDecided[id] || {}) }; };
+function vcarRender(car) {
+  const { data, dec } = vcarOf(car);
+  car.querySelectorAll('input').forEach(i => { if (i.checked && dec[i.value] === undefined) dec[i.value] = true; });
+  const n = data.length, i = Math.min(Math.max(+car.dataset.i || 0, 0), n), excl = car.classList.contains('exclude');
+  const word = d => d ? (excl ? '外す' : '選ぶ') : (excl ? '残す' : '選ばない');
+  const stage = car.querySelector('.vstage'), sum = car.querySelector('.vsum');
+  car.querySelector('.vcount').textContent = i < n ? `${i + 1} / ${n}` : `全 ${n} 案の結果`;
+  car.querySelector('.vprev').disabled = i === 0; car.querySelector('.vnext').disabled = i >= n;
+  car.querySelector('.vpick').hidden = i >= n;
+  if (i < n) {
+    const o = data[i], d = dec[o.label];
+    if (stage.dataset.src !== o.src) { stage.dataset.src = o.src; stage.innerHTML = `${IN_APP ? appGif(o.src) : `<video src="${o.src}" autoplay muted loop playsinline controls></video>`}<div class="vcap"></div>`; }
+    stage.querySelector('.vcap').innerHTML = `<b>${esc(o.label)}</b>${d === undefined ? '' : `<span class="vstate ${d ? 'yes' : 'no'}">${word(d)}</span>`}${o.description ? `<div class="d">${esc(o.description)}</div>` : ''}`;
+    sum.innerHTML = '';
+  } else {
+    stage.innerHTML = ''; delete stage.dataset.src;
+    const list = (h, xs) => xs.length ? `<div class="vgroup"><h4>${h} (${xs.length})</h4>${xs.map(o => `<button type="button" class="vjump" data-k="${data.indexOf(o)}">${esc(o.label)}</button>`).join('')}</div>` : '';
+    const yes = data.filter(o => dec[o.label] === true), no = data.filter(o => dec[o.label] === false), un = data.filter(o => dec[o.label] === undefined);
+    sum.innerHTML = (excl ? list('残ったもの', no) + list('外したもの', yes) : list('選んだもの', yes) + list('選ばなかったもの', no)) + list('まだ決めていないもの', un)
+      + '<p class="d">案を押すとその動画に戻る。決め終えたら下の「回答する」で送る</p>';
+  }
+  car.querySelectorAll('input').forEach(inp => { inp.checked = dec[inp.value] === true; });
+}
+const vPos = {};  // チケットごとに今見ている案の番号 (一覧の描き直しで 1 本目に戻らない)
+function watchOptionVideos() { document.querySelectorAll('.vcar').forEach(car => { const id = car.closest('li[data-id]')?.dataset.id; if (id && vPos[id] !== undefined) car.dataset.i = String(vPos[id]); vcarRender(car); }); }
+document.addEventListener('click', e => {
+  const car = e.target.closest && e.target.closest('.vcar'); if (!car) return;
+  const { data, dec } = vcarOf(car);
+  let i = +car.dataset.i || 0;
+  if (e.target.closest('.vprev')) i--;
+  else if (e.target.closest('.vnext')) i++;
+  else if (e.target.closest('.vjump')) i = +e.target.closest('.vjump').dataset.k;
+  else if (e.target.closest('.vyes') || e.target.closest('.vno')) {
+    const yes = !!e.target.closest('.vyes');
+    // 1 つだけ選ぶ質問で「選ぶ」を押したら、ほかの案は選ばないにして結果へ進む
+    if (yes && car.querySelector('input')?.type === 'radio') { data.forEach(o => { dec[o.label] = false; }); dec[data[i].label] = true; i = data.length; }
+    else { dec[data[i].label] = yes; i++; }
+    saveVDecided();
+  } else return;
+  car.dataset.i = String(i); vcarRender(car);
+  const li = car.closest('li[data-id]'); if (li) { vPos[li.dataset.id] = +car.dataset.i; saveDraft(li); }
+});
+// コピーする文は内容をチケットの中にそのまま出し、コピーのボタンはその下 (貼るまで内容が分からない形にしない)
+function copyBlock(t, o, i) {
+  const body = o.text != null ? `<div class="copy-text">${esc(o.text)}</div>${o.text_cut ? '<div class="copy-note">長いので途中まで。コピーのボタンは全文をコピーする</div>' : ''}`
+    : `<div class="copy-note">${esc(o.text_error || '内容を読めなかった')}</div>`;
+  return `<div class="copy-block"><div class="copy-label">${esc(o.label)}</div>${body}<button class="act" data-id="${esc(t.id)}" data-i="${i}" data-kind="copy" data-label="${esc(o.label)}">📋 コピー</button></div>`;
+}
+// コメントの時刻 (MM/DD HH:MM)。作り直したチケットは説明の 1 行目で「あなたの MM/DD HH:MM のコメントに答えて」と時刻で指すので、
+// どのコメントへの答えかを本文の引きコピー無しで見られるよう、返事が無くても上に出す
+function commentAt(c) { const a = String(c.at || ''); return a.slice(5, 10).replace('-', '/') + ' ' + a.slice(11, 16); }
+// チケットの文に出るファイル・添付 (server の with_item_files)。PDF は 1 枚目、絵はそのまま、下の白い余白は切ってある。
+// 開く (PDF はプレビュー・HTML は本人の画面) とファイルの一覧で見せるボタンを横に置く (どのファイルかが一覧で分かるように)
+// PC の仕組みの呼び名 (サーバーが meta.pc_words で返す。無ければ一般の語)
+// 見出しの文字列 (サーバーが渡す値 heading_mark。既定「##」) で始まる行 → [行, 見出しの文]。「#」の並びの見出しは上で別に読む
+const headingMatch = line => { const m = (window.__meta || {}).heading_mark || '##'; return line.startsWith(m) ? [line, line.slice(m.length).replace(/^\s*/, '')] : null; };
+const isBrowserKind = o => o.kind === 'browser' || ((window.__meta || {}).browser_kind_aliases || []).includes(o.kind);
+// 開く先が URL ならそのリンク (横にコピーのボタンを出す)。ファイルの開く先には出さない
+const linkOf = o => o.url || (/^https?:\/\//.test(String(o.path || '')) ? o.path : '');
+// 押すとクリップボードにリンクを入れ、ボタンに短く「コピーした」と出す。クリップボードの API が使えない画面 (アプリの埋め込みなど) では選んでコピーする
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* 下の形で試す */ }
+  const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  ta.remove(); return ok;
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('button.copylink'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const ok = await copyText(b.dataset.url || '');
+  b.textContent = ok ? 'コピーした' : 'コピーできない'; b.classList.add('copied');
+  clearTimeout(b.__t); b.__t = setTimeout(() => { b.textContent = '🔗'; b.classList.remove('copied'); }, 1500);
+});
+const pcWord = k => (((window.__meta || {}).pc_words || {})[k]) || ({ container: 'コンテナ', browser: 'ブラウザ', file_manager: 'ファイルの一覧' })[k];
+function filesBlock(t) {
+  const fs = t.files || [];
+  if (!fs.length) return '';
+  // worktree のパスの形 (インターフェース runtime.worktree_path_pattern) は、サーバーが meta.worktree_path で渡す。無ければ worktree をパスから見分けない
+  const wtPath = (window.__meta || {}).worktree_path || '';
+  const wtOf = p => (wtPath && String(p).match(new RegExp('^' + wtPath + '/')) || [])[1] || '';
+  return `<div class="files"><div class="files-head">添付 ${fs.length} 件</div>${fs.map(f => isPdf(f) ? pdfBlock(f, f.name) : `<figure class="file">${f.thumb ? `<img loading="lazy" src="/api/thumb?path=${encodeURIComponent(f.path)}" alt="${esc(f.name)}">` : ''}<figcaption><b>${esc(f.name)}</b>
+    <span class="open-pair"><button class="open" data-kind="item-file" data-wt="${esc(wtOf(f.path))}" data-path="${esc(f.path)}">↗ 開く</button><button class="open reveal" data-path="${esc(f.path)}" title="${esc(pcWord('file_manager'))} で表示" aria-label="${esc(f.name)} を ${esc(pcWord('file_manager'))} で表示">📁</button></span></figcaption></figure>`).join('')}</div>`;
+}
+// チケットの内容を作るのに使ったモデル (窓口のスクリプトが担当の会話の記録から拾う。拾えなければ「不明」で、空欄にしない)。
+// 空のときの絵。既定は線の汎用の形 (丸の中のチェック)。持ち主の絵はレイヤーの値 empty_art (画像の URL) で差し替える
+// 下げるボタンの線のアイコン (字の色で描く。絵文字は端末で色と形が変わる)
+const ICON_DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>';
+const ICON_MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
+const EMPTY_ICON = '<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="19"/><path d="M16 24.5l5.5 5.5L32.5 19"/></svg>';
+function emptyArt(text) {
+  const art = (window.__meta || {}).empty_art || '';
+  const pic = /^(https?:|data:image\/|\/)/.test(art) ? `<img src="${esc(art)}" alt="">` : EMPTY_ICON;
+  return `<div class="empty-art">${pic}<span>${esc(text)}</span></div>`;
+}
+// 軽いモデル (サーバーが meta.lite_models で渡す正規表現。インターフェース agent.lite_models) は目立たせる
+function modelTag(t) {
+  const m = t.models || {};
+  const label = m.label || '拾っている途中';
+  const head = label.split(' / ')[0];  // 本体のモデル。下請けだけ軽いモデルなのは普段どおりなので色を付けない
+  const lite = (window.__meta && window.__meta.lite_models) || '';
+  const tip = m.since ? `このチケットの前の版から今の版まで (${new Date(m.since * 1000).toLocaleString('ja-JP')} 〜 ${new Date(m.until * 1000).toLocaleString('ja-JP')}) の${m.worktree ? ` ${m.worktree} の` : ''}会話の記録から拾った` : 'まだ読み込んでいない (監視のプロセスが 1 分ごとに読み込む)';
+  const sub = (label.split(' / ')[1] || '').replace(/^下請け /, '').replace(/ \(\d+ 本\)$/, '');
+  const shown = head + (sub && !/なし/.test(sub) && sub !== head ? ` (下請け ${sub})` : '');
+  return `<span class="model-tag${lite && new RegExp(lite).test(head) ? ' lite' : ''}${label === '不明' ? ' unknown' : ''}" title="${esc(label + ' / ' + tip)}">${esc(shown)}</span>`;
+}
+// チケットの畳んだ欄 (レイヤーの値 folded_item_fields: [{field, title, short, open}]。サーバーが meta.folded_item_fields で渡す)。
+// field の行の並びを畳んで出し、見出しに short の語の後ろの 16 進の頭 6 字を添える。open が真の欄は開いて出す (読まれずに通ると困る欄)
+function foldedFields(t) {
+  return ((window.__meta && window.__meta.folded_item_fields) || []).map(f => {
+    const rows = t[f.field];
+    if (!Array.isArray(rows) || !rows.length) return '';
+    const re = f.short ? new RegExp(f.short.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[:：]\\s*([0-9a-f]{6})') : null;
+    const head = re ? rows.map(x => (String(x).match(re) || [])[1]).find(Boolean) : '';
+    return `<details class="criteria ${esc(f.field.replace(/_/g, '-'))}"${f.open ? ' open' : ''}><summary>${esc(f.title || f.field)}${head ? ' · ' + esc(f.short + ': ' + head + '…') : ''}</summary><ul>${rows.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>`;
+  }).join('');
+}
+// 'YYYY-MM-DD HH:MM…' を 'M/D HH:MM' にする (頭の 0 を落とす)
+function mdhm(at) {
+  const m = String(at || '').match(/^\d{4}-(\d\d)-(\d\d)[ T](\d\d:\d\d)/);
+  return m ? `${+m[1]}/${+m[2]} ${m[3]}` : String(at || '').slice(5, 16);
+}
+// 一覧のチケットのカード (一覧とスレッドの「今の質問」で同じ形)
+// 本人が付ける優先の段階 (高・中・低。既定は中)。下げる (並び) とは別で、窓口が担当へ依頼を積むかの決まりに使う
+const PRIORITY_NAMES = { high: '高', mid: '中', low: '低' };
+// 押した段階を 2 分覚えて重ねる (別の端末から中継で押したとき、届くまでの間に読み直した一覧に前の段階が出るため)
+const prioLocal = {};
+function priorityBar(t) {
+  const now = ((window.__priority || {})[t.id] || {}).level || 'mid';
+  return `<div class="prio" role="group" aria-label="優先">${['high', 'mid', 'low'].map(l => `<button type="button" class="prio-btn${l === now ? ' on' : ''}" data-id="${esc(t.id)}" data-level="${l}" aria-pressed="${l === now}">${PRIORITY_NAMES[l]}</button>`).join('')}</div>`;
+}
+function itemCard(t, comments, lowered, held) {
+    const cs = comments[t.id] || []; const lastC = cs[cs.length - 1];
+    const low = lowered[t.id];
+    return `<li data-id="${esc(t.id)}" data-kind="${esc(t.kind)}"${low ? ' class="lowered"' : ''}>
+      <div>${held ? `<button class="lower" data-id="${esc(t.id)}" data-back="1">↑ 一覧に戻す</button><span class="lowered-mark">保留 ${esc(mdhm((t.held || {}).at))}</span>` : `<button class="lower${low ? '' : ' icon'}" data-id="${esc(t.id)}" data-lowered="${low ? '1' : ''}"${low ? '' : ' title="優先度を下げる" aria-label="優先度を下げる"'}>${low ? '↑ 上に戻す' : ICON_DOWN}</button>${low ? '' : `<button class="lower morning icon" data-id="${esc(t.id)}" data-until="morning" title="朝まで下げる" aria-label="朝まで下げる">${ICON_MOON}</button>`}`}${t.task_id ? `<span class="task-id" title="このチケットが結ぶ作業の記録のタスク">${esc(t.task_id)}</span>` : ''}${held ? '' : priorityBar(t)}${modelTag(t)}${t.origin ? `<button type="button" class="item-origin" data-origin="${esc(t.id)}" title="押すと、その時の話の流れを開く">${esc(t.origin)}</button>` : ''}${low ? `<span class="lowered-mark">下げた ${esc(mdhm(low.at))}${low.until ? ` ・ ${esc(mdhm(low.until))} に戻る` : ''}</span>` : ''}</div>
+      <h3>${esc(t.title)}</h3>
+      ${(t.criteria || []).length ? `<details class="criteria"><summary>外す基準 (${t.criteria.length})</summary><table>${t.criteria.map(c => `<tr><th>${esc(c.label)}</th><td>${esc(c.detail)}</td></tr>`).join('')}</table></details>` : ''}
+      ${(t.reply || lastC) ? `<div class="reply">${(held ? cs : lastC ? [lastC] : []).map(c => `<div class="asked">あなたのコメント (${esc(commentAt(c))}): ${esc(c.note)}</div>`).join('')}${t.reply ? `<div class="md">${mdLite(t.reply)}</div>${flagBar('item', t.id, true, (window.__itemFlags || {})[t.id])}` : ''}</div>` : ''}
+      <div class="more-body${expandedItems.has(t.id) ? '' : ' folded'}">
+      ${(t.images && t.images.length) ? `<div class="shots">${t.images.map(im => `<figure><img src="/api/img?path=${encodeURIComponent(im.path)}" alt="${esc(im.title || '')}"><figcaption>${im.title ? `<b>${esc(im.title)}</b>` : ''}${esc(im.caption || '')}</figcaption></figure>`).join('')}</div>` : ''}
+      ${(t.flows && t.flows.length) ? `<div class="flows">${t.flows.map(f => `<div class="flow"><div class="flow-title">${esc(f.option || '')}${f.scene ? `<span>${esc(f.scene)}</span>` : ''}</div><div class="flow-steps">${(f.steps || []).map((st, k) => `<figure><img src="/api/img?path=${encodeURIComponent(st.path)}" alt="${esc(st.what || '')}"><figcaption><b>${k + 1}</b>${esc(st.what || '')}</figcaption></figure>`).join('')}</div></div>`).join('')}</div>` : ''}
+      ${t.why ? `<div class="why md">${mdLite(t.why)}</div>` : ''}
+      ${t.context ? `<p class="context">${esc(t.context)}</p>` : ''}
+      </div><button class="more" data-id="${esc(t.id)}">${expandedItems.has(t.id) ? '閉じる' : 'もっと見る'}</button>
+      ${filesBlock(t)}
+      ${t.how ? `<p class="how">${linkify(t.how)}</p>` : ''}
+      ${foldedFields(t)}
+      ${(t.steps && t.steps.length) ? `<details class="steps"><summary>手順を見る (${t.steps.length} ステップ)</summary><ol>${t.steps.map(st => typeof st === 'string' ? `<li><b>${esc(st)}</b></li>` : `<li><b>${esc(st.title)}</b><p>${linkify(st.detail)}</p></li>`).join('')}</ol></details>` : ''}
+      ${videoGrid(t)}
+      ${(t.open || []).filter(isPdf).map(o => pdfBlock(o, openTitle(o))).join('')}
+      ${(t.open || []).filter(o => !isVideo(o) && !isPdf(o)).map(o => `<span class="open-pair"><button class="open" data-wt="${esc(o.worktree)}" data-path="${esc(o.path || o.url)}" data-kind="${esc(o.kind || '')}"${isBrowserKind(o) ? ` title="ログインしている ${esc(pcWord('browser'))} で開く"` : ''}>↗ ${esc(openTitle(o))}${isBrowserKind(o) ? ` (${esc(pcWord('browser'))})` : ''}</button>${o.kind === 'file' ? `<button class="open reveal" data-path="${esc(o.reveal || o.path)}" title="${esc(pcWord('file_manager'))} で表示" aria-label="${esc(openTitle(o))} を ${esc(pcWord('file_manager'))} で表示">📁</button>` : ''}${linkOf(o) ? `<button type="button" class="open reveal copylink" data-url="${esc(linkOf(o))}" title="リンクをコピー" aria-label="${esc(openTitle(o))} のリンクをコピー">🔗</button>` : ''}</span>`).join('')}
+      ${(t.acts || []).map((o, i) => o.kind === 'copy' ? copyBlock(t, o, i) : `<button class="act" data-id="${esc(t.id)}" data-i="${i}" data-kind="${esc(o.kind)}" data-label="${esc(o.label)}">➤ ${esc(o.label)}</button>`).join(' ')}
+      ${answerBox(t, false)}</li>`;
+}
+// コメントを返したチケットの欄は出さない (送信先はスクリプトが管理する)。送信先の監視は窓口のスクリプトの側で持つ
+// 答えはすぐに送らず、通知が出ている間 (UNDO_MS) は取り消せる (メールの送信の取り消しと同じ形。押し間違いを戻せる)。
+// 待っている間はチケットを一覧から隠し、時間が来たら送る。ページを閉じるときは待っている答えをその場で送る
+const UNDO_MS = 6000;
+const pendingSend = new Map();  // チケットの id → { send, timer }
+// 送った答えがサーバーの内容に載るまで隠しておくチケット: id → { until, prev }。prev は送る前に見えていた最後の答えの時刻。
+// 送る前に始めた読み直しの返事には答えが載っていないので、隠さないと答えたチケットが一覧に戻る
+const SENT_HOLD_MS = 60000, justSent = new Map();
+let seenAt = {};
+function sentHidden(id, lastAt) {
+  const e = justSent.get(id);
+  if (e && (Date.now() > e.until || (lastAt[id] || '') > e.prev)) { justSent.delete(id); return false; }
+  return !!e;
+}
+function deferAnswer(id, send) {
+  return new Promise(resolve => {
+    const prev = pendingSend.get(id); if (prev) { clearTimeout(prev.timer); prev.cancel(); }
+    let toast = document.getElementById('undo-toast');
+    if (!toast) { toast = document.createElement('div'); toast.id = 'undo-toast'; toast.setAttribute('role', 'status'); document.body.appendChild(toast); }
+    toast.innerHTML = '<span>回答を送ります</span><button type="button">取り消す</button>'; toast.hidden = false;
+    const finish = () => { pendingSend.delete(id); if (![...pendingSend.keys()].length) toast.hidden = true; };
+    const entry = { send: async () => {
+                      clearTimeout(entry.timer); justSent.set(id, { until: Infinity, prev: seenAt[id] || '' }); finish();
+                      let r = null;
+                      try { r = await send(); } catch (e) { alert('送れませんでした: 通信に失敗しました'); }
+                      if (r && r.ok) { const e = justSent.get(id); if (e) e.until = Date.now() + SENT_HOLD_MS; }
+                      else { justSent.delete(id); if (!r) { lastStamp = null; load(true); } }  // 送れなければ一覧に戻す
+                      resolve(r);
+                    },
+                    cancel: () => { finish(); resolve(null); } };
+    entry.timer = setTimeout(entry.send, UNDO_MS);
+    pendingSend.set(id, entry);
+    toast.querySelector('button').onclick = () => { clearTimeout(entry.timer); entry.cancel(); lastStamp = null; load(true); };
+    lastStamp = null; load(true);
+  });
+}
+window.addEventListener('pagehide', () => { for (const e of [...pendingSend.values()]) e.send(); });
+function renderTodo(state, answers, lowered) {
+  // 「朝まで下げる」は until を過ぎたら下げていない扱い (記録は残るが効かない)
+  const now = new Date(), pad = n => String(n).padStart(2, '0');
+  const nowStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  lowered = Object.fromEntries(Object.entries(lowered || {}).filter(([, v]) => !v.until || v.until > nowStr));
+  const comments = {};
+  for (const a of answers) if (!a.choices || !a.choices.length || a.choices[0] === 'コメント') (comments[a.question_id] = comments[a.question_id] || []).push(a);
+  const items = state.todo || [];
+  // 本人が押したチケットは消す。拾うのは窓口の仕事。窓口が直す (revised_at が新しくなる) と、また出る
+  const lastAt = {}; for (const a of answers) lastAt[a.question_id] = a.at;
+  seenAt = lastAt;
+  const shown = items.filter(t => (!lastAt[t.id] || (t.revised_at && t.revised_at > lastAt[t.id])) && !sentHidden(t.id, lastAt) && !pendingSend.has(t.id));
+  // 本人が下げたチケットは消さずに下へ回す。窓口が並べ替えても、本人が戻すまで下のまま
+  const open = [...shown.filter(t => !lowered[t.id]), ...shown.filter(t => lowered[t.id])];
+  // 普通のチケットと、本人が優先度を下げたチケットの数を分けて出す
+  const lowCount = open.filter(t => lowered[t.id]).length, normalCount = open.length - lowCount;
+  const tc = document.getElementById('tcount'); tc.textContent = normalCount; tc.className = 'count' + (normalCount ? '' : ' zero');
+  const tl = document.getElementById('tlowcount'); tl.textContent = `下げた ${lowCount}`; tl.hidden = !lowCount;
+  // チケットの内容が変わっていなければ手を付けない (担当の状態の自動取得だけで一覧を作り直すと、図の読み直しと開いた欄の閉じで見ている位置がずれる)
+  if (!patchKeyed(document.getElementById('todo'), open.map(t => [t.id, itemCard(t, comments, lowered)]), `<li class="empty">${emptyArt('いまはありません。')}</li>`)) return;
+  bindItems('#todo', () => { lastStamp = null; load(true); });
+  fitOrigins();
+}
+// どこから来たかを、広い画面では番号の行 (右の下げるボタンの手前) に収まる幅まで縮め、収まらない分は … にする。狭い画面は次の行に回して幅いっぱい
+function fitOrigins() {
+  for (const o of document.querySelectorAll('#todo .item-origin')) {
+    o.style.maxWidth = '';
+    if (innerWidth <= 640) continue;
+    const head = o.parentElement, mt = head.querySelector('.model-tag');
+    if (!mt) continue;
+    const right = Math.min(head.getBoundingClientRect().right, ...[...head.querySelectorAll('button.lower')].map(b => b.getBoundingClientRect().left));
+    let w = Math.max(80, Math.floor(right - mt.getBoundingClientRect().right - 12 - 8));
+    o.style.maxWidth = w + 'px';
+    while (w > 80 && o.getBoundingClientRect().top > mt.getBoundingClientRect().top + 6) { w -= 8; o.style.maxWidth = w + 'px'; }
+  }
+}
+window.addEventListener('resize', fitOrigins);
+// 内容が同じなら書き換えない (同じ表を書き直すだけでも、選んだ文字と見ている位置が外れる)
+function setHtml(el, html) { if (el.__html !== html) { el.innerHTML = html; el.__html = html; } }
+// 一覧の上端に見えている子 (data-id か data-key を持つもの) と、その画面の上からの位置。消えていく途中の子は使わない
+// 優先度を下げる・戻すで並びが動くチケット (押したチケット)。画面の上端のチケットがそれなら、スクロールを動かさない
+// (合わせると、押したチケットに付いて一覧の下まで画面が降りる。動かさなければ、次のチケットが押したチケットの場所に上がってくる)
+// 押したチケットは scrollAnchor.moved = { id, at } に置く (10 秒で忘れる)
+function scrollAnchor() {
+  const m = scrollAnchor.moved, moved = m && Date.now() - m.at < 10000 ? m.id : null;
+  for (const el of document.querySelectorAll('#todo > li[data-id], #children > [data-key]')) {
+    if (el.__leaving) continue;
+    const r = el.getBoundingClientRect(); if (r.height && r.bottom > 0) return moved && el.dataset.id === moved ? null : { el, box: el.parentNode, top: r.top };
+  }
+  return null;
+}
+// 閉じた子を、高さ・上下の余白・不透明度を縮めてから外す (いきなり消すと下のチケットが跳ね上がり、見ている位置を見失う)。
+// 動きを減らす設定ではすぐ外す
+const LEAVE_MS = 250;
+function leave(el) {
+  el.__leaving = true;
+  if (!window.matchMedia || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { el.remove(); return; }
+  const st = el.style;
+  st.height = el.offsetHeight + 'px'; st.overflow = 'hidden'; st.pointerEvents = 'none'; st.boxSizing = 'border-box';
+  void el.offsetHeight;  // 今の高さを一度描かせてから縮める
+  st.transition = `height ${LEAVE_MS}ms ease, margin ${LEAVE_MS}ms ease, padding ${LEAVE_MS}ms ease, border-width ${LEAVE_MS}ms ease, opacity ${LEAVE_MS}ms ease`;
+  st.height = '0px'; st.marginTop = st.marginBottom = '0px'; st.paddingTop = st.paddingBottom = '0px'; st.borderTopWidth = st.borderBottomWidth = '0px'; st.opacity = '0';
+  setTimeout(() => el.remove(), LEAVE_MS + 30);
+}
+// キーつきの html の並びで box の子を直す。html が同じ子は作り直さず残す (図・動画・開いた欄・入力がそのまま)。
+// 変わった子だけ差し替え、開いていた details を順に開き直す。並びから消えた子は縮めてから外す。
+// 描き直しの前に上端に見えていた子が、同じ高さに来るよう戻す。何も変わらなければ false
+function patchKeyed(box, rows, emptyHtml) {
+  const html = rows.length ? rows.map(r => r[1]).join('') : emptyHtml;
+  if (box.__html === html) return false;
+  if (!rows.length && emptyHtml) rows = [['\u0000empty', emptyHtml]];
+  const anchor = scrollAnchor();
+  const tpl = document.createElement('template');
+  const make = (key, h) => { tpl.innerHTML = h; const el = tpl.content.firstElementChild; el.__key = key; el.__html = h; return el; };
+  if (box.__html === undefined) {
+    box.innerHTML = '';
+    for (const [key, h] of rows) box.appendChild(make(key, h));
+  } else {
+    const old = new Map([...box.children].filter(el => !el.__leaving && el.__key !== undefined).map(el => [el.__key, el]));
+    const replaced = [];
+    const nodes = rows.map(([key, h]) => {
+      const prev = old.get(key); old.delete(key);
+      if (prev && prev.__html === h) return prev;
+      const el = make(key, h);
+      if (prev) { const was = [...prev.querySelectorAll('details')].map(d => d.open); el.querySelectorAll('details').forEach((d, i) => { if (was[i]) d.open = true; }); prev.__leaving = true; replaced.push(prev); }
+      return el;
+    });
+    for (const el of old.values()) el.__leaving = true;
+    // 並びが同じ子は動かさない (動かすと動画が止まる)。消えていく子はその場に残し、並べる相手にしない
+    const live = el => { while (el && el.__leaving) el = el.nextElementSibling; return el; };
+    let ref = live(box.firstElementChild);
+    for (const el of nodes) {
+      if (el === ref) ref = live(ref.nextElementSibling);
+      else box.insertBefore(el, ref || null);
+    }
+    replaced.forEach(el => el.remove());
+    for (const el of old.values()) leave(el);
+  }
+  box.__html = html;
+  // 上端の子が差し替わったときは、同じキーの新しい子で合わせる
+  const at = anchor && (anchor.el.isConnected && !anchor.el.__leaving ? anchor.el
+    : anchor.box === box ? [...box.children].find(el => !el.__leaving && el.__key === anchor.el.__key) : null);
+  if (at) { const d = at.getBoundingClientRect().top - anchor.top; if (d) window.scrollBy(0, d); }
+  return true;
+}
+// チケットのカードのボタン (一覧とスレッドで同じ)。after は送った後の描き直し
+function bindItems(root, after) {
+  markOverflow();
+  watchOptionVideos();
+  for (const img of document.querySelectorAll(`${root} .more-body img`)) if (!img.complete) img.addEventListener('load', markOverflow, { once: true });
+  document.querySelectorAll(`${root} button.reveal:not(.copylink)`).forEach(b => b.onclick = async () => {
+    const r = await fetch('/api/reveal', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ path: b.dataset.path }) });
+    if (!r.ok) alert('開けませんでした: ' + (await r.json()).error);
+  });
+  bindOpen(root);
+  // 手順の中の「クリップボードに入れる」「担当に通知する」をボタン 1 回で (本人に画面を探させない)
+  document.querySelectorAll(`${root} button.act`).forEach(b => b.onclick = async () => {
+    b.disabled = true; const old = b.textContent; b.textContent = '処理中…';
+    const r = await fetch('/api/act', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id: b.dataset.id, i: Number(b.dataset.i) }) });
+    const j = await r.json(); b.textContent = j.ok ? (j.done || '済み') + ' ✓' : old; b.disabled = false; if (!j.ok) { alert('できませんでした: ' + (j.error || '')); return; }
+    // 「送った」などの報告も押したら消す。コピーは手順の途中なので残す
+    if (b.dataset.kind === 'copy') return;
+    const sent = await deferAnswer(b.dataset.id, () => fetch('/api/answer', { method:'POST', keepalive:true, headers:{'Content-Type':'application/json'}, body: JSON.stringify({ question_id:b.dataset.id, choices:[b.dataset.label], note:'' }) }));
+    if (sent) after();
+  });
+  document.querySelectorAll(`${root} button.prio-btn`).forEach(b => b.onclick = async () => {
+    if (b.classList.contains('on')) return;
+    b.disabled = true;
+    const r = await fetch('/api/priority', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id: b.dataset.id, level: b.dataset.level }) });
+    if (!r.ok) { alert('できませんでした: ' + (await r.json()).error); b.disabled = false; return; }
+    prioLocal[b.dataset.id] = { level: b.dataset.level, t: Date.now() }; (window.__priority = window.__priority || {})[b.dataset.id] = { level: b.dataset.level };
+    // 一覧の描き直しは数秒後なので、押した段階をすぐ点ける (点かないと押せていないように見える)
+    b.parentElement.querySelectorAll('.prio-btn').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+    b.disabled = false; after();
+  });
+  document.querySelectorAll(`${root} button.lower`).forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    scrollAnchor.moved = { id: b.dataset.id, at: Date.now() };
+    // 押した瞬間にその場で動かす (サーバーの返事と一覧の取り直しを待つと、スマホでは数秒かかる)。失敗したら元に戻す
+    const li = b.closest('li'), parent = li && li.parentElement, nextSib = li && li.nextSibling, wasLowered = !!(li && li.classList.contains('lowered'));
+    const moveNow = !b.dataset.back && li && parent;
+    if (moveNow) {
+      const lowering = !b.dataset.lowered;
+      if (lowering) parent.appendChild(li); else parent.insertBefore(li, parent.firstChild);
+      li.classList.toggle('lowered', lowering);
+    }
+    const undo = () => { if (moveNow) { parent.insertBefore(li, nextSib); li.classList.toggle('lowered', wasLowered); } b.disabled = false; };
+    let r;
+    try { r = await fetch('/api/lower', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(b.dataset.back ? { id: b.dataset.id, back: true } : { id: b.dataset.id, lowered: !b.dataset.lowered, until: b.dataset.until || null }) }); }
+    catch (e) { undo(); alert('できませんでした: 通信に失敗しました'); return; }
+    if (!r.ok) { undo(); alert('できませんでした: ' + (await r.json()).error); return; }
+    after();
+  });
+  document.querySelectorAll(`${root} button.clear`).forEach(b => b.onclick = () => {
+    const li = b.closest('li'); li.querySelectorAll('input:checked').forEach(i => { i.checked = false; });
+    if (vDecided[li.dataset.id]) { delete vDecided[li.dataset.id]; saveVDecided(); li.querySelectorAll('.vcar').forEach(c => { c.dataset.i = '0'; vcarRender(c); }); }
+    delete vPos[li.dataset.id];
+    saveDraft(li);
+  });
+  // 送るボタン: カードの中のほかの役のボタン (出所のラベルも) を除いた全部。役のボタンを足したら、ここで除く
+  for (const li of document.querySelectorAll(`${root} li[data-id]`)) {
+    const open = rejectOpen.has(li.dataset.id), box = li.querySelector('.rj'), tg = li.querySelector('button.rj-toggle');
+    if (box) box.hidden = !open; if (tg) tg.setAttribute('aria-expanded', String(open));
+  }
+  document.querySelectorAll(`${root} button.rj-toggle`).forEach(b => b.onclick = () => {
+    const li = b.closest('li[data-id]'), id = li.dataset.id, box = li.querySelector('.rj');
+    if (rejectOpen.has(id)) rejectOpen.delete(id); else rejectOpen.add(id);
+    box.hidden = !rejectOpen.has(id); b.setAttribute('aria-expanded', String(rejectOpen.has(id)));
+  });
+  document.querySelectorAll(`${root} button.rj-row`).forEach(b => b.onclick = async () => {
+    const li = b.closest('li[data-id]'), id = li.dataset.id, ta = li.querySelector('textarea');
+    const text = ta ? ta.value : '';
+    // 「書いて差し戻す…」は上の欄に書いた文で差し戻す。まだ書いていなければ欄へ移る (もう一度押すと送る)
+    if (b.dataset.write && !text.trim()) {
+      if (ta) { ta.placeholder = '差し戻す理由を書き、もう一度「' + REJECT_WRITE + '」を押す'; ta.focus(); ta.scrollIntoView({ block: 'center' }); }
+      return;
+    }
+    const note = b.dataset.write ? '差し戻し: ' + text.trim() : rejectNote(b.dataset.reason, text);
+    b.disabled = true;
+    const r = await deferAnswer(id, () => fetch('/api/answer', { method:'POST', keepalive:true, headers:{'Content-Type':'application/json'}, body: JSON.stringify({ question_id:id, choices:['コメント'], note }) }));
+    if (!r) { b.disabled = false; return; }  // 取り消した。開いた一覧と書きかけはそのまま
+    if (!r.ok) { alert('送れませんでした: ' + (await r.json()).error); b.disabled = false; lastStamp = null; load(true); return; }
+    rejectOpen.delete(id); clearDraft(id); after();
+  });
+  document.querySelectorAll(`${root} button:not(.open):not(.more):not(.pdf-more):not(.act):not(.playall):not(.clear):not(.lower):not(.prio-btn):not(.item-origin):not(.vcar button):not(.rj-toggle):not(.rj-row)`).forEach(btn => btn.onclick = async () => {
+    const li = btn.closest('li'), id = li.dataset.id;
+    let choices = [...li.querySelectorAll('input:checked')].map(i => i.value);
+    const note = li.querySelector('textarea').value;
+    if (btn.dataset.mode === 'done') choices = ['済んだ'];
+    else if (btn.dataset.mode === 'comment') { if (!note.trim()) { alert('コメントを書いてください'); return; } choices = ['コメント']; }
+    else if (!choices.length && !note.trim()) { alert('選択するか、補足を書いてください'); return; }
+    btn.disabled = true;
+    const r = await deferAnswer(id, () => fetch('/api/answer', { method:'POST', keepalive:true, headers:{'Content-Type':'application/json'}, body: JSON.stringify({ question_id:id, choices, note }) }));
+    if (!r) { btn.disabled = false; return; }  // 取り消した。選んだ物と書きかけはそのまま
+    if (!r.ok) { alert('送れませんでした: ' + (await r.json()).error); btn.disabled = false; lastStamp = null; load(true); return; }
+    clearDraft(id); after();
+  });
+}
+// 窓口の混み具合 (sync_live が 1 分ごとに busy.jsonl へ 1 点ずつ書く)。今の処理待ちを大きく、直近 6 時間の推移を面で出す。
+// 混み具合のグラフ。リアルタイムに更新する
+const hhmm = t => { const d = new Date(t * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const BUSY_STALE_S = 300;  // 最後の点からこれより経てば、点を残す定期チェック (sync_live) が止まっている
+let busyStamp = null;
+function renderBusy(points, ev) {
+  const box = document.getElementById('busy');
+  const evWaiting = ev ? (ev.queued || 0) + (ev.leased || 0) : 0;
+  const now = Date.now() / 1000, last = points[points.length - 1];
+  const stale = !last || now - last.t > BUSY_STALE_S;
+  // 10 秒ごとに呼ばれる。点・受付の記録・止まったかが変わったときだけ描き直す (十字線を消さない)
+  const stamp = JSON.stringify([last && last.t, points.length, stale, evWaiting, ev && ev.stuck, ev && ev.at]);
+  if (stamp === busyStamp) return; busyStamp = stamp;
+  box.hidden = !points.length && !evWaiting && !(ev && ev.stuck);
+  if (box.hidden) return;
+  // 点が無い・古いときは、受付の記録の今の件数だけを出す (受付の記録を使う窓口だけ。ほかは分からないので -)
+  const head = last && !stale ? last : { waiting: ev ? evWaiting : null, oldest_min: null, arrived_10m: null, asks: null, answers: null };
+  const val = (v, unit) => v === null || v === undefined ? '-' : `${v} ${unit}`;
+  const upd = !last ? '<span class="upd stale">窓口の混み具合をまだ測っていない</span>' : stale ? `<span class="upd stale">${hhmm(last.t)} から窓口の混み具合を測れていない</span>` : `<span class="upd">${hhmm(last.t)} 時点・毎分更新</span>`;
+  const stuck = ev && ev.stuck ? `<div class="stuck"><b>窓口で片付かなかったもの ${ev.stuck} 件</b><ul>${(ev.stuck_items || []).map(s => `<li>${esc(s.text)}${s.why ? ` (${esc(s.why)})` : ''}</li>`).join('')}</ul></div>` : '';
+  box.innerHTML = `<h2>窓口の混み具合${upd}</h2>
+    <div class="hero"><div class="big">${head.waiting ?? '-'}<small>${head.waiting === null ? '' : '件 '}処理待ち</small></div>
+      <div class="sub"><span>一番古い待ち<b>${val(head.oldest_min, '分')}</b></span><span>直近 10 分に届いた<b>${val(head.arrived_10m, '件')}</b></span><span>うち担当の質問<b>${val(head.asks, '件')}</b></span><span>うち本人の回答<b>${val(head.answers, '件')}</b></span>${head.drafts != null ? `<span>うち出していない下書き<b>${val(head.drafts, '件')}</b></span>` : ''}${head.reports ? `<span>うち読んでいない報告<b>${val(head.reports, '件')}</b></span>` : ''}</div></div>
+    ${points.length ? '<div class="plot"></div>' : ''}${stuck}`;
+  busyPoints = points;
+  drawBusyChart();
+}
+// グラフは枠の幅に合わせて描く (縦横比を伸ばすと字が潰れるので、幅が変わったら描き直す)
+let busyPoints = [];
+function drawBusyChart() {
+  const plot = document.querySelector('#busy .plot'); if (!plot || !busyPoints.length) return;
+  const points = busyPoints, last = points[points.length - 1];
+  const W = Math.max(120, plot.clientWidth), H = 120, PL = 24, PR = 6, PB = 18, PT = 6;
+  // 右端は今。定期チェックが止まっていれば、最後の点から右が空く
+  const t1 = Math.max(Date.now() / 1000, last.t), t0 = t1 - 6 * 3600;
+  const yMax = Math.ceil(Math.max(4, ...points.map(p => p.waiting)) / 2) * 2;
+  const x = t => PL + (W - PL - PR) * (t - t0) / (t1 - t0), y = v => PT + (H - PT - PB) * (1 - v / yMax);
+  // 抜けた分 (sync_live が止まっていた間) は線を切る
+  const runs = []; let run = [];
+  for (const p of points) { if (run.length && p.t - run[run.length - 1].t > 600) { runs.push(run); run = []; } run.push(p); }
+  if (run.length) runs.push(run);
+  // 件数は整数なので階段の線で
+  const line = r => r.map((p, i) => i ? `H${x(p.t).toFixed(1)}V${y(p.waiting).toFixed(1)}` : `M${x(p.t).toFixed(1)},${y(p.waiting).toFixed(1)}`).join('');
+  const area = r => `${line(r)}V${y(0)}H${x(r[0].t).toFixed(1)}Z`;
+  const grid = [0, yMax / 2, yMax].map(v => `<line x1="${PL}" x2="${W - PR}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"${v ? ' stroke-dasharray="2 3"' : ''}/><text x="${PL - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join('');
+  // 目盛りはローカルの時刻の正時に (狭い幅は偶数の時だけ)
+  const every = W < 420 ? 2 : 1, ticks = [], first = new Date(t0 * 1000);
+  first.setMinutes(0, 0, 0); first.setHours(first.getHours() + 1);
+  for (let t = first.getTime() / 1000; t <= t1; t += 3600) if (new Date(t * 1000).getHours() % every === 0) ticks.push(`<text x="${x(t)}" y="${H - 3}" text-anchor="middle">${hhmm(t)}</text>`);
+  plot.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="直近 6 時間の窓口の処理待ちの件数">${grid}${ticks.join('')}
+    ${runs.map(r => `<path d="${area(r)}" fill="var(--green-weak)"/><path d="${line(r)}" fill="none" stroke="var(--green)" stroke-width="1.75"/>`).join('')}
+    <circle cx="${x(last.t)}" cy="${y(last.waiting)}" r="4" fill="var(--green)" stroke="#fff" stroke-width="2"/>
+    <line class="cross" y1="${PT}" y2="${H - PB}" stroke="var(--ink)" visibility="hidden"/>
+    <rect x="${PL}" y="0" width="${W - PL}" height="${H}" fill="transparent"/></svg><div class="tip" hidden></div>`;
+  // 十字線と吹き出し (一番近い 1 分の点)
+  const svg = plot.querySelector('svg'), cross = plot.querySelector('.cross'), tip = plot.querySelector('.tip');
+  const hide = () => { cross.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+  svg.onpointerleave = hide;
+  svg.onpointermove = e => {
+    const t = t0 + (e.clientX - svg.getBoundingClientRect().left - PL) / (W - PL - PR) * (t1 - t0);
+    let best = null; for (const p of points) if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+    if (!best || Math.abs(best.t - t) > 600) { hide(); return; }
+    cross.setAttribute('x1', x(best.t)); cross.setAttribute('x2', x(best.t)); cross.setAttribute('visibility', 'visible');
+    tip.hidden = false;
+    tip.innerHTML = `<b>${hhmm(best.t)}</b> 処理待ち ${best.waiting} 件<br>一番古い ${best.oldest_min} 分・10 分に ${best.arrived_10m} 件`;
+    tip.style.left = Math.min(Math.max(x(best.t), tip.offsetWidth / 2), Math.max(tip.offsetWidth / 2, W - tip.offsetWidth / 2)) + 'px';
+  };
+}
+window.addEventListener('resize', drawBusyChart);
+
+// 一覧の頭の 1 本のバー。出すのは、本人が見てすることのある数だけ: 放置 (AI の側の番なのに動いていない依頼。多ければ窓口に直させる。目標 0) と、
+// 社内の人を待っている依頼 (その人に声をかける。1 件以上のときだけ)。依頼の総数・増減・済みの数・答え待ちの数は、見てすることが無いので出さない。
+// 押すと、放置の依頼の一覧 (題と止まっている理由) が開く。数も一覧も依頼の単位で、タスクの行は出さない
+function renderNeglect(b) {
+  const el = document.getElementById('neglect');
+  el.hidden = !b;
+  if (el.hidden) return;
+  const open = document.getElementById('neglect-band')?.open ? ' open' : '';
+  const ps = b.persons || [], rows = b.rows || [];
+  const waits = ps.length ? '／ 社内の人を待っている依頼: ' + ps.slice(0, 3).map(([nm, c]) => `${esc(nm)} <b>${c}</b> 件`).join('・') + (ps.length > 3 ? ` ほか ${ps.length - 3} 人` : '') : '';
+  const list = rows.length ? `<ul>${rows.map(r => `<li>${esc(r.what)} <span class="who">${esc(r.why || '')}</span></li>`).join('')}</ul>` : '';
+  // 数の根拠の式 (サーバーが stalled の値から作る文)。社内の人の式は、その数を出しているときだけ
+  const basis = (b.basis || []).filter((x, i) => i === 0 || ps.length).map(x => `<div class="band-sub">${esc(x)}</div>`).join('');
+  el.innerHTML = `<details id="neglect-band"${open}><summary>放置 <b class="${b.quiet ? 'bad' : 'ok'}">${b.quiet}</b> 件${waits}</summary>${basis}${list}</details>`;
+}
+
+// 書きかけの回答 (補足の文・選んだ選択肢) をチケットごとに localStorage に残し、描き直し・ページの読み直しの後に戻す。
+// 一覧は 10 秒ごとに描き直し、index.html が変わると読み直すので、残さないと入力が消える
+const DRAFT_KEY = 'coord-drafts:' + location.port;
+const readDrafts = () => { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}'); } catch { return {}; } };
+function saveDraft(li) {
+  const id = li && li.dataset.id; if (!id) return;
+  const d = readDrafts(); const ta = li.querySelector('textarea');
+  const checked = [...li.querySelectorAll('input:checked')].map(i => i.value);
+  if ((ta && ta.value) || checked.length) d[id] = { note: ta ? ta.value : '', checked }; else delete d[id];
+  localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+}
+function clearDraft(id) { const d = readDrafts(); delete d[id]; localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); }
+function restoreDrafts() {
+  const d = readDrafts();
+  for (const li of document.querySelectorAll('li[data-id]')) {
+    const x = d[li.dataset.id]; if (!x || li.classList.contains('sent')) continue;
+    const ta = li.querySelector('textarea'); if (ta && !ta.value) ta.value = x.note || '';
+    for (const i of li.querySelectorAll('input')) if ((x.checked || []).includes(i.value)) i.checked = true;
+  }
+}
+document.addEventListener('input', e => saveDraft(e.target.closest('li[data-id]')));
+document.addEventListener('change', e => saveDraft(e.target.closest('li[data-id]')));
+// 段階の色 (meta.stage_colors: {段階の名前: 色}。コアの既定の段階の色に、レイヤーの値 stage_colors を重ねたもの) を足す
+function applyStageColors(colors) {
+  let el = document.getElementById('stage-colors');
+  if (!el) { el = document.createElement('style'); el.id = 'stage-colors'; document.head.appendChild(el); }
+  el.textContent = Object.entries(colors || {}).map(([s, c]) => `.todo .stage-tag[data-stage="${CSS.escape(s)}"] { background:${String(c).replace(/[;{}]/g, '')}; }`).join('\n');
+}
+let loadSeq = 0, loadShown = 0;  // 読み直しの番号。先に始めた読み直しの返事が後から届いても、新しい一覧を古い内容で上書きしない
+async function load(force) {
+  const seq = ++loadSeq, r = await fetch('/api/state', { cache:'no-store' }); const { state, answers, answers_total, done_count, live, live_age_s, page_version, meta, lowered, events, busy, commented, priority, item_flags } = await r.json();
+  if (seq < loadShown) return; loadShown = seq;
+  window.__itemFlags = item_flags || {}; window.__priority = { ...(priority || {}), ...Object.fromEntries(Object.entries(prioLocal).filter(([, v]) => Date.now() - v.t < 120000)) };
+  window.__liveAge = live_age_s || 0;  // 監視が止まると checked_at が古いまま変わらない (画面から分かるようにする)
+  // 混み具合は回答を打っている間も描き直す (一覧は入力が消えないよう描き直さない)
+  renderBusy(busy || [], events);
+  if (!force && document.activeElement && ['TEXTAREA','INPUT'].includes(document.activeElement.tagName)) return;
+  window.__lowered = lowered || {};
+  if (meta) { window.__meta = meta; applyStageColors(meta.stage_colors); if (meta.chat_name) document.querySelectorAll('.chat-name').forEach(e => { e.textContent = meta.chat_name; }); document.title = meta.title; document.getElementById('title').textContent = meta.title; }
+  if (pageVersion === null) pageVersion = page_version;
+  else if (page_version !== pageVersion) { location.reload(); return; }
+  const stamp = JSON.stringify([state.updated_at, answers_total ?? answers.length, live && live.checked_at, live && live.containers && live.containers.ratio, window.__lowered, new Date().getHours() >= (window.__meta || {}).morning_hour, events && events.at, Math.floor(window.__liveAge / 300), window.__itemFlags]);
+  if (stamp === lastStamp) return; lastStamp = stamp;
+  document.getElementById('meta').textContent = `窓口の更新 ${state.updated_at || '-'} ・ 担当の様子の自動取得 ${(live && live.checked_at) || '-'}${(window.__liveAge || 0) >= 300 ? ` (${Math.floor(window.__liveAge / 60)} 分止まっている。コメントは届いていない可能性がある)` : ''} ・ 窓口: ${(window.__meta && window.__meta.coordinator) || '-'}`;
+  const L = (live && live.children) || {};
+  // コンテナのメモリ (sync_live.py が live.containers に書く。この PC がコンテナを使わなければ無い)。高いときの対応は窓口が inbox の MEM-HIGH で受ける
+  const D = live && live.containers, mem = document.getElementById('mem');
+  mem.textContent = D && D.ratio != null ? `${pcWord('container')} のメモリ ${Math.round(D.ratio * 100)}% (${(D.used_bytes / 2 ** 30).toFixed(1)} / ${(D.total_bytes / 2 ** 30).toFixed(1)} GiB)` : '';
+  mem.classList.toggle('high', !!(D && D.warn_ratio != null && D.ratio >= D.warn_ratio));  // 目安は使用量の warn_ratio (coord_resources.warn_ratio) だけ。無ければ判定しない
+  // 全体の進め方 (窓口の状態の summary の欄) は書く所が無く空のままだったので、画面から外した
+  renderNeglect(state.request_band);
+  renderTodo(state, answers, window.__lowered);
+  document.getElementById('vcount').textContent = document.getElementById('tcount').textContent;
+  
+  patchKeyed(document.getElementById('children'), (state.children || []).map(c => [c.key, `<div class="card" data-key="${esc(c.key)}">
+    <div class="top"><h3>${esc(c.title)}</h3><span class="badge ${esc(c.badge)}">${esc(c.stage)}</span></div>
+    <div class="repo">${esc(c.repo)} / ${esc(c.key)}${c.tickets ? ` ・ ${esc(c.tickets)}` : ''}</div>
+    <dl><dt>今</dt><dd>${esc(c.now)}</dd><dt>次</dt><dd>${esc(c.next)}</dd>${c.note ? `<dt>注意</dt><dd>${esc(c.note)}</dd>` : ''}${L[c.key] && L[c.key].last_report ? `<dt>報告</dt><dd>${esc(L[c.key].last_report.at)} ${esc(L[c.key].last_report.text)}</dd>` : ''}</dl>${(() => { const l = L[c.key]; if (!l) return ''; if (l.error) return `<div class="live">自動取得に失敗: ${esc(l.error)}</div>`; return `<div class="live">担当の様子 (自動): ${l.working ? '作業中' : '待機中'}${l.last_at ? ' ・ 最後の発言 ' + esc(l.last_at) : ''}${(l.pending_in_session || []).length ? `<br><span class="alert">担当の会話に未回答の選択肢: ${esc(l.pending_in_session.join(' / '))}</span>` : ''}${l.blocked ? `<br><span class="alert">${esc(l.blocked.since || '')} から止まっている (${l.blocked.tool && l.blocked.tool !== ((window.__meta || {}).ask_ui_tool || '') ? '許可の確認: ' + esc(l.blocked.tool) : '会話の選択肢'})。止まっている間は窓口からの連絡が届かない。担当の会話で答える</span>` : ''}<div class="said">${esc(l.last_text)}</div></div>`; })()}</div>`]), '');
+  
+  restoreDrafts();
+}
+load(true); setInterval(() => load(false), 10000);
+
+// スレッド: 一覧のチケット・議事録のトピック・窓口とのやり取り・作業の記録を、話ごとに 1 本にしたもの。議事録のトピックのタブに出す
+// (窓口とのやりとりのタブは本人の文と返事の組の一覧。下の loadChat)
+// 左に一覧 (あなた待ち → 新しい話題 → 担当が作業中 → 後で再開 (値は「眠る」) → 済んだ)、右に開いた 1 本 (決まったこと → 今の質問 1 つ → この後に聞くこと → 流れ → 書く欄)
+const TH_STATES = ['あなた待ち', '新しい話題', '担当が作業中', '眠る', '済んだ'];
+const TH_FOLDED = new Set(['眠る', '済んだ']);
+// 状態の値 (coord_threads.STATES) は変えず、画面に出す言い方だけ変える
+const TH_LABEL = st => (st === '眠る' ? '後で再開' : st);
+let thRows = [], thOpen = null, thListKey = null, thOpenKey = null, thDrafts = {};
+// 議事録のトピックから生まれた・トピックがあるスレッドだけを出す
+const thInMode = r => (r.counts || {}).topics > 0;
+const short = at => String(at || '').slice(5, 16).replace('-', '/');
+function thTyping() { const a = document.activeElement; return a && ['TEXTAREA', 'INPUT'].includes(a.tagName) && a.closest('#main-threads'); }
+async function loadThreads(force) {
+  if (document.getElementById('main-threads').hidden) return;
+  if (!force && thTyping()) return;
+  const d = await (await fetch('/api/threads', { cache:'no-store' })).json();
+  thRows = (d.rows || []).filter(thInMode);
+  const key = JSON.stringify([thRows.map(r => [r.id, r.status, r.last_at, r.question_id])]);
+  if (force || key !== thListKey) { thListKey = key; drawThreadList(); }
+  // 一覧と内容は同じ列で切り替える (開いている間は一覧を隠し、「一覧に戻る」で戻る)
+  document.getElementById('th-list').hidden = !!thOpen;
+  document.getElementById('th-open').hidden = !thOpen;
+  if (thOpen) loadThread(thOpen, force);
+}
+function thRow(r) {
+  const last = r.last ? `${short(r.last.at)} ${r.last.who ? r.last.who + ': ' : ''}${String(r.last.text || '').replace(/\s+/g, ' ')}` : '';
+  const meta = [r.status === 'あなた待ち' ? `<span class="qd" data-q="${r.quadrant}">${esc(r.quadrant_label)}</span>` : '', esc(r.child || '窓口'),
+    r.status === '眠る' && r.wake_at ? `${esc(short(r.wake_at))} に再開` : '', r.status === '済んだ' && r.closed_reason ? esc(r.closed_reason.slice(0, 40)) : '',
+    r.queued ? `この後 ${r.queued}` : ''].filter(Boolean).join(' · ');
+  return `<button class="th${r.id === thOpen ? ' on' : ''}" data-th="${esc(r.id)}">${r.status === 'あなた待ち' ? '<span class="dot"></span>' : ''}<b>${esc(r.title)}</b><span class="l2">${esc(last)}</span><span class="l2">${meta}</span></button>`;
+}
+function drawThreadList() {
+  const html = TH_STATES.map(st => {
+    const xs = thRows.filter(r => r.status === st); if (!xs.length) return '';
+    const head = `<h4 data-s="${st}">${TH_LABEL(st)} ${xs.length}</h4>`;
+    return TH_FOLDED.has(st) ? `<details data-fold="${st}"${thListFold.has(st) ? ' open' : ''}><summary>${TH_LABEL(st)} ${xs.length}</summary>${xs.map(thRow).join('')}</details>` : head + xs.map(thRow).join('');
+  }).join('');
+  const head = '<div class="th-head">議事録のトピックを話ごとにまとめたもの。押すと、決まったこと・今の質問・流れが開きます</div>';
+  document.getElementById('th-list').innerHTML = html ? head + html : '<p class="empty">まだありません。</p>';
+}
+const thListFold = new Set();
+let thListScroll = 0;
+function thBack() { thOpen = null; thOpenKey = null; document.getElementById('th-open').hidden = true; document.getElementById('th-list').hidden = false; window.scrollTo(0, thListScroll); }
+document.getElementById('th-list').addEventListener('toggle', e => { const f = e.target.closest && e.target.closest('details[data-fold]'); if (!f) return; if (f.open) thListFold.add(f.dataset.fold); else thListFold.delete(f.dataset.fold); }, true);
+document.getElementById('th-list').addEventListener('click', e => {
+  const b = e.target.closest('button[data-th]'); if (!b) return;
+  thOpen = b.dataset.th; thListScroll = window.scrollY;
+  document.getElementById('th-list').hidden = true; document.getElementById('th-open').hidden = false;
+  thOpenKey = null; loadThread(thOpen, true).then(() => window.scrollTo(0, 0));
+});
+// 議事録の担当が書く前に確認した文脈。欠けていれば欠けたと出す
+function topicContext(t) {
+  const c = t.context || {}, miss = t.context_missing || [];
+  const have = ['中心', '相手', 'あなた', '前の決定'].filter(k => c[k]).map(k => `<b>${k}</b> ${esc(c[k])}`).join(' / ');
+  return `<div class="ctx">${have ? `文脈: ${have}` : ''}${miss.length ? `<span class="ctx-miss">文脈の確認が無い: ${esc(miss.join(' / '))}</span>` : ''}</div>`;
+}
+const TH_KIND = { asked: '質問', answer: '', closed: '閉じた', topic: '議事録', ledger: 'やり残し', said: '', reply: '' };
+async function loadThread(id, force) {
+  if (!force && thTyping()) return;
+  const r = await fetch('/api/thread?id=' + encodeURIComponent(id), { cache:'no-store' }); if (!r.ok) return;
+  let th = await r.json();
+  if (typeof coordExt().threadView === 'function') th = coordExt().threadView(th, id);  // 埋め込み先が別の形で返すときは、アダプターが話 1 つの形にそろえる
+  if (!th) return;
+  const key = JSON.stringify([th.id, th.status, th.last_at, (th.current || []).map(t => [t.id, t.revised_at])]);
+  if (!force && key === thOpenKey) return; thOpenKey = key;
+  const o = th.origin || {};
+  const counts = th.counts || {};
+  // 新しい順に上から並べる (サーバーは古い順で返す)
+  const flow = (th.flow || []).slice().reverse().map(e => `<li data-w="${esc(e.who === 'あなた' ? 'あなた' : '')}"><span class="at">${esc(short(e.at))}</span><span>${TH_KIND[e.kind] ? `<span class="kind">${TH_KIND[e.kind]}</span>` : ''}<span class="who">${esc(e.who || '')}</span><span class="tx">${linkify(e.text || '')}</span></span></li>`).join('');
+  const now = th.current || [];
+  const topicsOpen = th.open_topics || [];
+  const target = now.length ? '今の質問へのコメントとして担当と窓口に届く' : topicsOpen.length ? '議事録のトピックへのコメントとして窓口に届く' : '窓口に届く (担当へは窓口が渡す)';
+  if (thOpen !== id) return;  // 読み込む間に「一覧に戻る」を押した
+  document.getElementById('th-open').innerHTML = `
+    <button class="back" data-th-back>← 一覧に戻る</button>
+    <h2><span class="chip" data-s="${esc(th.status)}">${esc(TH_LABEL(th.status))}</span>${esc(th.title)}</h2>
+    <p class="origin">生まれ: ${esc(short(o.at))} ${esc(o.text || '')}${o.kind ? ` (${esc(o.kind)})` : ''} · 担当 ${esc((th.children || []).join(' → ') || '窓口')} · 質問 ${counts.items || 0} 件 · 議事録 ${counts.topics || 0} · やり残し ${counts.ledger || 0} · 窓口とのやり取り ${counts.chat || 0}${th.status === '眠る' && th.wake_at ? ` · ${esc(short(th.wake_at))} に起きる` : ''}${th.status === '済んだ' && th.closed_reason ? ` · 閉じた理由: ${esc(th.closed_reason)}` : ''}</p>
+    ${(th.decided || []).length ? `<div class="box decided"><h3>決まったこと</h3><ul>${th.decided.map(d => `<li>${esc(d.text)} <span class="about">(${esc(short(d.at))} ${esc(d.about || '')})</span></li>`).join('')}</ul></div>` : ''}
+    ${now.length ? `<div class="box now"><h3>今あなたに聞いていること${now.length > 1 ? ` (重要で急ぐので ${now.length} つ並べています)` : ''}</h3><ol class="todo th-q">${now.map(t => itemCard(t, {}, window.__lowered || {})).join('')}</ol></div>` : ''}
+    ${topicsOpen.length ? `<div class="box now"><h3>議事録から来た新しい話題</h3>${topicsOpen.map(t => `<div data-topic="${esc(t.id)}"><div>${esc(t.text)}</div><div class="origin">${esc(t.who || '')} ${esc(t.source || '')}</div>${topicContext(t)}<div class="tbtns">${TOPIC_BUTTONS.filter(([c]) => c !== 'done').map(([c]) => `<button${c === 'raise' ? '' : ' class="secondary"'} data-tc="${c}">${esc(topicLabel(c))}</button>`).join('')}</div></div>`).join('')}</div>` : ''}
+    ${(th.queued || []).length ? `<div class="box queued">この後に聞くこと ${th.queued.length} つ (今の答えを受けて作り直してから、1 つずつ出します): ${th.queued.map(q => esc(q.title)).join(' / ')}</div>` : ''}
+    <div class="box"><ul class="flowlist">${flow || '<li><span></span><span class="tx">まだ流れはありません。</span></li>'}</ul>${th.flow_total > (th.flow || []).length ? `<p class="origin">古い ${th.flow_total - th.flow.length} 件は省いています</p>` : ''}</div>
+    <div class="box say"><textarea data-th-say placeholder="このスレッドに書く">${esc(thDrafts[th.id] || '')}</textarea><div><button data-th-send>送る</button> <span class="hint">${target}</span></div></div>`;
+  bindItems('#th-open .th-q', () => { thOpenKey = null; thListKey = null; loadThreads(true); });
+  restoreDrafts();
+  const box = document.getElementById('th-open');
+  box.querySelector('button[data-th-back]').onclick = thBack;
+  box.querySelector('textarea[data-th-say]').oninput = e => { thDrafts[th.id] = e.target.value; };
+  box.querySelector('button[data-th-send]').onclick = async b => {
+    const text = (thDrafts[th.id] || '').trim(); if (!text) return;
+    const btn = b.target; btn.disabled = true;
+    const req = now.length ? ['/api/answer', { question_id: now[0].id, choices: ['コメント'], note: text }]
+      : topicsOpen.length ? ['/api/topics/comment', { id: topicsOpen[0].id, comment: text }] : ['/api/threads/say', { thread: th.id, text }];
+    const r2 = await fetch(req[0], { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(req[1]) });
+    if (!r2.ok) { alert('送れませんでした: ' + ((await r2.json().catch(() => ({}))).error || r2.status)); btn.disabled = false; return; }
+    delete thDrafts[th.id]; thOpenKey = null; loadThreads(true);
+  };
+  box.querySelectorAll('button[data-tc]').forEach(b => b.onclick = async () => {
+    const id = b.closest('[data-topic]').dataset.topic; b.disabled = true;
+    const r3 = await fetch('/api/topics/decide', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id, choice: b.dataset.tc, comment: (thDrafts[th.id] || '').trim() }) });
+    if (!r3.ok) { alert('残せなかった: ' + ((await r3.json().catch(() => ({}))).error || r3.status)); b.disabled = false; return; }
+    delete thDrafts[th.id]; thOpenKey = null; loadThreads(true);
+  });
+}
+setInterval(() => loadThreads(false), 10000);
+// 返事の差し戻しのボタン (coord_chat_flags)。「窓口とのやりとり」の組と、一覧のチケットの返事の欄に付ける。
+// 押すとその場で窓口に届き (本人の文と返事の全文はサーバーが記録から引く)、ラベルが付く。ラベルの後に一言の欄を出す (書かなくても届いている)。
+// 一言も同じ道で送る (同じ組・同じ種類の開いた差し戻しに足す。スマホの中継は押した行の id を返さないため)
+const FLAG_KINDS = { not_answer: '答えになっていない', wrong: '違うものが入っている', no_reply: '返事が無い' };
+const FLAG_LOCAL_MS = 180000;
+const flagLocal = {};  // `${where}|${対象}` → [{kind, at, t}]。押したラベルを、サーバーのラベルが来るまで重ねる (スマホは中継が追いつくまで 1 分前後)
+const flagNoteOpen = new Set();  // 一言の欄を開いた `${where}|${対象}`
+const nowStamp = () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`; };
+function flagsOf(where, target, server) {
+  const sv = server || [];
+  const loc = (flagLocal[where + '|' + target] || []).filter(x => Date.now() - x.t < FLAG_LOCAL_MS && !sv.some(s => s.kind === x.kind && s.at >= x.at.slice(0, 16)));
+  return [...sv, ...loc];
+}
+function flagBar(where, target, hasReply, server, tagsOnly) {
+  const fl = flagsOf(where, target, server), open = fl.filter(f => !f.done_at), key = where + '|' + target;
+  const tags = fl.map(f => f.done_at
+    ? (where === 'chat' ? `<button type="button" class="cf-tag done" data-cf-goto="${esc(f.answer_at || f.done_at)}" data-target="${esc(target)}">答え直した ${esc(String(f.answer_at || f.done_at).slice(11, 16))}</button>` : `<span class="cf-tag done">答え直した ${esc(String(f.done_at).slice(11, 16))}</span>`)
+    : `<span class="cf-tag">差し戻した ${esc(String(f.at).slice(11, 16))} (${esc(f.label || FLAG_KINDS[f.kind] || f.kind)})</span>`).join('');
+  if (tagsOnly) return tags ? `<div class="cf">${tags}</div>` : '';
+  const btns = (hasReply ? ['not_answer', 'wrong'] : ['no_reply']).filter(k => !open.some(f => f.kind === k))
+    .map(k => `<button type="button" class="cf-btn" data-cf="${k}" data-where="${where}" data-target="${esc(target)}">${FLAG_KINDS[k]}</button>`).join('');
+  const last = open[open.length - 1];
+  const note = !last ? '' : flagNoteOpen.has(key)
+    ? `<div class="cf-note"><textarea data-cf-note="${esc(key)}" placeholder="一言 (任意。書かなくても窓口に届いています)"></textarea><button type="button" class="cf-send" data-cf-send="${esc(last.kind)}" data-where="${where}" data-target="${esc(target)}">一言を送る</button></div>`
+    : `<button type="button" class="cf-add" data-cf-open="${esc(key)}">一言を足す</button>`;
+  return (tags || btns || note) ? `<div class="cf">${tags}${btns}${note}</div>` : '';
+}
+async function sendFlag(where, target, kind, note) {
+  const body = { where, kind, note: note || '', from: window.WsApp ? 'phone' : 'pc' };
+  if (where === 'item') body.item_id = target; else body.pair_at = target;
+  const r = await fetch('/api/chat/flag', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  let j = {}; try { j = await r.json(); } catch { /* 中継の答えは内容が無いことがある */ }
+  if (!r.ok) { alert('窓口に届きませんでした: ' + (j.error || r.status)); return false; }
+  return true;
+}
+const redrawFlags = where => { if (where === 'chat') drawChat(); else { lastStamp = null; load(true); } };
+document.addEventListener('click', async e => {
+  const b = e.target.closest('.cf button'); if (!b) return;
+  e.stopPropagation();
+  if (b.dataset.cfOpen) { flagNoteOpen.add(b.dataset.cfOpen); const w = b.dataset.cfOpen.split('|')[0]; redrawFlags(w); const ta = [...document.querySelectorAll('textarea[data-cf-note]')].find(x => x.dataset.cfNote === b.dataset.cfOpen); if (ta) ta.focus(); return; }
+  if (b.dataset.cfGoto) { chatGoto(b.dataset.target, b.dataset.cfGoto); return; }
+  const where = b.dataset.where, target = b.dataset.target, key = where + '|' + target;
+  if (b.dataset.cf) {
+    b.disabled = true;
+    if (!await sendFlag(where, target, b.dataset.cf, '')) { b.disabled = false; return; }
+    (flagLocal[key] = flagLocal[key] || []).push({ kind: b.dataset.cf, at: nowStamp(), t: Date.now() });
+    flagNoteOpen.add(key);  // 押した後に一言の欄を出す (書かなくても届いている。入力の欄に移らないので、スマホでキーボードは出ない)
+    redrawFlags(where); return;
+  }
+  if (b.dataset.cfSend) {
+    const ta = b.parentElement.querySelector('textarea'), text = (ta && ta.value || '').trim();
+    if (!text) { flagNoteOpen.delete(key); redrawFlags(where); return; }
+    b.disabled = true;
+    if (!await sendFlag(where, target, b.dataset.cfSend, text)) { b.disabled = false; return; }
+    flagNoteOpen.delete(key); redrawFlags(where);
+  }
+}, true);
+// 窓口とのやりとり: 本人の文と窓口の返事の組 (/api/chat、新しい順) を CHAT_PAGE 組ずつ並べる。押した組だけ開いて全文と書式を出す
+const CHAT_PAGE = 30;
+let chatPairs = [], chatTotal = 0, chatShown = CHAT_PAGE, chatKey = null, chatFlags = {};
+const chatOpen = new Set();
+const chatRepOpen = new Set();  // 「この間の窓口の報告」を開いた組 (組の開き閉じとは別)
+// 畳んだときの返事は 1 段落に流す (記号は外す)
+const chatFlat = s => esc(String(s).replace(/\*\*/g, '').replace(/`/g, '').replace(/^\s*[-*] /gm, '・').replace(/^#+ /gm, '').replace(/\s*\n+\s*/g, ' '));
+// 本人の文の頭の 1 行が送り元 (例「【…から (本人)】」) なら外す
+const chatSaid = s => String(s || '').replace(/^【[^】\n]*から[^】\n]*】\n/, '').trim();
+function chatPair(p) {
+  const k = p.at + ' ' + chatSaid(p.said).slice(0, 40), open = chatOpen.has(k);
+  const reply = p.reply ? `<div class="r"><i>窓口</i>${open ? mdLite(p.reply) : chatFlat(p.reply)}</div>` : '<span class="wait">返事を待っています</span>';
+  // 差し戻しのボタン: 返事の付いた組は開いた時だけ (返事を読んでから押す)、返事を待つ組は開かずに押せる。ラベルはいつも出す
+  const flagHtml = flagBar('chat', p.at, !!p.reply, (chatFlags || {})[p.at], !!p.reply && !open);
+  // 本人の文を引いていない窓口の本文 (担当・通知の片付けの報告) は、組の下に畳む (coord_chat.pairs の reports)
+  const reps = p.reports || [], repOpen = chatRepOpen.has(k);
+  const repHtml = reps.length ? `<div class="reps"><span role="button" tabindex="0" class="reps-t" data-reps="${esc(k)}" aria-expanded="${repOpen}">${repOpen ? '▾' : '▸'} この間の窓口の報告 ${reps.length} 件</span>${repOpen ? reps.map(r => `<div class="rep"><time>${esc(String(r.at).slice(11, 16))}</time> ${chatFlat(String(r.text).split('\n').find(x => x.trim()) || '').slice(0, 400)}</div>`).join('') : ''}</div>` : '';
+  return `<div role="button" tabindex="0" aria-expanded="${open}" class="cp${open ? ' open' : ''}" data-k="${esc(k)}"><div class="s"><span class="t">${esc(chatSaid(p.said))}</span><time>${esc(String(p.at).slice(11, 16))}</time></div>${reply}${flagHtml}${repHtml}</div>`;
+}
+function chatHtml(pairs, shown, total) {
+  let last = '', html = '';
+  for (const p of pairs.slice(0, shown)) {
+    const day = String(p.at).slice(5, 10).replace('-', '/');
+    if (day !== last) { html += `<div class="day">${esc(day)}</div>`; last = day; }
+    html += chatPair(p);
+  }
+  if (total > shown) html += `<button type="button" class="more" data-more>もっと前のやり取りを見る (全 ${total} 組)</button>`;
+  return html ? `<div class="cl">${html}</div>` : '<p class="empty">まだありません。</p>';
+}
+const drawChat = () => { document.getElementById('chat-list').innerHTML = chatHtml(chatPairs, chatShown, chatTotal); };
+async function loadChat(force) {
+  if (document.getElementById('main-chat').hidden) return;
+  const r = await fetch('/api/chat?limit=' + chatShown, { cache:'no-store' }); if (!r.ok) return;
+  const d = await r.json();
+  if (!force && String(window.getSelection() || '')) return;  // 文を選んでいる間は描き直さない
+  const ae = document.activeElement;
+  if (!force && ae && ae.matches && ae.matches('#chat-list textarea')) return;  // 差し戻しの一言を書いている間は描き直さない
+  chatPairs = d.pairs || []; chatTotal = d.total ?? chatPairs.length;  // 埋め込み先は limit を見ずに全部返すことがある
+  chatFlags = d.flags || {};
+  const key = JSON.stringify([chatTotal, chatPairs.slice(0, chatShown).map(p => [p.at, p.reply_at, (p.reports || []).length]), chatFlags]);
+  if (force || key !== chatKey) { chatKey = key; drawChat(); }
+}
+document.getElementById('chat-list').addEventListener('click', e => {
+  if (e.target.closest('a')) return;  // 返事の中のリンクは開くだけ
+  if (e.target.closest('.cf')) return;  // 差し戻しのボタンと一言の欄は組を開き閉じしない
+  if (e.target.closest('button[data-more]')) { chatShown += CHAT_PAGE; loadChat(true); return; }
+  const rt = e.target.closest('[data-reps]');
+  if (rt) { const k = rt.dataset.reps; if (chatRepOpen.has(k)) chatRepOpen.delete(k); else chatRepOpen.add(k); drawChat(); return; }
+  const b = e.target.closest('.cp'); if (!b) return;
+  if (String(window.getSelection() || '')) return;  // 返事の文を選んでコピーしている間は閉じない
+  if (chatOpen.has(b.dataset.k)) chatOpen.delete(b.dataset.k); else chatOpen.add(b.dataset.k);
+  const k = b.dataset.k; drawChat();
+  const again = [...document.querySelectorAll('#chat-list .cp')].find(x => x.dataset.k === k); if (again) again.focus({ preventScroll: true });
+});
+// 「答え直した」のラベルから、答え直しの返事の入った組へ (引いて答え直せば同じ組。引いていなければ、その時刻の返事の組)
+function chatGoto(target, answerAt) {
+  const p = chatPairs.find(x => x.reply_at === answerAt || (x.reports || []).some(r => r.at === answerAt)) || chatPairs.find(x => x.at === target);
+  if (!p) return;
+  const k = p.at + ' ' + chatSaid(p.said).slice(0, 40); chatOpen.add(k); drawChat();
+  const el = [...document.querySelectorAll('#chat-list .cp')].find(x => x.dataset.k === k); if (el) { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); el.focus({ preventScroll: true }); }
+}
+document.getElementById('chat-list').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.cp, .reps-t')) { e.preventDefault(); e.target.click(); } });
+setInterval(() => loadChat(false), 10000);
+const VIEW_KEY = 'coord-view:' + location.port;
+function setView(v) {
+  document.getElementById('main-chat').hidden = v !== 'chat';
+  document.getElementById('main-threads').hidden = v !== 'topics';
+  document.getElementById('main-todo').hidden = v !== 'todo';
+  document.getElementById('main-hold').hidden = v !== 'hold';
+  document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  try { localStorage.setItem(VIEW_KEY, v); } catch {}
+
+  if (v === 'hold') loadHolds();
+  if (v === 'topics') loadTopics();
+  if (v === 'chat') loadChat(true);
+  if (v === 'topics') loadThreads(true);
+}
+// 保留: 本人が保留にしたものを、題・保留にした日・本人の原文・再開の条件で並べる (作業の記録の on_hold の区分)
+async function loadHolds() {
+  const d = await (await fetch('/api/holds', { cache:'no-store' })).json();
+  const rows = d.rows || [];
+  // 保留にしたチケットは一覧と同じカードで出す
+  const items = d.items || [], talk = {};
+  for (const a of d.answers || []) if (a.note && (!a.choices || !a.choices.length || ['コメント', '済んだ'].includes(a.choices[0]))) (talk[a.question_id] = talk[a.question_id] || []).push(a);
+  document.getElementById('held-count').textContent = items.length;
+  document.getElementById('held').innerHTML = items.map(t => itemCard(t, talk, {}, true)).join('') || '<li class="empty">保留にしたチケットはありません。</li>';
+  bindItems('#held', () => { loadHolds(); lastStamp = null; load(true); });
+  restoreDrafts();
+  for (const img of document.querySelectorAll('#held .shots img')) img.addEventListener('error', () => img.closest('figure').remove(), { once:true });
+  document.getElementById('hold-upd').textContent = rows.length;
+  // 1 件ずつ、再開するときに読み直せる形: 何の話か・決まったこと・作りかけの物の場所・残っている質問・担当・保留にした原文と再開の条件
+  const part = (title, body) => body ? `<div class="part"><h4>${title}</h4>${body}</div>` : '';
+  document.getElementById('holds').innerHTML = rows.length ? rows.map(r => `<li data-id="${esc(r.id)}"><h3>${esc(r.what || r.id)}</h3>`
+    + (r.summary ? `<p class="sum">${esc(r.summary)}</p>` : '')
+    + (r.image ? `<figure class="fig"><img src="/api/img?path=${encodeURIComponent(r.image)}" alt=""></figure>` : '')
+    + part('ここまでに決まったこと', (r.decided || []).length ? `<ul>${r.decided.map(d => `<li><span class="at">${esc(d.at || '')}</span>${d.about ? `${esc(d.about)}: ` : ''}<q>${esc(d.quote || '')}</q></li>`).join('')}</ul>` : '')
+    + part('作りかけの物の場所', (r.open || []).length ? (r.open || []).map(o => o.text
+        ? `<div class="row">${esc(o.label || '')}: <code>${esc(o.text)}</code></div>`  // ブランチやフォルダなど、ボタンで開けない物は場所だけ書く
+        : `<button class="open" data-wt="${esc(o.worktree || '')}" data-path="${esc(o.path || o.url)}">↗ ${esc(openTitle(o))}</button>`).join('') : '')
+    + part('残っている質問', (r.open_questions || []).length ? `<ul>${r.open_questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : '')
+    + part('保留にしたとき', `<div class="said">${esc(r.from || '-')}</div><div class="row">再開の条件: ${esc(r.needs || '-')}</div>`
+      + (r.revisit_at ? `<div class="row">次に見直す: ${esc(r.revisit_at)}</div>` : '') + (r.child ? `<div class="row">担当: ${esc(r.child)}</div>` : ''))
+    + '</li>').join('')
+    : '<p class="empty">保留にしたものはありません。</p>';
+  bindOpen('#holds');
+}
+document.querySelectorAll('#views button').forEach(b => b.onclick = () => setView(b.dataset.view));
+// 議事録のトピック: 話ごとのスレッドに出す。押していない行の数を切り替えのボタンに出すため、/api/topics を 30 秒ごとに取る
+// ボタン (TOPIC_BUTTONS) は押すと何が起きるかを名前にした 9 つ。呼び名はサーバーの meta.topic_labels (coord_topics.choices。既定と値 topic_choice_labels を重ねたもの)
+const TOPIC_BUTTONS = ['raise', 'include', 'research', 'bundle', 'later', 'done', 'pass', 'doing', 'not_mine'].map(c => [c]);
+const topicLabel = c => ((window.__meta || {}).topic_labels || {})[c] || c;
+async function loadTopics() {
+  const r = await fetch('/api/topics', { cache:'no-store' }); const d = await r.json();
+  document.getElementById('topics-badge').textContent = d.undecided || '';
+}
+loadTopics(); setInterval(loadTopics, 30000);
+try { const v0 = location.hash.slice(1) || localStorage.getItem(VIEW_KEY); if (['chat', 'topics', 'hold'].includes(v0)) setView(v0); } catch { const v1 = location.hash.slice(1); if (['chat', 'topics', 'hold'].includes(v1)) setView(v1); }
+// 画像を押すと、図全体を画面に収めて大きく見る。図か「実寸で見る」で実寸と切り替え、背景・閉じる・Esc で閉じる
+function setZoomActual(zoom, actual) {
+  zoom.classList.toggle('actual', actual);
+  zoom.querySelector('[data-zoom="toggle"]').textContent = actual ? '幅に合わせる' : '実寸で見る';
+  zoom.scrollTo(0, 0);
+}
+// 操作の流れのコマは、同じ案のコマを全画面で前後に送れる (← → のキーでも)
+function showZoomFrame(zoom) {
+  const f = zoom._frames[zoom._at];
+  zoom.querySelector('img').src = f.src;
+  const count = zoom.querySelector('.shot-zoom-count'); if (count) count.textContent = `${zoom._at + 1} / ${zoom._frames.length}`;
+  const cap = zoom.querySelector('.shot-zoom-caption'); if (cap) { cap.textContent = f.caption; cap.hidden = !f.caption; }
+  zoom.querySelector('[data-zoom="prev"]')?.toggleAttribute('disabled', zoom._at === 0);
+  zoom.querySelector('[data-zoom="next"]')?.toggleAttribute('disabled', zoom._at === zoom._frames.length - 1);
+  setZoomActual(zoom, false);
+}
+function stepZoom(zoom, by) {
+  if (!zoom || !zoom._frames || zoom._frames.length < 2) return;
+  zoom._at = Math.max(0, Math.min(zoom._frames.length - 1, zoom._at + by)); showZoomFrame(zoom);
+}
+// 画像の開き方は 1 つにする (拡大のビューアと新しいウィンドウが混ざると操作しづらい)。
+// カードの中の画像 (images・操作の流れ・添付・開く先の画像・本文の画像のリンク) は、どれを押しても同じ拡大表示で開き、← → で同じカードの画像を行き来する。
+// 画像を新しいウィンドウ (/api/open・<a target=_blank>) で開く道は無い。画像でない開く先 (HTML・PDF・URL) は今までどおり
+const IMG_EXT = /\.(png|jpe?g|webp|gif)(?:$|[?#])/i;
+const imgSrcOfPath = p => /^https?:/.test(p) ? p : `/api/img?path=${encodeURIComponent(p)}`;
+// 同じ絵かを比べる形。/api/img は path を取り出して付け直す (本文のリンクは path をエンコードせずに書くことがある)
+function zoomKey(src) { const u = new URL(src, location.href); return u.origin === location.origin && u.pathname === '/api/img' ? `${u.origin}/api/img?path=${encodeURIComponent(u.searchParams.get('path') || '')}` : u.href; }
+const isImageOpen = el => el.matches('button.open:not(.reveal)') && IMG_EXT.test(el.dataset.path || '');
+const isImageLink = el => el.matches('a[href]') && IMG_EXT.test(el.getAttribute('href') || '');
+function zoomCard(el) { return el.closest('li[data-id]') || el.closest('li') || el.closest('.box') || el.parentElement; }
+function zoomFrames(card) {
+  const out = []; const seen = new Set();
+  const add = (el, src, caption) => { if (!src) return; src = zoomKey(src); if (seen.has(src)) return; seen.add(src); out.push({ el, src, caption: String(caption || '').trim() }); };  // 同じ絵 (img の絶対の src とボタンの相対の道) は 1 枚に数える
+  card.querySelectorAll('img, button.open:not(.reveal), a[href]').forEach(el => {
+    if (el.closest('.vcar, .vids, .shot-zoom')) return;  // 動画の並びの中の絵 (アプリでの動画の代わり) は動画の再生の側で扱う
+    if (el.tagName === 'IMG') {
+      const flow = el.closest('.flow');
+      const filePath = el.closest('.file')?.querySelector('button.open[data-path]')?.dataset.path || '';
+      const src = IMG_EXT.test(filePath) ? imgSrcOfPath(filePath) : el.src;  // 添付の画像は縮小でなく元の絵を出す (PDF は 1 枚目の絵)
+      const cap = flow ? `${flow.querySelector('.flow-title')?.firstChild?.textContent || ''} ・ ${el.alt}` : (el.closest('figure')?.querySelector('figcaption')?.textContent || el.alt);
+      add(el, src, cap);
+    } else if (el.tagName === 'BUTTON' ? isImageOpen(el) : isImageLink(el)) {
+      add(el, el.tagName === 'BUTTON' ? imgSrcOfPath(el.dataset.path) : el.getAttribute('href'), el.textContent.replace(/^↗\s*/, ''));
+    }
+  });
+  return out;
+}
+// 実行環境の中の画面では、実行環境のウィンドウいっぱいに出す (サーバーが meta.image_window で渡す)。
+// ほかのブラウザ・スマホと、出せない・間に合わないときは、このページの中で広げる
+let zoomAsking = false;
+async function openZoom(card, src) {
+  const frames = zoomFrames(card); if (!frames.length || zoomAsking) return;
+  if (window.__meta && window.__meta.image_window) {
+    zoomAsking = true;
+    try {
+      const item = card && card.matches && card.matches('li[data-id]') ? card.dataset.id : '';
+      const body = JSON.stringify({ frames: frames.map(f => ({ src: f.src.replace(location.origin, ''), caption: f.caption })), at: Math.max(0, frames.findIndex(f => f.src === src)), item });
+      if ((await fetch('/api/zoom', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(2500) })).ok) { if (item) waitZoomNotes(); return; }
+    } catch { /* 下でページの中に広げる */ } finally { zoomAsking = false; }
+  }
+  openZoomHere(frames, src);
+}
+// 実行環境のウィンドウで画像に付けた注釈は、ウィンドウを閉じたときにそのチケットのコメント欄へ足す (エントリーポイント /api/zoom/notes)
+let zoomNotesTimer = null;
+function waitZoomNotes() {
+  clearInterval(zoomNotesTimer); const until = Date.now() + 3600e3;
+  zoomNotesTimer = setInterval(async () => {
+    let j; try { j = await (await fetch('/api/zoom/notes', { cache: 'no-store' })).json(); } catch { return; }
+    for (const n of j.notes || []) addZoomNotes(n);
+    if (!j.open || Date.now() > until) clearInterval(zoomNotesTimer);
+  }, 700);
+}
+function addZoomNotes(n) {
+  const li = document.querySelector(`li[data-id="${CSS.escape(n.item)}"]`), ta = li && li.querySelector('textarea');
+  if (ta) { ta.value = (ta.value.trim() ? ta.value.trimEnd() + '\n\n' : '') + n.text; saveDraft(li); ta.focus(); ta.scrollIntoView({ block: 'center' }); return; }
+  const d = readDrafts(), x = d[n.item] || { note: '', checked: [] };  // チケットが今の画面に無ければ下書きに入れる (次に描いたときに戻る)
+  x.note = (x.note.trim() ? x.note.trimEnd() + '\n\n' : '') + n.text; d[n.item] = x; localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+}
+function openZoomHere(frames, src) {
+  document.querySelector('.shot-zoom')?.remove();
+  const d = document.createElement('div'); d.className = 'shot-zoom';
+  d._frames = frames; d._at = Math.max(0, frames.findIndex(f => f.src === src));
+  const nav = frames.length > 1 ? '<button type="button" data-zoom="prev">‹ 前</button><span class="shot-zoom-count"></span><button type="button" data-zoom="next">次 ›</button>' : '';
+  d.innerHTML = `<div class="shot-zoom-bar">${nav}<button type="button" data-zoom="toggle">実寸で見る</button><button type="button" data-zoom="close">閉じる</button></div><img alt=""><div class="shot-zoom-caption"></div>`;
+  document.body.appendChild(d);
+  showZoomFrame(d);
+}
+// カードの頭の出所のラベルを押すと、その時のあなたの原文と前後のやりとりを上に重ねて開く (/api/origin が窓口の記録から引く)。
+// 時刻は日付つき (YYYY-MM-DD …) なら月日と時刻、会議の中の時刻 (HH:MM:SS) などはそのまま
+async function openOrigin(id, from) {
+  closeOrigin();
+  const pop = document.createElement('div'); pop.className = 'origin-pop'; pop._from = from;
+  pop.innerHTML = '<div class="panel" role="dialog" aria-modal="true" aria-label="その時の話の流れ"><div class="head"><h3>読み込んでいます…</h3><button type="button" class="close" data-origin-close>閉じる</button></div></div>';
+  document.body.appendChild(pop);
+  pop.querySelector('.close').focus();
+  let o;
+  try {
+    const r = await fetch('/api/origin?id=' + encodeURIComponent(id), { cache:'no-store' }); o = await r.json(); if (!r.ok) throw new Error(o.error || r.status);
+    // 画面を埋め込むアプリは ?id を見ずに、前もって引いた一覧のチケットの分を id ごとにまとめて (by_id) 返すことがある
+    if (o && o.by_id) { o = o.by_id[id]; if (!o) throw new Error('スマホのコピーにまだ入っていません (1 分ほどで届きます)'); if (o.error) throw new Error(o.error); }
+  }
+  catch (err) { if (pop.isConnected) pop.querySelector('h3').textContent = '話の流れを読めませんでした: ' + err.message; return; }
+  if (!pop.isConnected) return;  // 読み込む間に閉じた
+  const rows = (o.flow || []).map(e => `<li class="${e.focus ? 'focus' : ''}" data-w="${esc(e.who)}"><span class="at">${esc(/^\d{4}-/.test(e.at || '') ? short(e.at) : (e.at || ''))}</span><span><span class="who">${esc(e.who)}</span><span class="tx">${linkify(e.text || '')}</span></span></li>`).join('');
+  pop.querySelector('.panel').innerHTML = `<div class="head"><h3>${esc(o.origin)}</h3><button type="button" class="close" data-origin-close>閉じる</button></div>
+    ${o.source ? `<p class="src">${esc(o.source)}から。${o.missing ? '' : '色の付いた行が、このチケットの元になった発言です。'}${/^https?:\/\//.test(o.url || '') ? ` <a href="${esc(o.url)}" target="_blank" rel="noopener">議事録を開く</a>` : ''}</p>` : ''}
+    ${rows ? `<ul>${rows}</ul>` : ''}${o.missing ? `<p class="miss">${esc(o.missing)}</p>` : ''}`;
+  pop.querySelector('.close').focus({ preventScroll: true });
+  // 元の発言を見える所に置く (前の発言が長いと、ウィンドウの下に隠れる)
+  const f = pop.querySelector('li.focus'), sc = innerWidth <= 640 ? pop.querySelector('.panel') : pop;
+  if (f && f.getBoundingClientRect().bottom > innerHeight) sc.scrollTop += f.getBoundingClientRect().top - Math.max(sc.getBoundingClientRect().top, 0) - 96;
+}
+// 閉じたら押したラベルへ戻す (キーボードで開いたとき、続きを同じ場所から)。ラベルが書き直されていれば同じチケットのラベルへ
+function closeOrigin() {
+  const pop = document.querySelector('.origin-pop'); if (!pop) return;
+  const from = pop._from; pop.remove();
+  const back = from && (from.isConnected ? from : document.querySelector(`button.item-origin[data-origin="${CSS.escape(from.dataset.origin)}"]`));
+  back?.focus({ preventScroll: true });
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button.item-origin[data-origin]');
+  if (b) { e.preventDefault(); openOrigin(b.dataset.origin, b); return; }
+  const pop = e.target.closest('.origin-pop');
+  if (pop && (e.target.closest('[data-origin-close]') || !e.target.closest('.panel'))) closeOrigin();
+});
+document.addEventListener('keydown', e => {
+  const pop = document.querySelector('.origin-pop'); if (!pop) return;
+  if (e.key === 'Escape') closeOrigin();
+  else if (e.keyCode === 9) {  // 次の欄へ移るキー: ウィンドウの中 (閉じると本文のリンク) だけを回る。後ろのカードの送るボタンへ移らない
+    const f = [...pop.querySelectorAll('button, a[href]')]; if (!f.length) return;
+    const i = f.indexOf(document.activeElement), next = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i < 0 || i === f.length - 1 ? 0 : i + 1);
+    e.preventDefault(); f[next].focus();
+  }
+});
+// 開く先のボタン (bindOpen の onclick) より先に拾う (capture)。画像の開く先は /api/open に送らず、拡大表示で開く
+document.addEventListener('click', e => {
+  if (e.target.closest('.shot-zoom')) return;
+  const el = e.target.closest('img, button.open, a[href]');
+  if (!el || el.closest('.vcar, .vids') || !el.closest('li, .box')) return;
+  if (el.tagName === 'IMG' || isImageOpen(el) || isImageLink(el)) {
+    e.preventDefault(); e.stopPropagation();
+    const card = zoomCard(el);
+    const frames = zoomFrames(card);
+    const f = frames.find(x => x.el === el) || (() => { const src = zoomKey(el.tagName === 'IMG' ? el.src : el.tagName === 'BUTTON' ? imgSrcOfPath(el.dataset.path) : el.getAttribute('href')); return frames.find(x => x.src === src); })();
+    openZoom(card, f && f.src);
+  }
+}, true);
+document.addEventListener('click', e => {
+  const zoom = e.target.closest('.shot-zoom');
+  if (zoom) {
+    const action = e.target.closest('[data-zoom]')?.dataset.zoom;
+    // 閉じるは上のバーの中にあるので、バーを除く下の分岐より先に見る (右上の閉じるボタンが効くように)
+    if (action === 'close') { zoom.remove(); return; }
+    if (action === 'prev' || action === 'next') stepZoom(zoom, action === 'next' ? 1 : -1);
+    else if (action === 'toggle' || e.target.tagName === 'IMG') setZoomActual(zoom, !zoom.classList.contains('actual'));
+    else if (!e.target.closest('.shot-zoom-bar, .shot-zoom-caption')) zoom.remove();
+  }
+});
+document.addEventListener('keydown', e => {
+  const zoom = document.querySelector('.shot-zoom');
+  if (e.key === 'Escape') zoom?.remove();
+  else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') stepZoom(zoom, e.key === 'ArrowRight' ? 1 : -1);
+});
+</script>
+</body>
+</html>

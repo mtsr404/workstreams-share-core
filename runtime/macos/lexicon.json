@@ -1,0 +1,23 @@
+{
+ "_説明": "PC macOS のフォルダ: コアに出てはいけない OS のパス。組み立てたフォルダのコアのテスト (scripts/tests/test_layer_check.py) が layers/<種類>/lexicon.json を集めて layer_check.py に渡す",
+ "pc": [
+  "launchd",
+  "LaunchAgents",
+  "launchctl",
+  "macOS",
+  "Finder",
+  "Mac",
+  "Chrome",
+  "Docker",
+  "Android",
+  "iPhone",
+  "osascript"
+ ],
+ "patterns": [
+  "/Users/|/Applications/|~/Library/"
+ ],
+ "_test_ok": [
+  "patterns",
+  "pc"
+ ]
+}

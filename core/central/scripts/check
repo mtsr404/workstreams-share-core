@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# ローカルの検査を 1 本にまとめる。書式と lint、型、テストの順に走らせる。どれか 1 つでも落ちたら、そこで止まる。
+# 書式と型の検査は、開発用の依存 (npm install) が要る。テストだけなら npm test (Node.js 24 以上のほかは要らない)。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "== 書式と lint"
+npx biome check .
+echo "== 型"
+npx tsc --noEmit
+echo "== テスト"
+node --test "test/**/*.test.ts"
+echo "CHECK_OK"

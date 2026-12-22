@@ -1,0 +1,10 @@
+{
+ "_説明": "個人のレイヤーのサンプル (値は作り物)。tools/install.py init が、個人のレイヤーの場所に何も無ければここからコピーする。コピーした後に自分の値へ直す。キーの意味は隣の README.md",
+ "adapters": {"runtime": "orca", "machine": "macos", "codehost": "github", "agent": "claude-code"},
+ "tools": {"node": "node", "claude": "claude"},
+ "branch_prefix": "me/",
+ "skill_dir": "~/.claude/skills/workstreams",
+ "registry_dir": "~/.workstreams-registry",
+ "pc_state_dir": "~/.workstreams-state",
+ "tool_roots": ["~/.claude/skills"]
+}

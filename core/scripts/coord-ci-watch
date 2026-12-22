@@ -1,0 +1,60 @@
+#!/bin/bash
+# PR のチェック (CI) を待ち、落ちたとき・終わったときだけ出力に出す。出力の行ごとに通知する監視 (エージェントの、裏で流すコマンドの出力を監視する仕組み) に渡して使う。
+# 通るたびに通知すると、通知のたびに担当が文脈全部を読み直す。落ちたとき・終わったときだけ通知する。
+# 使い方: 監視に coord-ci-watch [--repo-dir <リポジトリのパス>] <PR 番号> [引数] を渡す
+#   --repo-dir が無ければ cwd のリポジトリを使う。
+#   レイヤーの値 (コアの設定のキー。どのレイヤーに置いてもよい):
+#     ci_watch_script  リポジトリの根からの、プロジェクトの CI 待ちのスクリプトのパス。あればそれを流す (引数は PR 番号と残りの引数)
+#     ci_watch_quiet   そのスクリプトの出力のうち、通知なくてよい行 (通った CI の回の行など) の正規表現 (grep -E)。無ければ全部の行を出す
+#   CI 待ちのスクリプトが無いリポジトリ (別のリポジトリ・clone の外など) では、コードホストのアダプターのシェル (codehost_checks_watch と、結果を出す codehost_checks) で
+#   落ちるか終わるまで待ち、終わったときに結果を 1 回だけ出す。残りの引数はアダプターに渡す。アダプターも無ければ exit 2
+#   どちらの前にも、PR を ready にした後の CI の回が立つまで待ち、立たなければ「READY RUN MISSING: …」を出して exit 4
+repo_dir=""
+if [ "${1:-}" = "--repo-dir" ]; then
+  repo_dir="${2:-}"; shift 2 || { echo "error: --repo-dir にパスを書く" >&2; exit 2; }
+fi
+# PR 番号は数字だけ。--help などを PR 番号として受け取って監視を始めないよう、数字でなければ冒頭の使い方を出して終える
+if ! [[ "${1:-}" =~ ^[0-9]+$ ]]; then
+  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+fi
+root="$(git -C "${repo_dir:-.}" rev-parse --show-toplevel 2>/dev/null || true)"
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=/dev/null
+. "$here/coord-template/layers.sh"  # レイヤーのシェル (python の場所・コードホストの codehost_checks_watch)
+layer_value() {
+  "$(coord_python)" -c 'import sys; sys.path.insert(0, sys.argv[1]); import layers; print(layers.value(sys.argv[2], ""))' "$here/coord-template" "$1" 2>/dev/null || true
+}
+# ready for review にした後の CI の回が立つまで待つ (コードホストのインターフェース codehost.ready_gate)。push の直後に ready にすると、
+# draft のときの内容の回しか立たず、その赤い回を失敗と出していた。立たなければ理由 (ready にし直す手順) を出して 4 で終える
+gate="$(cd "${root:-.}" && "$(coord_python)" -c 'import sys; sys.path.insert(0, sys.argv[1]); import codehost; print(codehost.ready_gate(sys.argv[2]) or "")' "$here/coord-template" "$1" 2>/dev/null)" || gate=""
+if [ -n "$gate" ]; then
+  echo "$gate"
+  exit 4
+fi
+watch="$(layer_value ci_watch_script)"
+if [ -n "$root" ] && [ -n "$watch" ] && [ -x "$root/$watch" ]; then
+  quiet="$(layer_value ci_watch_quiet)"
+  cd "$root" || exit 2
+  if [ -n "$quiet" ]; then
+    "$root/$watch" "$@" | grep --line-buffered -v -E "$quiet"
+  else
+    "$root/$watch" "$@"
+  fi
+  exit "${PIPESTATUS[0]}"
+fi
+if ! type codehost_checks_watch >/dev/null 2>&1 || ! type codehost_checks >/dev/null 2>&1; then
+  echo "error: CI 待ちのスクリプトもコードホストのアダプター (codehost_checks_watch と codehost_checks) も無いので、PR のチェックを待てない" >&2
+  exit 2
+fi
+pr="$1"; shift
+[ -n "$root" ] && cd "$root"
+# 見ている間の表の描き直しは出さない (監視の通知を増やさない)。落ちた時点か全部終わった時点で結果を出す
+codehost_checks_watch "$pr" "$@" >/dev/null 2>&1
+code=$?
+# PR 番号の前の記号はコードホストのインターフェース codehost.pr_mark() から引く (引けなければ一般の「#」)
+mark="$("$(coord_python)" -c 'import sys; sys.path.insert(0, sys.argv[1]); import codehost; print(codehost.pr_mark())' "$here/coord-template" 2>/dev/null)" || mark=""
+[ -n "$mark" ] || mark="#"
+echo "CI の結果 (PR ${mark}${pr}):"
+codehost_checks "$pr" "$@" 2>&1
+exit "$code"

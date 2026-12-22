@@ -1,0 +1,237 @@
+"""受付の記録に届いた出来事の振り分け (coord_route) のテスト: 本人の答えは担当へ、担当の下書き付きの質問は一覧・差し戻し・窓口のどれかへ、通知は記録か窓口へ回す。
+振り分けの数を今の流れの数と並べ、live のときは一覧に出す・差し替える・担当へ理由を返す"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'coord-template'))
+import coord_route as cr  # noqa: E402
+
+CONFIG = {'children': {'kid-l': 'sess-l', 'kid-m': 'sess-m', 'kid-n': 'sess-n'},
+          'child_areas': {'kid-l': ['地図', '見た目の全体'], 'kid-m': ['凡例', '見た目の全体'],
+                          'kid-n': ['週の表', '見た目の全体'], 'x': ['見た目の全体']}}
+
+
+class Route(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.state = {'todo': [{'id': 'entry', 'child': 'kid-m', 'kind': 'question', 'title': '凡例'}],
+                      'questions': [{'id': 'dup', 'child': 'kid-l', 'title': 'コピー', 'decide': '順番'}]}
+
+    def draft(self, title, decide='決めること'):
+        path = os.path.join(self.dir, 'd.json')
+        with open(path, 'w') as f:
+            json.dump({'item': {'kind': 'question', 'title': title, 'decide': decide}}, f, ensure_ascii=False)
+        return path
+
+    def r(self, ev, check=lambda item: []):
+        return cr.route(ev, self.state, CONFIG, check)
+
+    def test_answers_go_straight_to_the_child(self):
+        self.assertEqual(self.r({'kind': 'answer', 'item': 'dup'})[0], 'deliver')
+        route, why, extra = self.r({'kind': 'answer', 'item': 'dup', 'note': 'kid-m の色と合わせる'})
+        self.assertEqual((route, extra['also_coord']), ('deliver', ['kid-m']))
+        self.assertEqual(self.r({'kind': 'answer', 'item': 'nope'})[0], 'coord')
+
+    def test_child_question_goes_to_the_list_back_or_coord(self):
+        ev = {'kind': 'child_ask', 'child': 'kid-l', 'body': f'チケット: {self.draft("地図の縮尺の置き場所")}'}
+        self.assertEqual(self.r(ev)[0], 'list')
+        self.assertEqual(self.r(ev, check=lambda item: ['案の絵が無い'])[0], 'back')
+        ev2 = {'kind': 'child_ask', 'child': 'kid-l', 'body': f'チケット: {self.draft("凡例の箱を地図の隅に移す")}'}
+        route, why, _ = self.r(ev2)
+        self.assertEqual(route, 'coord')
+        self.assertIn('kid-m', why)  # 開いたチケットを持つ kid-m の範囲 (凡例) に触れる
+        self.assertEqual(self.r({'kind': 'child_ask', 'child': 'kid-l', 'body': '着手の順を聞きたい'})[0], 'coord')
+
+    def test_auditor_question_with_a_draft_is_routed_like_a_child_question(self):
+        """監査役の下書き付きの question も、担当の質問と同じ道で振り分ける。status と下書きの無い question は外す"""
+        ev = {'kind': 'auditor', 'msg_type': 'question', 'child': 'kid-l', 'body': f'チケット: {self.draft("週の表の注を足すか")}'}
+        self.assertTrue(cr.auditor_item_ask(ev))
+        self.assertEqual(self.r(ev)[0], 'list')
+        self.assertFalse(cr.auditor_item_ask({'kind': 'auditor', 'msg_type': 'status', 'body': f'チケット: {self.draft("x")}'}))
+        self.assertFalse(cr.auditor_item_ask({'kind': 'auditor', 'msg_type': 'question', 'body': '窓口へ: 表の注の件'}))
+
+    def test_relative_figure_paths_resolve_from_the_child_worktree(self):
+        """下書きの図の相対パスは、担当の worktree を起点に解く (窓口の場所を起点にすると図が見つからない)"""
+        wt = os.path.join(self.dir, 'wt')
+        os.makedirs(os.path.join(wt, '.scratch', 'map'))
+        open(os.path.join(wt, '.scratch', 'map', 'm.png'), 'w').close()
+        draft = os.path.join(wt, '.scratch', 'q.json')
+        with open(draft, 'w') as f:
+            json.dump({'item': {'kind': 'question', 'title': 't', 'images': [{'path': '.scratch/map/m.png'}]}}, f)
+        seen = []
+        self.r({'kind': 'child_ask', 'child': 'kid-l', 'body': f'チケット: {draft}'}, check=lambda item: seen.append(item) or [])
+        self.assertTrue(os.path.isfile(seen[0]['images'][0]['path']))
+
+    def test_generic_area_does_not_count_as_overlap(self):
+        ev = {'kind': 'child_ask', 'child': 'kid-l', 'body': f'チケット: {self.draft("見た目の全体の余白を広げる")}'}
+        self.assertEqual(self.r(ev)[0], 'list')
+
+    def test_flags_and_chat(self):
+        self.assertEqual(self.r({'kind': 'child_flag', 'subject': '表を出した', 'body': '検査は通った'})[0], 'record')
+        self.assertEqual(self.r({'kind': 'child_flag', 'subject': '表の注', 'body': 'kid-n の範囲の外にかかる'})[0], 'coord')
+        self.assertEqual(self.r({'kind': 'child_flag', 'body': '窓口に頼むこと: 不要'})[0], 'record')
+        self.assertEqual(self.r({'kind': 'child_flag', 'body': '窓口の手: 不要'})[0], 'record')  # 前の書き方も同じに読む
+        self.assertEqual(self.r({'kind': 'child_flag', 'body': '窓口に頼むこと: 図の撮り直し'})[0], 'coord')
+        self.assertEqual(self.r({'kind': 'owner_child_chat', 'child': 'x'})[0], 'record')
+        self.assertEqual(self.r({'kind': 'notice'})[0], 'coord')
+
+
+class Shadow(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for name, value in (('SHADOW', 's.jsonl'), ('DONE', 'd.json')):
+            p = mock.patch.object(cr, name, os.path.join(tmp.name, value))
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_first_run_marks_old_events_then_routes_only_new_ones(self):
+        state = {'questions': [{'id': 'dup', 'child': 'kid-l'}]}
+        old = [{'id': 'ev-k1', 'kind': 'answer', 'item': 'dup', 'at': '2015-04-13 06:00:01'}]
+        self.assertEqual(cr.shadow_new(old, state, CONFIG), 0)
+        new = old + [{'id': 'ev-k2', 'kind': 'answer', 'item': 'dup', 'at': '2015-04-13 06:00:03'},
+                     {'id': 'ev-k3', 'kind': 'coord_send', 'child': 'x'},
+                     {'id': 'ev-k4', 'kind': 'auditor', 'msg_type': 'status', 'body': '表の注を見て'}]  # 監査役の status は窓口へ回す
+        self.assertEqual(cr.shadow_new(new, state, CONFIG), 1)
+        self.assertEqual(cr.shadow_new(new, state, CONFIG), 0)
+        with open(cr.SHADOW) as f:
+            rows = [json.loads(x) for x in f]
+        self.assertEqual([(r['ev'], r['route']) for r in rows], [('ev-k2', 'deliver')])
+
+
+class Compare(unittest.TestCase):
+    def test_numbers_of_the_current_flow_next_to_the_routes(self):
+        rows = [{'route': 'deliver', 'item': 'dup', 'at': '2015-04-13 06:00:01'},
+                {'route': 'list', 'child': 'kid-l', 'draft': '/wt/.scratch/q.json', 'at': '2015-04-13 06:00:01'},
+                {'route': 'coord', 'at': '2015-04-13 06:01:01'}, {'route': 'record', 'at': '2015-04-13 06:02:01'}]
+        answers = [{'question_id': 'dup', 'at': '2015-04-13 06:00:01', 'relayed_at': '2015-04-13 06:09:01'}]
+        state = {'questions': [{'id': 'q', 'child': 'kid-l', 'published_at': '2015-04-13 06:35:01', 'edited_by_coord': True, 'from_child': '/wt/.scratch/q.json'},
+                               {'id': 'other', 'child': 'kid-l', 'published_at': '2015-04-13 06:03:01', 'title': '別の見出し'}]}  # 同じ担当で時刻が近くても、題が違えば別のチケットとみなす
+        c = cr.compare(rows, answers, state)
+        self.assertEqual((c['deliver']['median_min'], c['deliver']['over_5min']), (9.0, 1))
+        self.assertEqual((c['list']['median_min'], c['list']['over_30min'], c['list']['edited_by_coord']), (35.0, 1, 1))
+        self.assertEqual(c['coord_share'], 0.25)
+        self.assertEqual(c['acted'], {'published': 0, 'replaced': 0, 'same': 0, 'back': 0, 'error': 0, 'not_replied': 0})
+        with tempfile.TemporaryDirectory() as d:
+            draft = os.path.join(d, 'q.json')
+            with open(draft, 'w') as f:
+                json.dump({'item': {'title': '凡例の幅'}}, f, ensure_ascii=False)
+            copied = {'questions': [{'id': 'q', 'child': 'kid-l', 'title': '凡例の幅', 'published_at': '2015-04-13 06:01:01', 'from_child': '/coord/scratch/copy.json'}]}
+            c = cr.compare([{'route': 'list', 'child': 'kid-l', 'draft': draft, 'at': '2015-04-13 06:00:01'}], [], copied)
+        self.assertEqual((c['list']['published'], c['list']['edited_by_coord']), (1, 1))  # 窓口が下書きをコピーして出したチケットも、題が同じなら窓口の言い直しに数える
+        c = cr.compare([{'route': 'list', 'acted': 'published', 'replied': False}, {'route': 'back', 'acted': 'back', 'replied': True}], [], {})
+        self.assertEqual(c['acted'], {'published': 1, 'replaced': 0, 'same': 0, 'back': 1, 'error': 0, 'not_replied': 1})
+
+
+
+class Act(unittest.TestCase):
+    """route が live のとき、窓口のスクリプトが担当の質問を一覧に出し、出せなければ担当へ理由を返す"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.draft = os.path.join(tmp.name, 'Legend Size!.json')
+        with open(self.draft, 'w') as f:
+            json.dump({'item': {'kind': 'question', 'title': 't', 'closes': ['prev-q']}}, f)
+        self.calls = []
+
+    def run_ok(self, fail_on=None):
+        def run(args):
+            self.calls.append(args)
+            return (1, '前の質問がまだ一覧にある') if fail_on and args[:2] == fail_on else (0, 'ok')
+        return run
+
+    def row(self, route='list'):
+        return {'route': route, 'child': 'kid-l', 'msg_id': 'm-1', 'draft': self.draft, 'why': '検査で止まる: 表の絵が無い'}
+
+    def test_list_is_added_published_and_answered(self):
+        out = cr.act(self.row(), {'todo': [{'id': 'legend-size'}, {'id': 'prev-q', 'child': 'other'}]}, self.run_ok())
+        self.assertEqual(out, {'acted': 'published', 'id': 'legend-size-2', 'replied': True})
+        self.assertEqual(self.calls[0], ['todo', 'add', '--id', 'legend-size-2', '--task', 'kid-l', '--from-child', self.draft])
+        self.assertEqual(self.calls[1], ['todo', 'publish', 'legend-size-2', '--closes', 'prev-q'])
+        self.assertEqual(self.calls[2][:2], ['send', 'kid-l'])
+        self.assertIn('一覧に出した', self.calls[2][3])
+        self.assertEqual(self.calls[2][-2:], ['--re', 'm-1'])
+
+    def test_closes_naming_an_answered_item_is_dropped(self):
+        """closes に挙げたチケットがもう閉じていれば、closes を外して新しいチケットとして出す"""
+        cr.act(self.row(), {'questions': [{'id': 'prev-q', 'child': 'kid-l', 'status': 'closed'}]}, self.run_ok())
+        self.assertEqual(self.calls[1], ['todo', 'publish', 'legend-size'])
+
+    def test_publish_refusal_takes_the_draft_down_and_tells_the_child(self):
+        out = cr.act(self.row(), {}, self.run_ok(fail_on=['todo', 'publish']))
+        self.assertEqual(out['acted'], 'back')
+        self.assertEqual(self.calls[2][:3], ['todo', 'close', 'legend-size'])
+        self.assertIn('前の質問', self.calls[3][3])
+
+    def replace_run(self, out_for_reply='待ちから一覧へ戻した'):
+        def run(args):
+            self.calls.append(args)
+            return (0, out_for_reply) if args[:2] == ['todo', 'edit'] and '--field' in args and args[args.index('--field') + 1] == 'reply' else (0, 'ok')
+        return run
+
+    def test_same_title_open_item_is_replaced_in_place(self):
+        """同じ題で開いているチケットがあれば、新しく足さずにその内容を差し替える"""
+        state = {'todo': [{'id': 'item-a', 'child': 'kid-l', 'title': 't', 'why': '前の本文', 'status': 'open'}]}
+        with open(self.draft, 'w') as f:
+            json.dump({'item': {'kind': 'question', 'title': 't', 'why': '縮尺は右下に置く'}}, f, ensure_ascii=False)
+        out = cr.act(self.row(), state, self.replace_run())
+        self.assertEqual((out['acted'], out['id'], out['fields']), ('replaced', 'item-a', ['why']))
+        self.assertEqual(self.calls[0], ['todo', 'edit', 'item-a', '--field', 'why', '--value', '縮尺は右下に置く'])
+        self.assertFalse(any(c[:2] == ['todo', 'add'] for c in self.calls))
+        self.assertIn('差し替えた', self.calls[-1][3])
+
+    def test_same_content_already_replaced_by_the_coordinator_does_nothing(self):
+        state = {'todo': [{'id': 'legend-size', 'child': 'kid-l', 'title': 't', 'status': 'open'}]}
+        with open(self.draft, 'w') as f:
+            json.dump({'item': {'kind': 'question', 'title': 't'}}, f)
+        out = cr.act(self.row(), state, self.replace_run())
+        self.assertEqual(out['acted'], 'same')
+        self.assertEqual([c[:2] for c in self.calls], [['send', 'kid-l']])
+        self.assertIn('差し替え済み', self.calls[0][3])
+
+    def test_waiting_item_named_by_closes_is_replaced_and_brought_back(self):
+        state = {'todo_waiting': [{'id': 'prev-q', 'child': 'kid-l', 'title': '前の見出し', 'status': 'open'}]}
+        with open(self.draft, 'w') as f:
+            json.dump({'item': {'kind': 'question', 'title': '縮尺の見出し', 'closes': ['prev-q'], 'keep_reason': '別の話: 週の表の注'}}, f, ensure_ascii=False)
+        out = cr.act(self.row(), state, self.replace_run())
+        self.assertEqual((out['acted'], out['id']), ('replaced', 'prev-q'))
+        back = next(c for c in self.calls if c[:2] == ['todo', 'edit'] and c[4] == 'reply')
+        self.assertEqual(back[-2:], ['--keep-reason', '別の話: 週の表の注'])
+        self.calls.clear()
+        out = cr.act(self.row(), state, self.replace_run(out_for_reply='prev-q は待ちのまま'))
+        self.assertEqual(out['acted'], 'back')  # 待ちから戻せないときは担当へ理由を返す
+        self.assertIn('戻せなかった', self.calls[-1][3])
+
+    def test_held_child_is_left_to_the_coordinator(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cr, 'HOLDS', os.path.join(d, 'h.json')):
+            with open(cr.HOLDS, 'w') as f:
+                json.dump({'kid-l': {'reason': '凡例の色を本人が選ぶまで'}}, f, ensure_ascii=False)
+            self.assertEqual(cr.act(self.row(), {}, self.run_ok())['acted'], 'held')
+            self.assertEqual(self.calls, [])
+
+    def test_back_answers_the_child_and_other_routes_do_nothing(self):
+        self.assertEqual(cr.act(self.row('back'), {}, self.run_ok())['acted'], 'back')
+        self.assertIn('表の絵が無い', self.calls[0][3])
+        self.calls.clear()
+        for route in ('deliver', 'coord', 'record'):
+            self.assertEqual(cr.act(self.row(route), {}, self.run_ok()), {})
+        self.assertEqual(self.calls, [])
+
+    def test_shadow_new_records_what_act_did(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cr, 'SHADOW', os.path.join(d, 's')), mock.patch.object(cr, 'DONE', os.path.join(d, 'd')):
+            cr.shadow_new([], {}, CONFIG)
+            ev = [{'id': 'ev-1', 'kind': 'notice', 'at': 'x'}, {'id': 'ev-2', 'kind': 'child_flag', 'body': 'x', 'at': 'y'}]
+            boom = lambda row: (_ for _ in ()).throw(RuntimeError('x')) if row['ev'] == 'ev-2' else {'acted': 'none'}  # noqa: E731
+            cr.shadow_new(ev, {}, CONFIG, act_fn=boom)
+            rows = [json.loads(x) for x in open(cr.SHADOW)]
+        self.assertEqual([r.get('acted') for r in rows], ['none', 'error'])
+
+if __name__ == '__main__':
+    unittest.main()

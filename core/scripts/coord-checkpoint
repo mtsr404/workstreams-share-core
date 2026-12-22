@@ -1,0 +1,4 @@
+#!/bin/bash
+# coord_checkpoint.py のエントリーポイント。担当が本人に聞くチケットの下書きを書き、窓口と同じチェックを掛けてから窓口へ渡す。使い方は coord-checkpoint -h
+. "$(dirname "$0")/coord-template/layers.sh"; PY="$(coord_python)"  # この PC で使う python はレイヤーのシェルが決める (無ければ python3)
+exec "$PY" "$(cd "$(dirname "$0")" && pwd)/coord_checkpoint.py" "$@"

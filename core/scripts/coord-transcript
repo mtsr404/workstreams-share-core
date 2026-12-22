@@ -1,0 +1,4 @@
+#!/bin/bash
+# coord_transcript.py のエントリーポイント。窓口と担当のセッションの記録を読む。使い方は coord-transcript -h
+. "$(dirname "$0")/coord-template/layers.sh"; PY="$(coord_python)"  # この PC で使う python はレイヤーのシェルが決める (無ければ python3)
+exec "$PY" "$(cd "$(dirname "$0")" && pwd)/coord_transcript.py" "$@"
