@@ -573,10 +573,9 @@ def close_finished(data, state, answers, pr, now_s):
 
 
 def remaining_args(row, task_id):
-    """残りがある依頼のタスクを足す coord.py ledger add の引数。担当が 1 人だけ付いていればその担当、いなければ config の ledger_steward、それも無ければ窓口"""
-    kids = [t[6:] for t in row['tasks'] if t.startswith('child:')]
+    """残りがある依頼のタスクを足す coord.py ledger add の引数。付け先は config の ledger_steward、無ければ窓口 (担当が付いた依頼には作らないので、仕事を持っている担当の上限に当たらない)"""
     steward = str((load_config() or {}).get('ledger_steward') or '')
-    to = f'child:{kids[0]}' if len(kids) == 1 else f'child:{steward}' if steward else 'coord'
+    to = f'child:{steward}' if steward else 'coord'
     return ['ledger', 'add', '--section', 'unassigned', '--status', '未着手', '--id', task_id, '--request', row['id'], '--to', to,
             '--what', f"{str(row['what'])[:50]}: 本人が「進める」と答えた後の実装が残っている",
             '--from', f"依頼 {row['id']} のチケットが閉じたが、その後の PR もタスクも無い",
@@ -592,12 +591,14 @@ def _run_coord(args):
 
 
 def add_remaining_tasks(data, report, now_s, run=None):
-    """「残りがある」依頼にタスクを 1 つ自動で作る (依頼に 1 回だけ。coord.py ledger add --request が結んだタスク remain-<依頼 id> が要求の tasks に残る)。今ある分 (finish_from より前) には作らない"""
+    """「残りがある」依頼にタスクを 1 つ自動で作る (依頼に 1 回だけ。coord.py ledger add --request が結んだタスク remain-<依頼 id> が要求の tasks に残る)。今ある分 (finish_from より前) と、担当が付いた依頼には作らない"""
     start, made = _sec(finish_from(now_s)), []
     for x in report:
         r = find(data, x['id'])
         if x['class'] != 'remaining' or not r or f"ledger:remain-{r['id']}" in r['tasks'] or x['last_s'] < start:
             continue
+        if any(t.startswith('child:') for t in r['tasks']):
+            continue  # 担当が付いている依頼は、その担当が実装を持っている。タスクを足すと担当の上限に当たるので、一覧 (requests-finish.json) に出すだけにする
         task_id = f"remain-{r['id']}"
         if (run or _run_coord)(remaining_args(r, task_id)):
             r['tasks'].append(f'ledger:{task_id}')  # coord.py ledger add --request が結ぶ物と同じ (記録は requests.json の tasks に残る)

@@ -205,6 +205,12 @@ class RemainingTask(unittest.TestCase):
         first = cr.finish_from(NOW)
         self.assertEqual((cr.finish_from(NOW + 999), json.load(open(self.from_file))['at']), (first, first))
 
+    def test_a_request_with_a_worker_gets_no_task(self):
+        data = blank()
+        r = cr.new(data, '棚のラベル', '依頼', ['w-a'], ['item:a', 'child:x'], NOW - 9000)
+        report = [{'id': r['id'], 'class': 'remaining', 'last_s': NOW - 3600, 'what': '', 'basis': []}]
+        self.assertEqual(cr.add_remaining_tasks(data, report, NOW, run=lambda a: True), [])
+
     def test_one_task_is_made_once_for_a_new_remaining_request(self):
         data = blank()
         r = cr.new(data, '棚のラベル', '依頼', ['w-a'], ['item:a'], NOW - 9000)
