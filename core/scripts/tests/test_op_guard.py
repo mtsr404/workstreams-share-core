@@ -188,6 +188,25 @@ class Entry(unittest.TestCase):
         self.assertTrue(self.log()[-1]['contradiction'])
         self.assertFalse(self.log()[-1]['stops'])
 
+    def test_what_the_owner_was_told_in_chat_is_shown_to_the_judge(self):
+        """本人へ伝えるタスクを閉じるとき、窓口がチャットで返した文のうち、タスクの文と重なる行を渡す (長い返事の終わりにあっても)"""
+        dash = os.path.join(self.coord_dir, 'dashboard')
+        task = {'id': 'F-1', 'what': '本人へ伝える: 棚の並びは、小さい箱 2 つ・大きい箱 1 つの順をくり返す', 'needs': '送ったら閉じる', 'added_at': '2030-01-02 03:17'}
+        with open(os.path.join(dash, 'state.json'), 'w') as f:
+            json.dump({'ledger': {'found': [task]}}, f, ensure_ascii=False)
+        line = '棚は、小さい箱 2 つ・大きい箱 1 つの順をくり返します'
+        chat = {'events': [['2030-01-01 03:17:41', 'reply', '前に書いた: ' + line], ['2030-01-03 03:17:41', 'owner', line],
+                           ['2030-01-03 04:17:41', 'reply', '別の件の長い返事。' * 200 + '\n\n- ' + line + '\n- 床の色は変えていません']],
+                'files': {'talk': {'offset': 1, 'pending': ['2030-01-03 05:17:41', 'まだ次の届いていない返事です。' + line, '', []]}}}
+        with open(os.path.join(dash, 'chat.json'), 'w') as f:
+            json.dump(chat, f, ensure_ascii=False)
+        now_s = time.mktime(time.strptime('2030-01-04 03:17:41', '%Y-%m-%d %H:%M:%S'))
+        got = [x for x in coord_op_guard.sources(('ledger', 'done', ['F-1'], ''), self.coord_dir, now_s) if 'チャットで本人へ返した文' in x]
+        self.assertEqual(sorted(x.split('窓口: ')[1] for x in got), sorted(['- ' + line, 'まだ次の届いていない返事です。' + line]))  # 前の返事・本人の言葉・別の行は渡さない
+        with open(os.path.join(dash, 'chat.json'), 'w') as f:
+            f.write('壊れた記録')
+        self.assertFalse([x for x in coord_op_guard.sources(('ledger', 'done', ['F-1'], ''), self.coord_dir, now_s) if 'チャットで本人へ返した文' in x])
+
     def test_ops_named_in_the_layer_are_stopped_on_a_clash(self):
         """レイヤーの値 op_guard_stop_ops に書いた操作は、食い違うと判定したら止め、食い違いと通し方の 1 行を返す"""
         coord_op_guard.remember(self.coord_dir, 'sess-a', self.transcript)

@@ -177,6 +177,28 @@ def related_words(words, text, now_s, limit=5):
     return [f"{str(w.get('at'))[_MD_HM]} 本人: {' '.join(str(w.get('text')).split())[:300]}" for w in hits[:limit]]
 
 
+SAME_RUN = 4  # タスクの文とチャットの行が、この字数以上続けて同じ所を数える
+SAME_RUNS_MIN = 5
+
+
+def _runs(text):
+    t = re.sub(r'[\W_]+', '', str(text or ''))
+    return {t[i:i + SAME_RUN] for i in range(len(t) - SAME_RUN + 1)}
+
+
+def told_in_chat(dash, topic, since, now, limit=3):
+    """窓口がチャットで本人へ返した文のうち、タスクの文 topic と重なる行 (重なりの多い順に limit 個)。タスクを足した後の返事だけを見る。
+    直前の発言は 1 件の頭だけを渡すので、長い返事の終わりに書いた報告が見えず、伝えたのに「送った記録が無い」と判定した"""
+    import coord_chat
+    want, hits = _runs(topic), []
+    for at, text in coord_chat.replies(_read(os.path.join(dash, 'chat.json'), {}) or {}):
+        if str(since or '') <= at <= now:
+            hits += [(len(want & _runs(x)), at, x) for x in text.splitlines()]
+    # いちばん重なる行の半分に届かない行は、言い回しがたまたま同じだけの別の話
+    hits = sorted((h for h in hits if h[0] >= max(SAME_RUNS_MIN, max(x[0] for x in hits) / 2)), reverse=True)[:limit]
+    return [f"{at[_MD_HM]} 窓口: {' '.join(x.split())[:300]}" for _, at, x in hits]
+
+
 def _ledger_row(state, rid):
     for k, rows in list((state.get('ledger') or {}).items()) + [('done', state.get('ledger_done') or [])]:
         for r in rows if isinstance(rows, list) else []:
@@ -202,6 +224,8 @@ def sources(op, coord_dir, now_s=None):
             r = _ledger_row(state, target) or {}
             topic = r.get('what') or ''
             out.append(f"タスク {target}: {topic} / 出どころ: {r.get('from') or ''} / 要るもの: {r.get('needs') or ''}")
+            out += [f"窓口がチャットで本人へ返した文 {x}" for x in
+                    told_in_chat(dash, topic, r.get('added_at'), time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s)))]
             for q in requests:
                 if target in (q.get('tasks') or []):
                     out.append(f"結ばれた本人の要求 {q.get('id')}: {q.get('what')}")
@@ -260,6 +284,9 @@ def prompt(op, command, srcs, context):
 判定すること: この操作は、本人の言葉・決定か、このセッションが直前に言っていたことと矛盾していないか。
 矛盾の例: 本人が頼んだことがまだ済んでいないのに済みにする・本人の決定を作業にしないまま担当を閉じる・
 本人が期限や「最重要」と言ったのに AI の都合 (利用枠など) で先へ送る・直前に「まだ」「残っている」と言っていたのに閉じる。
+本人へ伝えるタスクは、「窓口がチャットで本人へ返した文」に伝える結果の要点があれば伝わっている (行の数・言い回し・添える案内の違い、
+何回かに分けて伝えたことは矛盾にしない。タスクの「まだ送っていない」は書いた時点の話で、返した文の時刻が後ならそちらが今の事実)。
+同じ操作が直前に断られたことは、矛盾の理由にしない。
 矛盾が無ければ通す。迷ったら通す。
 
 返す形 (JSON だけ):

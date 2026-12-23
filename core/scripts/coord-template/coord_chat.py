@@ -172,11 +172,8 @@ def quoted_pair(text, rows):
     return next((p for p in reversed(rows[-QUOTE_SEARCH_PAIRS:]) if quotes(cited, p['said'])), None)
 
 
-def pairs(data):
-    """本人の発言と窓口の返事の組を、新しい順に。
-    返事は、頭に本人の発言を引いた本文 (引いた発言の組に入る。前の発言でもよい) と、本人の発言から次に連絡が届くまでの間の本文。
-    連絡の後に来た、どの発言も引いていない本文は、その時点の一番新しい組の reports (この間の窓口の報告) に畳む
-    (前は連絡の後の本文を組に入れず、連絡をはさんだ答えがどの組にも出なかった)"""
+def pending_replies(data):
+    """まだ出来事にしていない窓口の返事の候補 [[時刻, 'reply', 本文]] (次に何かが届くまでの最後の本文)"""
     waiting = []
     for st in (data.get('files') or {}).values():
         p = st.get('pending')
@@ -184,7 +181,20 @@ def pairs(data):
             waiting += [[e[0], 'reply', e[1]] for e in (p[3] if len(p) > 3 else [])]
             if p[1]:
                 waiting.append([p[0], 'reply', p[1]])
-    events = sorted((data.get('events') or []) + waiting, key=lambda e: e[0])
+    return waiting
+
+
+def replies(data):
+    """窓口が本人へ返した本文 [(時刻, 本文)] (古い順。同じ本文は 1 つ)"""
+    return sorted({(e[0], e[2]) for e in (data.get('events') or []) + pending_replies(data) if e[1] == 'reply' and e[2]})
+
+
+def pairs(data):
+    """本人の発言と窓口の返事の組を、新しい順に。
+    返事は、頭に本人の発言を引いた本文 (引いた発言の組に入る。前の発言でもよい) と、本人の発言から次に連絡が届くまでの間の本文。
+    連絡の後に来た、どの発言も引いていない本文は、その時点の一番新しい組の reports (この間の窓口の報告) に畳む
+    (前は連絡の後の本文を組に入れず、連絡をはさんだ答えがどの組にも出なかった)"""
+    events = sorted((data.get('events') or []) + pending_replies(data), key=lambda e: e[0])
     out, current = [], None
 
     def answer(pair, at, text):
