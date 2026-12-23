@@ -35,6 +35,7 @@ PHRASES = {
     'effect_task': r'(?i)\beffect\b',
     'effect_look': r'(?i)\b(?:look|measure|count|review|keep)\b',
     'effect_work': r'(?i)\b(?:fix|build|implement|ship|send|merge|PR|ticket|approval|write)\b',
+    'asks_back': r"(?i)\?|\b(?:don't|do not) (?:understand|get)\b",
     'request_said_done': r'(?i)^(?:done|read|seen|merged|got it|comment)$',
     'asked_again': r'(?i)\bwhat happened (?:to|with)\b|\bany (?:news|update) on\b',
     'operation_choice': r'(?i)^\s*(?:go ahead|start|merged|deleted|shipped|done)\s*(?:\(recommended\))?\s*$',

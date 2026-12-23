@@ -123,6 +123,22 @@ class WaitingFlow(unittest.TestCase):
         self.assertIn('item-w.why', out.getvalue())
         self.assertIn('item-w.options', out.getvalue())
 
+    def test_a_question_is_not_brought_back_with_the_template_reply(self):
+        """本人の質問に、作り直したことと題だけの返事では、待ちから一覧へ戻さない。間に書いた作業中の通知は答えに数えない"""
+        path = os.path.join(os.path.dirname(self.state), 'answers.json')
+        with open(path, 'w') as f:
+            json.dump([{'question_id': 'item-w', 'choices': [], 'note': '合計はどこに出るの？', 'at': '2015-03-02 05:13:47'}], f, ensure_ascii=False)
+        # レイヤーの、本文を作り直したかのチェックは外す (ここで見るのは返事の欄だけ)
+        with mock.patch.object(coord, 'ANSWERS', path), mock.patch.object(cc, 'remake_after_comment_errors', return_value=[]):
+            self.edit('reply', '担当に合計の出し方を確認させています')
+            for reply in ('作り直した: 週の表に合計の行を足すか', '作り直しました'):
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.edit('reply', reply)
+                self.assertIn('03/02 05:13 のコメントは質問', err.getvalue())
+                self.assertEqual(self.read()['todo'], [])
+            self.edit('reply', '表のいちばん下に出ます')
+        self.assertEqual([t['id'] for t in self.read()['todo']], ['item-w'])
+
     def test_progress_reply_hides_the_item_until_the_result(self):
         msg = self.edit('reply', '担当に合計の出し方を確認させています。結果が届いたら返します')
         s = self.read()

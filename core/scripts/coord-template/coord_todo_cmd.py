@@ -737,6 +737,7 @@ def todo_edit(a):
         else:
             if waiting and hit('reply'):
                 remake = coord_common.split_gate(coord_common.remake_after_comment_errors(t, _coord.read_json(_coord.ANSWERS, [])))[0]
+                remake += coord_common.unanswered_question_errors(t, t.get('reply'), _coord.read_json(_coord.ANSWERS, []), before_item)
                 if remake:
                     log_length_block(t, remake, 'reshow')
                     _coord.die('待ちから一覧へ戻さなかった:\n  ' + '\n  '.join(remake))

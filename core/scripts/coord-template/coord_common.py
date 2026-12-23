@@ -1914,6 +1914,32 @@ def latest_comment(item_id, answers):
     return max(mine, key=lambda a: str(a.get('at') or '')) if mine else None
 
 
+REMADE = '作り直した: '  # コメントで作り直したチケットを一覧へ戻すとき、下書きに返事が無ければ入れる文の頭 (coord_route.replace_item)
+
+
+def template_reply(reply, item):
+    """返事が、作り直したことと題だけの定型の文か (空も含む)"""
+    text = re.sub(r'^作り直し(た|ました)\s*[:：。]?\s*', '', str(reply or '').strip())
+    return _squash(text) in _squash(item.get('title')) if text else True
+
+
+def unanswered_question_errors(item, reply, answers, before=None):
+    """本人のコメントが質問なのに、返事が定型の文か、その質問より前に書いた返事のままなら、一覧へ戻さない理由。
+    本人は返事の欄で答えを読むので、答えが本文と図にあるだけでは「答えになっていない」と返ってくる。before は書き換える前のチケット"""
+    before = before or item
+    # 作業中の通知 (「担当に確認させています」) は答えでないので、その前の質問もまだ返していない
+    since = str((None if is_progress_reply(before.get('reply')) else before.get('reply_at')) or before.get('published_at') or '')
+    asked = [a for a in answers if a.get('question_id') == item.get('id') and str(a.get('at') or '') > since
+             and coord_lang.pattern('asks_back').search(str(a.get('note') or ''))]
+    same = str(reply or '').strip() == str(before.get('reply') or '').strip()
+    if not asked or not (same or template_reply(reply, item)):
+        return []
+    at = str(max(str(a.get('at')) for a in asked))
+    return [f"本人の {at[slice(5, 16)].replace('-', '/')} のコメントは質問なのに、返事の欄に答えが無い ("
+            + ('前の返事のまま' if same and not template_reply(reply, item) else '「作り直した: <題>」のような定型の文では戻さない') + ')。'
+            '返事の 1 文目に質問への答えそのものを書く (本文と図に答えがあっても、返事の欄だけで分かるように書く)']
+
+
 # 出来事を待つタスクで、見直しの時刻が無く、状態が「変化なし」のもの。夜の整理が条件を確認せずに転記していないかを出す
 # (待つ出来事がもう起きたのに「変化なし」が書き写され続ける)
 CONDITION_WAIT = re.compile(r'(でき|入っ|終わっ|済ん|決まっ|立っ|出)た(ら|後)|の後(で|に)?(出|入|見|やる|進|再開)|まで(止め|待|置)|の後$|の後[。)]')

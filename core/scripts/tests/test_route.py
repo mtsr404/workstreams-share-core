@@ -259,6 +259,27 @@ class Act(unittest.TestCase):
         self.assertEqual(out['acted'], 'back')  # 待ちから戻せないときは担当へ理由を返す
         self.assertIn('戻せなかった', self.calls[-1][3])
 
+    def test_a_question_is_not_brought_back_with_the_template_reply(self):
+        """本人のコメントが質問なら、返事の無い下書きでは差し替えも戻しもせず、担当に答えを書かせる"""
+        old = {'id': 'legend-size', 'child': 'kid-l', 'title': 't', 'status': 'open', 'published_at': '2015-03-02 03:11:27', 'reply': '凡例は右下です', 'reply_at': '2015-03-02 04:12:37'}
+
+        def bring_back(note, reply=None, at='2015-03-02 05:13:47'):
+            self.calls.clear()
+            with open(self.draft, 'w') as f:
+                json.dump({'item': {'kind': 'question', 'title': 't', 'why': '新しい本文', **({'reply': reply} if reply else {})}}, f, ensure_ascii=False)
+            rows = [{'question_id': 'legend-size', 'choices': [], 'note': note, 'at': at}]
+            real = cr.read_json
+            with mock.patch.object(cr, 'read_json', lambda p, d=None: rows if str(p).endswith('answers.json') else real(p, d)):
+                return cr.act(self.row(), {'todo_waiting': [dict(old)]}, self.replace_run())['acted']
+        for reply in (None, '作り直した: t', '作り直しました。', 't', '凡例は右下です'):  # 最後は、質問より前に書いた返事のまま
+            self.assertEqual(bring_back('線はどっちに引くの？', reply), 'back', reply)
+            self.assertEqual([c[0] for c in self.calls], ['send'])  # 欄は 1 つも書き換えない
+            self.assertIn('"reply"', self.calls[0][3])
+        self.assertEqual(bring_back('線はどっちに引くの？', '凡例の幅を 2 倍にします'), 'replaced')
+        self.assertEqual(bring_back('線が太い。直して'), 'replaced')  # 質問でないコメントは、今までの文で戻す
+        self.assertEqual(self.calls[1][6], '作り直した: t')
+        self.assertEqual(bring_back('線はどっちに引くの？', at='2015-03-02 03:41:57'), 'replaced')  # もう返事をした質問
+
     def test_held_child_is_left_to_the_coordinator(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(cr, 'HOLDS', os.path.join(d, 'h.json')):
             with open(cr.HOLDS, 'w') as f:
