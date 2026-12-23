@@ -301,6 +301,30 @@ class MergedPrMark(unittest.TestCase):
             sp.run(['git', '-C', work, 'remote', 'remove', 'origin'], capture_output=True, check=True)
             self.assertIn('git fetch', cd.quote_errors(f'#12@{merged[:10]}', '凡例を地図の下に置く', work)[0])  # 共有のブランチが無い
 
+    def test_pr_merged_in_a_batch_is_marked_by_its_own_commits(self):
+        """まとめて入れた PR のマージの commit には PR の題が無い。その PR の commit の文は通し、同じ組の別の PR の文は通さない"""
+        import coord_decisions as cd
+        import subprocess as sp
+        with FakeLayers(), tempfile.TemporaryDirectory() as origin, tempfile.TemporaryDirectory() as work:
+            g = lambda *x: sp.run(['git', '-C', origin, *x], capture_output=True, text=True, check=True).stdout.strip()  # noqa: E731
+            g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't')
+            g('commit', '-q', '--allow-empty', '-m', 'はじめ')
+            for pr, text in (('21', '等高線を茶色にする'), ('22', '駅の名前を太くする')):
+                g('checkout', '-q', '-b', f'pr{pr}', 'main'); g('commit', '-q', '--allow-empty', '-m', text)
+            g('checkout', '-q', '-b', 'batch', 'main')
+            stacked = {}
+            for pr in ('21', '22'):
+                g('merge', '-q', '--no-ff', '-m', f'Merge pull request #{pr} from x/pr{pr}', f'pr{pr}')
+                stacked[pr] = g('rev-parse', 'HEAD')
+            g('checkout', '-q', 'main'); g('merge', '-q', '--no-ff', '-m', 'Merge pull request #30 from x/batch\n\nまとめて入れる: #21 #22', 'batch')
+            whole = g('rev-parse', 'HEAD')
+            sp.run(['git', 'clone', '-q', origin, work], capture_output=True, check=True)
+            self.assertEqual(cd.quote_errors(f'#21@{stacked["21"]}', '等高線を茶色にする', work), [])
+            self.assertEqual(cd.quote_errors(f'#22@{stacked["22"]}', '駅の名前を太くする', work), [])
+            self.assertIn('無い', cd.quote_errors(f'#22@{stacked["22"]}', '等高線を茶色にする', work)[0])  # 同じ組の別の PR の文
+            self.assertIn('無い', cd.quote_errors(f'#21@{whole}', '駅の名前を太くする', work)[0])  # 組の全部のマージは、どの PR の文か分からない
+            self.assertIn('既定の題', cd.quote_errors(f'#21@{stacked["21"]}', 'Merge pull request #21', work)[0])
+
 
 class QuoteMustBeInFile(unittest.TestCase):
     """記録に引いた文がファイルに無ければ止める (ファイルに無い文を引いて記録できないようにする)"""

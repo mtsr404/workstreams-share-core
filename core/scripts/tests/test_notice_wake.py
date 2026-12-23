@@ -194,6 +194,21 @@ class LedgerDueForChildRows(unittest.TestCase):
                 now.update(state='merged', merged_at='2015-03-09T15:00:00Z')
                 self.assertEqual(self.due(state, notified, look, NOW_S + step), ['CHILD-LEDGER-DUE kid 1 件'], text)
 
+    def test_prs_ahead_in_the_line_do_not_send_the_row_waiting_for_its_turn(self):
+        # 順番を待つ文には、前に並ぶほかの担当の PR も書かれる。それが入っても、書き足されても、担当のすることは順番の通知が来るまで無い
+        prs = {n: {'state': 'open', 'merged_at': None, 'base': 'shelf'} for n in ('701', '702', '703')}
+        row = child_row('F-legend', '続ける: #701 は順番待ち。前は #702')
+        later = {'revisit_at': '2016-03-09 13:40'}
+        mine, other = {**child_row('P-pr701', pr='#701'), **later}, {**child_row('P-pr702', pr='#702'), **later, 'mover': {'kind': 'child', 'name': 'other'}}
+        state, notified, look = {'ledger': {'found': [row, mine, other]}, 'children': [{'key': 'kid'}, {'key': 'other'}]}, {}, lambda ref: prs.get(ref)
+        step = sync_live.LEDGER_RENOTIFY_S
+        self.assertEqual(self.due(state, notified, look), ['CHILD-LEDGER-DUE kid 1 件'])
+        prs['702'] = {'state': 'merged', 'merged_at': '2015-03-09T15:00:00Z', 'base': 'shelf'}
+        row['status'] = '続ける: #701 は順番待ち。#702 は入り、前に #703 が並んだ'
+        self.assertEqual(self.due(state, notified, look, NOW_S + step), [])
+        prs['701'] = dict(prs['702'])
+        self.assertEqual(self.due(state, notified, look, NOW_S + step), ['CHILD-LEDGER-DUE kid 1 件'])
+
     def test_row_waiting_for_its_turn_is_sent_once_a_day_even_if_the_pr_is_still(self):
         # 順番のほかに作業が残るタスクを見落とさないため。PR が入るのを待つタスクは、動くまで送らない
         day = 24 * 3600

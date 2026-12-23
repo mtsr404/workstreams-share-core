@@ -276,7 +276,7 @@ def where_texts(path, cwd):
 
 def merged_errors(where, quote, cwd):
     """「#<PR>@<commit>」を確認する: この worktree の git に commit があり、共有のブランチ (remote_refs) のどれかに入っていて、commit の文に
-    その PR の番号があり、--quote の文が commit の文にある (マージの既定の題だけを引くのは不可)。確認できない形は通さない"""
+    その PR の番号があり、--quote の文が commit の文か、題に番号のあるマージで入った PR の commit の文にある (マージの既定の題だけを引くのは不可)。確認できない形は通さない"""
     alias, number, sha = MERGED_PR.match(where).groups()
     if alias:
         return [f'{where} は別のリポジトリ ({alias}) の PR で、この worktree の git では確認できない。そのリポジトリの worktree で、別名を外した形で付ける']
@@ -294,8 +294,12 @@ def merged_errors(where, quote, cwd):
     if not any(subprocess.run(['git', '-C', cwd, 'merge-base', '--is-ancestor', sha, ref], capture_output=True).returncode == 0 for ref in refs):
         return [f'commit {sha} は {"・".join(refs)} に入っていない (まだマージされていない)。マージを確認してから付ける']
     squash = lambda t: re.sub(r'\s+', '', t)  # noqa: E731
-    if squash(quote) not in squash(msg.stdout):
-        return [f'--quote の文が commit {sha} の文に無い。その commit の題か本文にある一文をそのまま引く']
+    texts = [msg.stdout]
+    if re.search(re.escape(pr) + r'(?!\d)', msg.stdout.split('\n', 1)[0]):  # まとめて入れた PR のマージの commit には PR の題が無いので、その PR の commit の文も読む
+        own = subprocess.run(['git', '-C', cwd, 'log', '--no-merges', '-z', '--format=%B', f'{sha}^1..{sha}^2', '--'], capture_output=True, text=True)
+        texts += own.stdout.split('\0') if own.returncode == 0 else []
+    if not any(squash(quote) in squash(t) for t in texts):
+        return [f'--quote の文が、commit {sha} の文にも、そのマージで入った PR の commit の文にも無い。どれかの題か本文にある一文をそのまま引く']
     if re.match(r'(?i)merge\b', quote.strip()) or re.fullmatch(r'\(?' + re.escape(pr) + r'\)?', quote.strip()):
         return ['--quote にマージの既定の題や PR の番号だけを引かない。何を決めたかが分かる一文を引く']
     return []

@@ -126,6 +126,13 @@ def waits_on_turn_text(text):
     return bool(WAITS_ON_TURN.search(text))
 
 
+def own_prs(refs, child, state):
+    """refs のうち、担当 child の PR (タスクの記録から引く)。順番を待つ文には前に並ぶほかの担当の PR も出るが、それが動いても順番の通知が来るまで担当のすることは無い"""
+    import coord_ask_gates
+    kids = {c.get('key') for c in state.get('children') or [] if isinstance(c, dict)} | {child}
+    return [r for r in refs if '#' not in str(r).lstrip('#') and coord_ask_gates.ledger_child(str(r).lstrip('#'), state, kids) == child]
+
+
 def row_pr_states(state, row, pr=None):
     """担当のタスクが待つ PR の今の状態 {PR: (開いているか, 状態のフラグ)}。欄 pr と、今の文が PR か PR を入れる順番を待つと書いていれば文に出る PR の全部。
     待つ PR が無い・どれかが読めなければ None"""
@@ -139,6 +146,8 @@ def row_pr_states(state, row, pr=None):
     if turn or waits_on_pr_text(text):
         home = next((c.get('repo') or '' for c in state.get('children') or [] if isinstance(c, dict) and c.get('key') == mover.get('name')), '')
         refs += coord_common.text_pr_refs(text, home, pr, urls=turn)  # 順番を待つ文は、PR を URL だけで書くことがある
+        if turn and not waits_on_pr_text(text):
+            refs = own_prs(refs, mover.get('name'), state) or refs
     out = {}
     for ref in refs:
         p = pr(ref)
