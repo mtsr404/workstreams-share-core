@@ -697,7 +697,7 @@ def fill_item_models(config=None, now_s=None):
     locate = coord_models.locator(config)
     for key in coord_models.KINDS:
         for t in state.get(key) or []:
-            if isinstance(t, dict) and coord_models.needs_models(t) and len(got) < 20:
+            if isinstance(t, dict) and coord_models.needs_models(t, config=config) and len(got) < 20:
                 got[t.get('id')] = (coord_models.stamp_of(t), coord_models.item_models(state, t, config, locate=locate))
     if not got:
         return []

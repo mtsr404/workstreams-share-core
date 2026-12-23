@@ -488,8 +488,9 @@ def todo_publish(a):
         try:  # 内容を作るのに使ったモデルを、出すときに拾う (監視も 1 分ごとに拾う)
             import coord_models
             # キーを握っているので、実行環境に聞かずに済むチケット (担当の下書きのファイルから worktree が分かる) だけ拾う。ほかは監視が 1 分以内に拾う
-            if coord_models.needs_models(t) and coord_models.draft_place(t):
-                t['models'] = coord_models.item_models(s, t, None, locate=coord_models.draft_place)
+            cfg = _coord.load_config() or {}
+            if coord_models.needs_models(t) and coord_models.draft_place(t, cfg):
+                t['models'] = coord_models.item_models(s, t, None, locate=lambda x: coord_models.draft_place(x, cfg))
         except Exception as e:  # noqa: BLE001  拾えなくても出す (監視が次の回に拾い、それまで画面は「不明」)
             print(f'注意: 使ったモデルを拾えなかった ({e})', file=sys.stderr)
         if getattr(a, 'closes', None):  # 置き換えたチケット (本人が答えていれば、このチケットは出し直しの列に並ぶ)

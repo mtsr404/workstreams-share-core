@@ -6,7 +6,8 @@ worktree の会話の記録の応答のモデルを数える (数え方はイン
 worktree の引き方: 担当の下書きのファイルの場所 → config の担当のセッション → 窓口の隣の同じ名前の worktree → 返事先 (reply_to) のメッセージの送り主のセッション
 (担当の欄にタスクの id が入ったチケット・窓口が下書きを /tmp などへコピーして足したチケット)。窓口の PC に会話の記録が無い担当 (別の機械で動く担当) は、
 担当の側の coord-checkpoint list が今の会話から数えて下書きに書いた分 (by: child) を使い、それも無ければレイヤーが登録した別の機械の数え
-(REMOTE_MODEL_COUNTS。別の機械の会話の記録を読む) を呼ぶ。
+(REMOTE_MODEL_COUNTS。別の機械の会話の記録を読む) を呼ぶ。別の機械の担当の下書きは、窓口の worktree の中にコピーがあっても、窓口の会話で数えない。
+窓口が自分のファイルから足したチケットで、担当の会話に応答が無ければ、窓口の会話を数える (文を書いたのは窓口なので)。
 
 チケットの models の欄: {label: 一覧に出す文, main: {モデル: 応答の数}, sub: {モデル: 本数}, since, until, worktree, session}
 窓口のスクリプトが書く: coord.py todo publish (出すとき) と監視 (1 分ごとに、欄の無いチケットと書き直されたチケット)。
@@ -145,6 +146,8 @@ def locator(config, places=None, provider=None):
         return (path, conv) if conv else None
 
     def locate(item):
+        if copied_draft(item, config):
+            return None, None  # 別の機械の担当の会話は、item_models がレイヤーの数えで数える
         own = dedicated_root(str(item.get('from_child') or ''))
         if own:
             return own, None
@@ -189,6 +192,34 @@ def window_of(state, item, until_s):
     return min(since, until_s - MIN_WINDOW_S), until_s
 
 
+def coordinator_root(config):
+    return str((config or {}).get('coordinator_worktree') or '').rstrip('/')
+
+
+def copied_draft(item, config):
+    """チケットの下書きが、窓口の worktree の中に置いた担当の下書きのコピーなら、その担当の名前。パスに担当の名前のフォルダがあるかで見る
+    (窓口の worktree の中にあるので、パスの頭だけで見ると窓口が書いた物に見え、担当のチケットに窓口のモデルが付いた)"""
+    root, path = coordinator_root(config), str(item.get('from_child') or '')
+    if not root or not path.startswith(root + '/'):
+        return None
+    parts = path[len(root) + 1:].split('/')[:-1]
+    names = [*((config or {}).get('child_hosts') or {}), item.get('child'), item.get('task')]
+    return next((n for n in names if n and n in parts), None)
+
+
+def coordinator_counts(item, config, since, until, roots=None):
+    """窓口が自分のファイルから足したチケット (担当の worktree の下書きでない) を、窓口の会話で数える。((本体, 下請け), 数えた範囲の始め) か None。
+    窓口はほかの仕事も続けているので、まず直前の MIN_WINDOW_S だけを見て、応答が無いときだけ範囲を広げる"""
+    root, own = coordinator_root(config), dedicated_root(str(item.get('from_child') or ''))
+    if not root or copied_draft(item, config) or (own and own != root):
+        return None
+    for start in dict.fromkeys((max(since, until - MIN_WINDOW_S), since)):
+        got = agent.model_counts(root, start, until, None, roots=roots)
+        if got[0]:
+            return got, start
+    return None
+
+
 def item_models(state, item, config, roots=None, locate=None):
     """チケットの models の欄を作る。 worktree が分からない・記録に応答が無ければ「不明」"""
     until = stamp_of(item) or time.time()
@@ -201,8 +232,14 @@ def item_models(state, item, config, roots=None, locate=None):
         got = remote_counts(config, far, since, until) if far else None
         if got:
             main, sub = got
-    label = label_of(main, sub)
+            wt = far
     before = item.get('models') if isinstance(item.get('models'), dict) else {}
+    if not main and config and before.get('by') != 'child':
+        got = coordinator_counts(item, config, since, until, roots)
+        if got:
+            (main, sub), since = got
+            wt, session, far = coordinator_root(config), None, None
+    label = label_of(main, sub)
     if label == UNKNOWN and before.get('by') == 'child' and before.get('label') not in (None, UNKNOWN):
         # 窓口の PC に会話の記録が無い担当 (別の機械で動く担当) は、担当の側の coord-checkpoint list が数えた分を使う
         return {**before, 'checked_at': time.time()}
@@ -220,7 +257,7 @@ def remote_child_of(item, config):
     hosts = (config or {}).get('child_hosts') or {}
     if not hosts:
         return None
-    child = str(item.get('child') or item.get('task') or '')
+    child = copied_draft(item, config) or str(item.get('child') or item.get('task') or '')
     if child in hosts:
         return child
     msg = str(item.get('reply_to') or '')
@@ -272,17 +309,18 @@ def own_models(worktree_path, since_s=None, now_s=None):
 UNKNOWN_RETRY_S = 10 * 60
 UNKNOWN_RETRIES = 6
 # 数え方の版。数え方を足したら上げる。前の版で「不明」になったチケットは、取り直しの回数を使い切っていても新しい版で 1 回数え直す
-# (別の機械の数えを足す前に 6 回数えて止まったチケットが、入れ替えの後も「不明」のまま残った)
-MODELS_VER = 2
+# (別の機械の数えを足す前に 6 回数えて止まったチケットが、入れ替えの後も「不明」のまま残った)。担当の下書きのコピーに窓口のモデルが付いたチケットも 1 回数え直す
+MODELS_VER = 3
 
 
-def draft_place(item):
-    """担当の下書きのファイルから worktree が分かるチケットは (worktree, None)。ほかは None (実行環境に聞く要るので、監視に任せる)"""
-    own = dedicated_root(str(item.get('from_child') or ''))
+def draft_place(item, config=None):
+    """担当の下書きのファイルから worktree が分かるチケットは (worktree, None)。ほかは None (実行環境に聞く要るので、監視に任せる)。
+    窓口の worktree の中のコピーも None (別の機械に聞くので、監視に任せる)"""
+    own = None if copied_draft(item, config) else dedicated_root(str(item.get('from_child') or ''))
     return (own, None) if own else None
 
 
-def needs_models(item, now_s=None):
+def needs_models(item, now_s=None, config=None):
     """欄が無いか、拾った後に書き直されたか、「不明」で取り直しの間を過ぎた (実行環境が一時答えなかった等) チケット"""
     got = item.get('models')
     if not isinstance(got, dict) or not got.get('label'):
@@ -290,7 +328,7 @@ def needs_models(item, now_s=None):
     now = stamp_of(item)
     if now and got.get('until') and now > got['until'] + 1:
         return True
-    if got['label'] == UNKNOWN and got.get('ver') != MODELS_VER:
+    if got.get('ver') != MODELS_VER and (got['label'] == UNKNOWN or (got.get('by') != 'child' and copied_draft(item, config))):
         return True
     return got['label'] == UNKNOWN and (got.get('tries') or 1) < UNKNOWN_RETRIES \
         and (now_s or time.time()) - (got.get('checked_at') or 0) > UNKNOWN_RETRY_S
@@ -304,7 +342,7 @@ def fill(state, config, roots=None, limit=20, locate=None):
         for t in (state or {}).get(key) or []:
             if len(done) >= limit:
                 return done
-            if isinstance(t, dict) and needs_models(t):
+            if isinstance(t, dict) and needs_models(t, config=config):
                 t['models'] = item_models(state, t, config, roots, locate)
                 done.append(t.get('id'))
     return done

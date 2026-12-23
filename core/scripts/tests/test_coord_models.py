@@ -234,5 +234,74 @@ class FarChild(unittest.TestCase):
             self.assertEqual(cm.item_models({}, {'id': 'w-2', 'child': 'near-kid'}, config, locate=lambda t: (None, None))['label'], '不明')
 
 
+QUIET_AGENT = """
+CALLS = []
+
+
+def model_counts(worktree_path, since_s, until_s, session=None, roots=None):
+    CALLS.append((worktree_path, since_s, until_s))
+    if worktree_path != '/home/u/.places/repo/coord-main' or until_s - since_s < WIDE:
+        return {}, {}
+    return {'model-big': 2}, {}
+
+
+def model_label(model):
+    return {'model-big': 'Big 2'}.get(model, model)
+
+
+WIDE = 0
+"""
+ROOT = '/home/u/.places/repo/coord-main'
+FAR_CONFIG = {'coordinator_worktree': ROOT, 'children': {'far-kid': 'kind_id:s_7'},
+              'child_hosts': {'far-kid': {'host': 'far', 'path': '/far/w', 'session': 'kind_id:s_7'}}}
+
+
+class WhoWroteIt(unittest.TestCase):
+    """チケットの文を書いた人の会話で数えるか (窓口と担当を取り違えない)"""
+
+    def models(self, item, agent=QUIET_AGENT, config=None):
+        with FakeLayers(agent={'impl': agent}, runtime={'impl': SENDER_RUNTIME}, project={'impl': REMOTE_COUNT_LAYER}):
+            config = config or FAR_CONFIG
+            return cm.item_models({}, item, config, locate=cm.locator(config, places={}, provider=lambda sid: None))
+
+    def test_copied_draft_of_a_far_child_is_counted_from_that_child(self):
+        # 下書きのコピーは窓口の worktree の中にある。担当の欄がタスクの id でも、パスの担当の名前で引く
+        item = {'id': 'w-1', 'task': 'F-task-1', 'drafted_at': '2031-05-14 10:07:43', 'from_child': ROOT + '/copies/far-kid/points/w-1.json'}
+        got = self.models(item)
+        self.assertEqual((got['label'], got['remote'], got['worktree']), ('Big 2 / 下請けなし', 'far-kid', 'far-kid'))
+
+    def test_copied_draft_never_gets_the_coordinator_model(self):
+        # 担当が別の機械の一覧から外れて数えられないときも、窓口のモデルで埋めない
+        item = {'id': 'w-2', 'child': 'gone-kid', 'drafted_at': '2031-05-14 10:07:43', 'from_child': ROOT + '/copies/gone-kid/points/w-2.json'}
+        self.assertEqual(self.models(item)['label'], '不明')
+
+    def test_item_written_by_the_coordinator_is_counted_from_the_coordinator(self):
+        for item in ({'id': 'q-1', 'task': 'coord'}, {'id': 'q-2', 'task': 'F-task-3'}, {'id': 'q-3', 'child': 'idle-kid'}):
+            got = self.models({**item, 'drafted_at': '2031-05-14 10:07:43', 'from_child': '/tmp/spec/q.json'})
+            self.assertEqual((got['label'], got['worktree']), ('Big 2 / 下請けなし', 'coord-main'), item)
+            self.assertEqual(got['until'] - got['since'], cm.MIN_WINDOW_S)
+
+    def test_coordinator_window_widens_only_when_the_last_half_hour_is_empty(self):
+        item = {'id': 'q-4', 'task': 'coord', 'drafted_at': '2031-05-14 10:07:43', 'from_child': '/tmp/spec/q.json'}
+        got = self.models(item, QUIET_AGENT.replace('WIDE = 0', 'WIDE = 7200'))
+        self.assertEqual((got['label'], got['until'] - got['since']), ('Big 2 / 下請けなし', cm.MAX_WINDOW_S))
+
+    def test_draft_in_a_child_worktree_is_not_filled_from_the_coordinator(self):
+        item = {'id': 'q-5', 'child': 'kid-a', 'drafted_at': '2031-05-14 10:07:43', 'from_child': '/home/u/.places/repo/kid-a/points/q.json'}
+        self.assertEqual(self.models(item)['label'], '不明')
+
+    def test_wrongly_labelled_copy_is_counted_again_once(self):
+        with FakeLayers(runtime={'impl': SENDER_RUNTIME}):
+            item = {'id': 'w-1', 'drafted_at': '2031-05-14 10:07:43', 'from_child': ROOT + '/copies/far-kid/points/w-1.json',
+                    'models': {'label': 'Big 2 / 下請けなし', 'until': at('2031-05-14 10:07:43'), 'ver': cm.MODELS_VER - 1}}
+            self.assertTrue(cm.needs_models(item, config=FAR_CONFIG))
+            item['models']['ver'] = cm.MODELS_VER
+            self.assertFalse(cm.needs_models(item, config=FAR_CONFIG))
+            near = {**item, 'from_child': '/home/u/.places/repo/kid-a/points/q.json', 'models': {**item['models'], 'ver': cm.MODELS_VER - 1}}
+            self.assertFalse(cm.needs_models(near, config=FAR_CONFIG))
+            self.assertIsNone(cm.draft_place(item, FAR_CONFIG))
+            self.assertEqual(cm.draft_place(near, FAR_CONFIG), ('/home/u/.places/repo/kid-a', None))
+
+
 if __name__ == '__main__':
     unittest.main()
