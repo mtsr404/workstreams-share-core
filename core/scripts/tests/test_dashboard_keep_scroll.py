@@ -19,6 +19,7 @@ INDEX = os.path.join(HERE, '..', 'coord-template', 'dashboard', 'index.html')
 FAKE_DOM = r"""
 let scrolled = 0, reduce = true;
 const timers = [];
+const restoreMore = () => {};  // 開閉の引き継ぎは test_dashboard_more_moves.py で見る
 const setTimeout = (f) => timers.push(f);
 const window = { scrollBy: (x, y) => { scrolled += y; }, matchMedia: () => ({ matches: reduce }) };
 const box = { kids: [], writes: 0 };
