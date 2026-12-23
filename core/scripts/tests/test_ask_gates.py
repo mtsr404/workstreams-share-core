@@ -482,12 +482,12 @@ class Order(Base):
         g.set_order(pr='12', state='go', note='先に')
         before = g.order_rows()
         g.set_order(['13', '12', '11'])
-        self.assertEqual(g.restore_order()[1], before)
+        self.assertEqual(g.restore_order()[2], before)
         self.assertEqual(g.order_rows(), before)
-        self.assertEqual([r['pr'] for r in g.restore_order()[1]], ['13', '12', '11'])  # 戻したのも取り消せる
+        self.assertEqual([r['pr'] for r in g.restore_order()[2]], ['13', '12', '11'])  # 戻したのも取り消せる
         first = g.order_backups()[0]
         self.assertEqual((first['what'], first['pr'], [r['state'] for r in first['rows']]), ('row', '12', ['wait'] * 3))
-        self.assertEqual([r['state'] for r in g.restore_order(first['at'])[1]], ['wait'] * 3)
+        self.assertEqual([r['state'] for r in g.restore_order(first['at'])[2]], ['wait'] * 3)
         with self.assertRaisesRegex(ValueError, '残っていない'):
             g.restore_order('2015-03-02 04:05:06')
 
@@ -512,7 +512,24 @@ class Order(Base):
         g.set_order(['11', '12'])
         g.set_order(['12', '11'])
         g._update_row('11', state='done')  # 並べ替えた後に、監視が入ったのを見つけた
-        self.assertEqual([(r['pr'], r['state']) for r in g.restore_order()[1]], [('11', 'done'), ('12', 'wait')])
+        self.assertEqual([(r['pr'], r['state']) for r in g.restore_order()[2]], [('11', 'done'), ('12', 'wait')])
+
+    def test_restoring_does_not_bring_back_an_approval_asked_again(self):
+        """残した後に承認を取り直した PR に前の承認まで戻すと、本人の答えを待たずに順番の通知が出る"""
+        old, new = 'ab' * 20, 'cd' * 20
+        g.set_order(['11', '12', '13'])
+        for pr in ('11', '12', '13'):
+            g.set_order(pr=pr, state='wait', sha=old)
+        g.set_order(['13', '12', '11'])
+        g.set_order(pr='11', state='ask')                  # 答え待ち
+        g.set_order(pr='12', state='ask')
+        g.set_order(pr='12', state='wait', sha=new)        # 新しいコミットで承認された
+        g.set_order(pr='13', note='後で', sha=new)          # 承認を取り直さずに書いた
+        at = next(b['at'] for b in g.order_backups() if b['what'] == 'order')
+        _, before, rows = g.restore_order(at)
+        self.assertEqual([(r['pr'], r['state'], r.get('sha')) for r in rows], [('11', 'ask', None), ('12', 'wait', new), ('13', 'wait', old)])
+        self.assertTrue(rows[0]['asked_at'])
+        self.assertEqual(g.restore_notes(before, rows), ['#13: wait cdcdcdcd → wait abababab'])
 
     def command(self, *a):
         """coord.py merge-order を本物の引数の読み方で流す。(終わりの値, 標準出力, 標準エラー)"""

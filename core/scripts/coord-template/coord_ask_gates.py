@@ -480,8 +480,27 @@ def _back_up(rows, what, pr=None):
     write_json_atomic(_path(ORDER_BACKUPS), [b for b in kept if id(b) not in old])
 
 
+APPROVAL_FIELDS = ('state', 'sha', 'asked_at')
+
+
+def _keep_newer_approval(old, now):
+    """戻す行 old のうち、残した後に承認を取り直した PR は、承認の欄 (状態・承認されたコミット・聞いた時刻) だけ今の行 now のままにする。
+    前の承認まで戻すと、本人の答えを待っている PR や、前のコミットの承認で、入れてよいという通知が出る"""
+    if not now or str(now.get('asked_at') or '') <= str(old.get('asked_at') or ''):
+        return dict(old)
+    return {**{k: v for k, v in old.items() if k not in APPROVAL_FIELDS}, **{k: now[k] for k in APPROVAL_FIELDS if k in now}}
+
+
+def restore_notes(before, after):
+    """戻して状態か承認されたコミットが変わった PR の 1 行ずつ"""
+    was = {pr_number(r['pr']): r for r in before}
+    show = lambda r: f"{r.get('state') or 'wait'}{' ' + str(r['sha'])[:8] if r.get('sha') else ''}"  # noqa: E731
+    return [f"{pr_word(r['pr'])}: {show(was[p])} → {show(r)}" for r in after for p in [pr_number(r['pr'])] if p in was and show(was[p]) != show(r)]
+
+
 def restore_order(at=None):
-    """順番の表を、残してある前の表に戻す (at が無ければ直前の書き換えの前)。戻す前の表も残すので、もう一度戻せば取り消せる。(戻した記録, 書いた後の行)"""
+    """順番の表を、残してある前の表に戻す (at が無ければ直前の書き換えの前)。その後に承認を取り直した PR の承認の欄は戻さない。
+    戻す前の表も残すので、もう一度戻せば取り消せる。(戻した記録, 戻す前の行, 書いた後の行)"""
     path = _path(ORDER)
     with file_lock(path):
         kept = order_backups()
@@ -489,11 +508,13 @@ def restore_order(at=None):
         if not hit:
             raise ValueError('残してある前の表が無い' if at is None else f'{at} の表は残っていない。merge-order --restore list で時刻を見る')
         now = order_rows()
+        by_pr = {pr_number(r['pr']): r for r in now}
+        rows = [_keep_newer_approval(r, by_pr.get(pr_number(r['pr']))) for r in hit['rows']]
         _back_up(now, 'order')
-        for p in _lowered(now, hit['rows']):
+        for p in _lowered(now, rows):
             _forget_turn(p)
-        write_json_atomic(path, {'rows': hit['rows'], 'updated_at': time.strftime('%Y-%m-%d %H:%M:%S')})
-    return hit, hit['rows']
+        write_json_atomic(path, {'rows': rows, 'updated_at': time.strftime('%Y-%m-%d %H:%M:%S')})
+    return hit, now, rows
 
 
 def _update_row(pr, **fields):
@@ -626,8 +647,11 @@ def order_command(a):
         return
     try:
         if a.restore:
-            hit, rows = restore_order(None if a.restore == 'last' else a.restore)
+            hit, before, rows = restore_order(None if a.restore == 'last' else a.restore)
             print(f"{hit['at']} の書き換えの前の表に戻した ({len(rows)} 行)。取り消すなら、もう一度 merge-order --restore", file=sys.stderr)
+            changed = restore_notes(before, rows)
+            if changed:
+                print('状態か承認されたコミットが変わった PR (違っていれば --pr で直す):\n  ' + '\n  '.join(changed), file=sys.stderr)
         elif a.pr or a.set_order:
             rows = set_order(a.set_order or (), a.pr, a.state, a.note, a.sha, a.after, a.alone, drop=a.drop or ())
         else:
