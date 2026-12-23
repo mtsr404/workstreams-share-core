@@ -127,6 +127,14 @@ def stop_order(text):
     return bool(stop_order_pattern().search(body)) and not NOT_STOP.search(body)
 
 
+def owner_said_stop(text):
+    """担当へ届いた文の、本人の言葉の部分に止める語があるか。窓口の補足だけにある止める語は数えない
+    (補足の「まとめた元の PR は、入った後に閉じてよい」を、本人が担当を止めたと読んで通知した)"""
+    body = FACTS_BLOCK.sub('', delivered(text)['text'])
+    parts = [g for m in coord_lang.pattern('owner_part').finditer(body) for g in m.groups() if g]
+    return any(coord_lang.pattern('owner_stop').search(coord_lang.pattern('owner_part_skip').sub('', p)) for p in parts)
+
+
 # 本人の返事・答えを待つ書き方。本人を待つなら質問か一覧のチケットが要り、ほかの待ちが並んでいても止まってよい理由にしない
 OWNER_REPLY = coord_lang.pattern('owner_reply')
 OWNER_REPLY_DONE = coord_lang.pattern('owner_reply_done')
@@ -611,8 +619,9 @@ def wake_reason(state, answers, child, tail, open_asks=(), ci=ci_pending, judged
     return (why or '書いた待ちが続いていると読めないので、止まる理由が見えない') if wake else None
 
 
-def wake_due(config, state, answers, live_children, now_s, open_asks=(), paths_of=None, ci=ci_pending, ask=None, seen=None, processes=None):
-    """再開させる担当・上げる担当・カードを閉じ忘れた担当。返す: ([(担当, 理由)], [(担当, 理由)], [担当])。seen (再開させた記録) を更新する"""
+def wake_due(config, state, answers, live_children, now_s, open_asks=(), paths_of=None, ci=ci_pending, ask=None, seen=None, processes=None, has_pr=None):
+    """再開させる担当・上げる担当・カードを閉じ忘れた担当。返す: ([(担当, 理由)], [(担当, 理由)], [担当])。seen (再開させた記録) を更新する。
+    has_pr(担当) は、開いた PR か順番待ちの PR があるか。あれば閉じ忘れに数えない (閉じると作業が消える)"""
     if paths_of is None:
         import coord_common
         paths_of = coord_common.transcript_paths
@@ -641,8 +650,9 @@ def wake_due(config, state, answers, live_children, now_s, open_asks=(), paths_o
         mine = seen.setdefault('children', {}).setdefault(child, {})
         ground = may_stop(state, answers, child, tail, open_asks, now_s=now_s)
         if ground and ground[0] == 'stopped':
-            # 本人が止めた担当は再開させない (ほかの外れより害が大きい)。カードが開いたままなのを窓口へ 1 度だけ上げる
-            if mine.get('forgot_close') != tail['heard']:
+            # 本人が止めた担当は再開させない (ほかの外れより害が大きい)。カードが開いたままなのを窓口へ 1 度だけ上げる。
+            # 上げるのは、本人の言葉に止める語があり、入れる前の PR も無いときだけ
+            if mine.get('forgot_close') != tail['heard'] and owner_said_stop(tail.get('heard_text')) and not (has_pr and has_pr(child)):
                 mine['forgot_close'] = tail['heard']
                 forgot.append(child)
             continue
@@ -843,22 +853,40 @@ def shape_text(problem, base):
             '先に、コミットしていない変更と push していないコミットが無いことを確認し、あれば消さずに新しいブランチへ移してください。別の worktree やセッションは足しません。返信は要りません。')
 
 
+def cached_prs(seen, path, branch, now_s, run=subprocess.run):
+    """ブランチの PR (branch_prs)。読めたら PR_CACHE_S の間は使い回す"""
+    cache = seen.setdefault('prs', {})
+    hit = cache.get(f'{path}:{branch}')
+    if hit and now_s - hit['t'] < PR_CACHE_S:
+        return hit['rows']
+    rows = branch_prs(path, branch, run)
+    if rows is not None:
+        cache[f'{path}:{branch}'] = {'t': now_s, 'rows': rows}
+    return rows
+
+
+def has_open_pr(child, ps, now_s, seen, queued=(), run=subprocess.run):
+    """担当に、開いた PR か順番待ちの PR (queued: 順番の表の、まだ済んでいない PR の担当) があるか。PR を読めなければ、あるとみなす"""
+    if child in queued:
+        return True
+    if ps is None:
+        return True
+    w = next((x for x in workspace_rows(ps) if x['name'] == child), None)
+    if not w or not w.get('branch') or w['branch'] in main_branches():
+        return False
+    prs = cached_prs(seen, w['path'], w['branch'], now_s, run)
+    return prs is None or any(p.get('state') == 'open' for p in prs)
+
+
 def shape_due(config, ps, now_s, seen, idle_of, run=subprocess.run, closed=(), has_work=None, direct=None):
     """窓口へ上げる、 worktree の形の崩れ [(担当, [崩れ])]。同じ崩れの組は 1 度だけ。
     has_work(担当) (残りの仕事があるか) と direct (list) を渡すと、マージ済みのブランチのままの崩れは窓口へ上げず、
     担当へ直接送る (担当, 文) を direct に足す。直らないときだけ窓口へ上げる"""
-    cache = seen.setdefault('prs', {})
     told = seen.setdefault('shape', {})
     sent = seen.setdefault('shape_sent', {})
 
     def prs_of(path, branch):
-        hit = cache.get(f'{path}:{branch}')
-        if hit and now_s - hit['t'] < PR_CACHE_S:
-            return hit['rows']
-        rows = branch_prs(path, branch, run)
-        if rows is not None:
-            cache[f'{path}:{branch}'] = {'t': now_s, 'rows': rows}
-        return rows
+        return cached_prs(seen, path, branch, now_s, run)
     defaults = seen.setdefault('default_branch', {})
 
     def default_of(path):

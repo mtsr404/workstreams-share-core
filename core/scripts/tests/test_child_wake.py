@@ -235,6 +235,18 @@ class Wake(FakePorts):
         self.write(hear(T0 - 300, '窓口からです。ラベルに日付を手で書くのはやめる決まりになった'), say(T0, '承知です。手書きの欄を外します。'))
         self.assertEqual([c for c, _ in self.due(T0 + 900)[0]], ['child-b'])
 
+    def test_open_card_is_not_raised_without_the_owners_stop_word_or_with_a_pr(self):
+        order = '\n【窓口の補足】作業はここでやめる。カードを閉じる'
+        due = lambda **kw: coord_wake.wake_due(self.config, self.state, [], {}, T0 + 900, paths_of=lambda c: [self.path] if c == 'child-b' else [],
+                                               ask=lambda p: '{"wake": false}', seen=self.seen, processes=[], **kw)[2]
+        # 止める語が窓口の補足だけにある・本人の答えでなくチケットの題にある
+        for owner in ('【本人の答え (原文のまま)】\n選択: 3 つ目の棚を足す', '【本人の答え (原文のまま)】\nチケット: 古い棚をやめるか\n選択: 足す', ''):
+            self.write(hear(T0 - 300, '窓口からです。\n' + owner + order), say(T0, '止めました。'))
+            self.assertEqual(due(), [], owner)
+        # 本人が止めても、入れる前の PR があれば出さない。PR が無くなったら 1 度だけ出す
+        self.write(hear(T0 - 300, '窓口からです。\n【本人の答え (原文のまま)】\nチケット: 棚を足すか\n選択: やめる' + order), say(T0, '止めました。'))
+        self.assertEqual([due(has_pr=lambda c: True), due(has_pr=lambda c: False), due(has_pr=lambda c: False)], [[], ['child-b'], []])
+
     def test_coordinator_told_to_wait_is_not_woken_even_after_a_wake_notice(self):
         # 窓口が閉じずに待つ相手を指して返したら、再開の通知の後でも再開させない
         self.write(call(T0 - 600, 'cli SEND-QUESTION'),
@@ -461,6 +473,19 @@ class Wake(FakePorts):
             self.assertEqual(coord_wake.worktree_agents({'x': 1}), {})
 
 
+class OpenPr(unittest.TestCase):
+    """カードの閉じ忘れを上げる前に見る、入れる前の PR"""
+
+    def test_queued_open_or_unreadable_pr_counts(self):
+        rows = [{'name': 'child-b', 'path': '/w/child-b', 'branch': 'shelf'}]
+        with mock.patch.object(coord_wake, 'workspace_rows', lambda ps: rows), mock.patch.object(coord_wake, 'main_branches', lambda: ['trunk']):
+            for prs, want in (([{'state': 'open'}], True), ([{'state': 'merged'}], False), ([], False), (None, True)):
+                with mock.patch.object(coord_wake, 'branch_prs', lambda *a, prs=prs: prs):
+                    self.assertIs(coord_wake.has_open_pr('child-b', {}, T0, {}), want, prs)
+                    self.assertIs(coord_wake.has_open_pr('child-b', {}, T0, {}, queued={'child-b'}), True)
+            self.assertIs(coord_wake.has_open_pr('child-b', None, T0, {}), True)  # 一覧が読めない
+
+
 class StopOrderWording(unittest.TestCase):
     """質問の形の件名 (カードを閉じるか) と、打ち消しの本文 (閉じない) は、止める指示に数えない"""
 
@@ -474,6 +499,12 @@ class StopOrderWording(unittest.TestCase):
     def test_real_stop_order_still_counts(self):
         self.assertTrue(coord_wake.stop_order('本人の答え: 打ち切り。作業はここでやめる。カードを閉じる'))
         self.assertTrue(coord_wake.stop_order('値ラベルの束はすべて閉じてよい'))
+        self.assertTrue(coord_wake.stop_order(f'数が多いので、この{layers.child_word()}を閉じる。先に控えを書く'))
+        self.assertTrue(coord_wake.stop_order(f'この{layers.child_word()}は閉じてよい'))
+        # 閉じてよいのがほかの物 (PR・タブ・要求) か、担当を閉じるときの手順の説明
+        for text in ('まとめた元の PR 5 本は、入った後に閉じてよいです。', '開いたタブは閉じてよい。', '要求 r-7 は済み。閉じてよい。',
+                     f'{layers.child_word()}を閉じるときの控えの置き場を直す', f'残りがあるまま{layers.child_word()}を閉じると、タスクが作られない'):
+            self.assertFalse(coord_wake.stop_order(text), text)
         # 閉じてよいのは 1 件だけで、担当がまだほかの仕事を持っている
         self.assertFalse(coord_wake.stop_order('#654 の見本は受けた。これは閉じてよい。今持っているのは price-tag (本人の答え待ち)'))
         # 末尾に自動で添えられる記録の欄の文は読まない

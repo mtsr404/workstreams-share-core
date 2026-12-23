@@ -1049,9 +1049,16 @@ def watched_config(config):
     return {**config, 'children': {k: v for k, v in (config.get('children') or {}).items() if k not in quiet}}
 
 
+def queued_children(state, config):
+    """順番の表に、まだ済んでいない PR がある担当 (PR を待つタスクから引く)"""
+    import coord_ask_gates
+    children = set((config or {}).get('children') or {})
+    return {coord_ask_gates.ledger_child(coord_ask_gates.pr_number(r['pr']), state or {}, children) for r in coord_ask_gates.order_rows() if r.get('state') != 'done'} - {None, ''}
+
+
 def wake_children(config, state, live_children, asks, now_s, send=None, notify=None, processes=None, ask=None, agents=None, ps=None):
     """手の空いた担当を外から再開させる (coord_wake.py)。窓口を通さず担当へ直接送り、2 回再開させても動かない担当だけ窓口へ 1 行で上げる。
-    本人が「やめる」と決めた後に止めた担当は再開させず、カードの閉じ忘れを窓口へ 1 行で上げる。
+    本人が「やめる」と決めた後に止めた担当は再開させず、カードの閉じ忘れを窓口へ 1 行で上げる (本人の言葉に止める語があり、開いた PR も順番待ちの PR も無いときだけ)。
     1 つの worktree に並行のセッションがあり、最後に話したもの以外が 30 分以上止まっていれば、再開させず窓口へ 1 行で上げる (PARALLEL-SESSION)。
     worktree の形の崩れ (既定のブランチ (main_branches) やマージ済みのブランチのまま手が空いている・孫の worktree ・セッションが 2 つ以上。製品の流れに固有の崩れはレイヤーの登録 WORKSPACE_SHAPE_CHECKS) も 1 行で上げる (WORKSPACE-SHAPE)。
     マージ済みのブランチのままだけは、残りの仕事のある担当へ直接送り、2 時間たっても直らないときに上げる。
@@ -1060,18 +1067,19 @@ def wake_children(config, state, live_children, asks, now_s, send=None, notify=N
     notify = notify or _sync_live.notify_coordinator
     path = os.path.join(_sync_live.DASH, coord_wake.WAKE_STATE)
     seen = _sync_live.read_json(path, {})
-    wake, up, forgot = coord_wake.wake_due(config, state, _sync_live.read_json(_sync_live.ANSWERS, []), live_children, now_s, asks, seen=seen, processes=processes, ask=ask)
+    if ps is None:
+        try:
+            ps = runtime.worktree_ps(config)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            ps = None
+    wake, up, forgot = coord_wake.wake_due(config, state, _sync_live.read_json(_sync_live.ANSWERS, []), live_children, now_s, asks, seen=seen, processes=processes, ask=ask,
+                                            has_pr=lambda child: coord_wake.has_open_pr(child, ps, now_s, seen, queued=queued_children(state, config)))
     for child, reason in wake:
         ok = send(child, 'CHILD-WAKE', coord_wake.wake_text(reason))
         coord_events.add('child_wake', now_s=now_s, child=child, verdict='wake', reason=reason, sent=bool(ok))
     for child, reason in up:
         notify(f'CHILD-WAKE-FAILED {child}', f'{child} を {coord_wake.WAKE_LIMIT} 回再開させても、待つ理由の無いまま止まっている ({reason})。{layers.child_word()}の{_sync_live.session_place()}を見るか、次の作業を送る')
         coord_events.add('child_wake', now_s=now_s, child=child, verdict='escalate', reason=reason)
-    if ps is None:
-        try:
-            ps = runtime.worktree_ps(config)
-        except (OSError, ValueError, subprocess.SubprocessError):
-            ps = None
     if agents is None and ps is not None:
         agents = coord_wake.worktree_agents(ps)
 
