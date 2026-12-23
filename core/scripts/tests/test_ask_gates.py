@@ -170,6 +170,33 @@ class Order(Base):
             self.assertEqual(self.turn(old, [yes('a'), yes('b')]), ['b'])  # 前の答えでは 11 に戻らない
             self.assertEqual(self.turn({'questions': [*old['questions'], item('a2', '11')]}, [yes('a'), yes('b'), yes('a2', '2015-04-15')]), ['a2'])
 
+    def test_pr_waits_for_its_after_even_while_that_one_is_asked(self):
+        """after に書いた PR が答え待ちのとき、それを含む PR に順番の通知が出た"""
+        p = mock.patch.object(g, 'STATE', os.path.join(self.dir, 'state.json'))
+        p.start()
+        self.addCleanup(p.stop)
+        item = lambda i, pr: {'id': i, 'pr': pr, 'approval': 'print', 'child': 'child-a'}  # noqa: E731
+        yes = lambda i: {'question_id': i, 'choices': ['刷る'], 'at': '2015-04-13 06:00:01'}  # noqa: E731
+        state = {'questions': [item('b', '12'), item('c', '13'), item('d', '14')], 'todo': [item('a', '11')]}
+        g.write_json_atomic(g.STATE, state)
+        g.write_json_atomic(os.path.join(self.dir, 'answers.json'), [yes(i) for i in 'bcd'])
+        answers = [yes(i) for i in 'bcd']
+        g.set_order(['11', '12', '13', '14'])
+        self.assertEqual(self.turn(state, answers), ['b'])  # after が無ければ、答え待ちの 11 は飛ばす
+        g.set_order(pr='12', after='11')
+        g.set_order(pr='13', after='12')
+        self.assertTrue(g.turn_refusal('12', self.dir, lambda p: False))  # 通知した後に after を付けたら、通知は取り消す
+        self.assertEqual(self.turn(state, answers), ['d'])  # 11 を待つ 12・13 は飛ばし、後ろの 14 は止めない
+        self.assertEqual(self.turn(state, answers, merged=['11', '14']), ['b'])  # 11 が入ったら、もう一度通知する
+        self.assertEqual(self.turn(state, answers, merged=['11', '12', '14']), ['c'])
+
+    def test_after_may_point_to_a_later_row(self):
+        g.set_order(['11', '12', '13'])
+        g.set_order(pr='11', after='13')
+        self.assertEqual((self.ahead('11'), self.ahead('12'), self.ahead('13')), (['13'], [], ['12']))
+        self.merged.add('13')
+        self.assertEqual((self.ahead('11'), self.ahead('12')), ([], ['11']))
+
     def test_pr_moved_down_is_told_again_when_its_turn_comes_back(self):
         """落ちて順番を下げた PR に、2 回目の通知が出なかった"""
         ledger = {'a': [{'id': f'P-{pr}', 'pr': f'#{pr}', 'mover': {'kind': 'child', 'name': 'child-a'}} for pr in ('11', '12', '13')]}

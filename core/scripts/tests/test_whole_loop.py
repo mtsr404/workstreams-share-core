@@ -9,7 +9,6 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -62,12 +61,45 @@ def free_port():
         return s.getsockname()[1]
 
 
+# 後片付けをする別のプロセス。テストが終わるか途中で落とされると標準入力が閉じるので、そこで窓口・中央の記録を止めて一時のフォルダを消す
+# (addCleanup だけだと、時間切れや全体のチェックの中断でテストごと落とされたとき、監視と中央が動いたまま残る)
+CLEANER = '''
+import os, shutil, signal, subprocess, sys, time
+sys.stdin.read()
+tmp, coord = sys.argv[1:3]
+
+
+def ours():
+    rows = subprocess.run(['ps', '-axww', '-o', 'pid=,command='], capture_output=True, text=True).stdout.splitlines()
+    return [int(r.split(None, 1)[0]) for r in rows if tmp in r and int(r.split(None, 1)[0]) != os.getpid()]
+
+
+def stop(sig):
+    for pid in ours():
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+
+
+stop(signal.SIGTERM)  # 立てている途中のスクリプトと中央
+if os.path.exists(os.path.join(coord, 'restart.sh')):
+    subprocess.run(['bash', os.path.join(coord, 'restart.sh'), 'off'], cwd=coord, capture_output=True, timeout=120)
+for _ in range(50):
+    if not ours():
+        break
+    stop(signal.SIGTERM)
+    time.sleep(0.2)
+stop(signal.SIGKILL)
+shutil.rmtree(tmp, True)
+'''
+
+
 class Loop:
     MOVER = 'coord'  # 実行環境が無いと担当へは渡せないので、タスクは窓口が持つ
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='coord-loop-')
-        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.home, self.dir, wt = (os.path.join(self.tmp, x) for x in ('home', 'coord', 'desk'))
         for d in (self.home, wt):
             os.makedirs(d)
@@ -84,11 +116,11 @@ class Loop:
         self.env.update(HOME=self.home, COORD_LAYERS_DIR=lay, COORD_REGISTRY_DIR=os.path.join(self.tmp, 'registry'), COORD_LEDGER_PORT='0',
                         COORD_LEDGER_HOME=os.path.join(self.tmp, 'ledger'), COORD_CENTRAL_NODE=os.environ.get('COORD_TOOL_NODE') or layers.tool('node'))
         self.port = free_port()
+        cleaner = subprocess.Popen([sys.executable, '-c', CLEANER, self.tmp, self.dir], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   env=self.env, start_new_session=True)
+        self.addCleanup(cleaner.communicate, timeout=180)
         out = subprocess.run(['bash', os.path.join(SCRIPTS, 'new-coord.sh'), '--dir', self.dir, '--title', 'Shelves', '--objective', 'Relabel the shelves',
                               '--worktree', wt, '--port', str(self.port)], cwd=wt, env=self.env, capture_output=True, text=True, timeout=180)
-        self.addCleanup(subprocess.run, [sys.executable, '-c', 'import ledger_central as l; l._stop(l.central_home(), wait_s=30)'], cwd=self.dir, env=self.env,
-                        capture_output=True, timeout=60)
-        self.addCleanup(subprocess.run, ['bash', os.path.join(self.dir, 'restart.sh'), 'off'], cwd=self.dir, env=self.env, capture_output=True, timeout=60)
         self.assertIn('NEW_COORD_OK', out.stdout, out.stdout + out.stderr)
 
     def coord(self, *args, ok=True):
@@ -169,6 +201,27 @@ class Loop:
     def deliver(self, idx):
         """実行環境が無ければ担当へは届かないので、届かなかったと言う"""
         self.assertIn('実行環境のアダプターが無い', self.coord('relay', str(idx), '--child', 'docs', ok=False))
+
+
+class CleanerTest(unittest.TestCase):
+    def test_cleans_up_when_the_test_is_killed(self):
+        """後片付けの前にテストごと強制終了されても、立てたプロセスと一時のフォルダが残らない"""
+        tmp = tempfile.mkdtemp(prefix='coord-loop-')
+        body = ('import subprocess, sys, time\n'
+                f'left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)", {tmp!r}], start_new_session=True)\n'
+                f'subprocess.Popen([sys.executable, "-c", {CLEANER!r}, {tmp!r}, {tmp!r}], stdin=subprocess.PIPE, start_new_session=True)\n'
+                'print(left.pid, flush=True)\ntime.sleep(300)\n')
+        test = subprocess.Popen([sys.executable, '-c', body], stdout=subprocess.PIPE, text=True)
+        left = int(test.stdout.readline())
+        test.kill()
+        test.wait()
+        test.stdout.close()
+        deadline = time.time() + 60
+        while time.time() < deadline and os.path.exists(tmp):
+            time.sleep(0.1)
+        self.assertFalse(os.path.exists(tmp))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(left, 0)
 
 
 class CoreOnly(Loop, unittest.TestCase):

@@ -639,7 +639,7 @@ COORD_DIGEST_S = 1800
 
 def urgent_subjects():
     """溜めずにすぐ送る通知の件名の頭。コンテナの通知の名前は PC のアダプターの言葉なので、使う時に読む"""
-    return ('LOAD-HIGH', 'COMMENT-STALL', 'PROC-CRASHED', 'PROC-AFTER-REBOOT', 'SERVER-DOWN', f"{container_alert().upper()}-DOWN", 'DISK-LOW',
+    return ('LOAD-HIGH', 'SYNC-SLOW', 'COMMENT-STALL', 'PROC-CRASHED', 'PROC-AFTER-REBOOT', 'SERVER-DOWN', f"{container_alert().upper()}-DOWN", 'DISK-LOW',
             'CHILD-ASK-CHECK-DOWN', 'CHILD-GONE', 'CHAT-QUESTION', 'CHECK ',
             'LEDGER-NEGLECT')  # 放置はまとめを待つと、本人が一覧で先に見つける  # 点検 (CHECK <id>) は時刻が決まっているので、まとめに入れると遅れる
 
@@ -804,6 +804,95 @@ from sync_watches import (  # noqa: E402,F401
 )
 
 
+# ---- 担当の状態の書き込みと、通知を作る手順を別に動かす ----
+# 1 本で順に流すと、手順の 1 つが遅いだけで live.json が書かれず、監視ごと起動し直しになる。
+WATCH_SLOW_S = 5 * 60    # 手順の 1 周がこれを超えたら、どの手順かを窓口へ通知する (担当の状態は書き続ける)
+WATCH_STUCK_S = 15 * 60  # これを超えたら戻らないと見て live.json を書くのをやめる。書かない監視は server.py (watch_sync) が起動し直す
+
+
+class WatchClock:
+    """通知を作る手順の 1 周が、いつ始まり、今どの手順にいるか"""
+
+    def __init__(self, now=time.time):
+        self.now, self.started, self.name, self.since, self.took, self.told = now, None, None, None, {}, False
+
+    def _close_step(self):
+        if self.name:
+            self.took[self.name] = self.took.get(self.name, 0) + self.now() - self.since
+
+    def step(self, name):
+        self._close_step()
+        self.name, self.since = name, self.now()
+        if self.started is None:
+            self.started, self.told = self.since, False
+
+    def end(self):
+        """1 周の終わり。(かかった秒, 長かった手順 [(名前, 秒)])"""
+        self._close_step()
+        total = self.now() - self.started if self.started is not None else 0
+        slow = sorted(self.took.items(), key=lambda x: -x[1])[:3]
+        self.started, self.name, self.since, self.took = None, None, None, {}
+        return total, slow
+
+    def running_s(self):
+        started = self.started
+        return self.now() - started if started is not None else 0
+
+
+class Latest:
+    """担当の状態の最新の 1 回分を、書くスレッドから通知を作るスレッドへ渡す。遅れた分は溜めない"""
+
+    def __init__(self):
+        import threading
+        self.cond, self.count, self.value = threading.Condition(), 0, None
+
+    def put(self, value):
+        with self.cond:
+            self.count, self.value = self.count + 1, value
+            self.cond.notify_all()
+
+    def next(self, timeout):
+        """これから届く 1 回分。timeout 秒で届かなければ None"""
+        with self.cond:
+            seen = self.count
+            return self.value if self.cond.wait_for(lambda: self.count > seen, timeout) else None
+
+
+WATCH_CLOCK = WatchClock()
+
+
+def dump_stacks():
+    import faulthandler
+    faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
+
+
+def state_round(latest, clock, notify=None, dump=dump_stacks):
+    """担当の状態を 1 回読んで live.json に書き、通知を作るスレッドへ渡す。手順が遅ければ 1 周に 1 回だけ窓口へ通知する。書いたら True"""
+    try:
+        got = snapshot()
+        wrote = clock.running_s() < WATCH_STUCK_S
+        if wrote:
+            write_json_atomic(OUT, got[0])
+        latest.put(got)
+    except Exception as e:  # noqa: BLE001  次の回に読み直す
+        print('sync error', e, flush=True)
+        wrote = False
+    late, name = clock.running_s(), clock.name
+    if late >= WATCH_SLOW_S and not clock.told:
+        clock.told = True
+        print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} 通知を作る手順の 1 周が {int(late)} 秒。今は {name}。スタック:", flush=True)
+        dump()
+        (notify or notify_coordinator)('SYNC-SLOW', f'監視 (sync_live.py) の通知を作る手順が {int(late // 60)} 分終わっていない (今は {name})。担当の状態は書き続けているが、'
+                                       f'本人のコメントの渡しと通知が遅れている。{WATCH_STUCK_S // 60} 分を超えたら起動し直しに回す。どこで待っているかは dashboard/sync_live.log')
+    return wrote
+
+
+def state_loop(latest, clock):
+    while True:
+        state_round(latest, clock)
+        time.sleep(60)
+
+
 def watch_neglect_safe(live_children):
     """作業の記録の放置を数えて通知する (落ちてもほかの監視は止めない)"""
     try:
@@ -842,12 +931,14 @@ def run_watch_steps(steps, impls=None):
     def run_layered(after):
         for fn in layered:
             if place(fn) == after:
+                WATCH_CLOCK.step(getattr(fn, '__name__', str(fn)))
                 try:
                     fn()
                     ran.append(getattr(fn, '__name__', str(fn)))
                 except Exception as e:  # noqa: BLE001
                     print('layer step error', getattr(fn, '__name__', fn), e, flush=True)
     for name, step in steps:
+        WATCH_CLOCK.step(name)
         step()
         ran.append(name)
         run_layered(name)
@@ -867,56 +958,72 @@ if __name__ == '__main__':
     threading.Thread(target=inbox_intake_loop, daemon=True).start()
     # restart.sh を通らない起動 (落ちたのを常駐の仕組みが再起動した) なら窓口へ通知する
     threading.Thread(target=coord_common.note_boot, args=('sync',), kwargs={'notify': notify_coordinator}, daemon=True).start()
+    latest = Latest()
+    threading.Thread(target=state_loop, args=(latest, WATCH_CLOCK), daemon=True).start()
     while True:
+        got = latest.next(SNAPSHOT_DEADLINE_S + 120)  # 読めない回が続いても、担当の状態の要らない手順は流す
         try:
-            data, raw_direct = snapshot()
-            write_json_atomic(OUT, data)
-            notify_new_direct(raw_direct)
-            notify_stalls(data)
-            notify_gone_children(data)
-            cancel_child_questions(data, raw_direct)
-            question_cancel_followups(read_json(STATE, {}), time.time())
-            run_watch_steps(watch_steps(data['children']))
+            WATCH_CLOCK.step('direct')
+            if got:
+                data, raw_direct = got
+                notify_new_direct(raw_direct)
+                notify_stalls(data)
+                notify_gone_children(data)
+                cancel_child_questions(data, raw_direct)
+                question_cancel_followups(read_json(STATE, {}), time.time())
+                run_watch_steps(watch_steps(data['children']))
         except Exception as e:
             print('sync error', e, flush=True)
+        WATCH_CLOCK.step('stats')
         try:
             refresh_stats()
         except Exception as e:
             print('stats error', e, flush=True)
+        WATCH_CLOCK.step('ci_cost')
         try:
             coord_ci_cost.refresh_due()
         except Exception as e:  # noqa: BLE001
             print('ci cost error', e, flush=True)
+        WATCH_CLOCK.step('digest')
         try:
             flush_coord_digest(time.time())
             flush_steward_digest(time.time())
         except Exception as e:
             print('digest error', e, flush=True)
+        WATCH_CLOCK.step('chat')
         try:  # 「窓口とのやりとり」の組を、窓口の会話記録の続きから足す
             coord_chat.refresh(os.path.basename(str((load_config() or {}).get('coordinator_worktree') or '').rstrip('/')))
         except Exception as e:
             print('chat error', e, flush=True)
+        WATCH_CLOCK.step('outbox')
         try:  # 作業中に預かった窓口の送りを、手が空いた担当へ 1 通にまとめて届ける
             flush_outbox()
         except Exception as e:
             print('outbox error', e, flush=True)
+        WATCH_CLOCK.step('idle_children')
         try:  # 仕事の無い担当を数えて記録に書く (窓口のフック coord-idle-children が読んで毎回窓口に出す)
             import coord_idle_children
-            coord_idle_children.refresh(data['children'])
+            if got:
+                coord_idle_children.refresh(got[0]['children'])
         except Exception as e:
             print('idle children error', e, flush=True)
+        WATCH_CLOCK.step('busy')
         try:  # 窓口の詰まり具合を 1 分に 1 点 (ダッシュボードの上のグラフ)
             record_busy(time.time())
         except Exception as e:
             print('busy error', e, flush=True)
+        WATCH_CLOCK.step('models')
         try:  # チケットの上に出す、内容を作るのに使ったモデル
             fill_item_models()
         except Exception as e:
             print('models error', e, flush=True)
+        WATCH_CLOCK.step('host')
         try:  # 担当の状態が取れないときこそ PC の異常を通知する
             notify_host()
         except Exception as e:
             print('host check error', e, flush=True)
         # 1 周で大きなファイルを読み直した後の空きのメモリを PC へ返す (返さないと、PC がメモリの逼迫を通知するまで溜め続ける)
         machine.release_free_memory()
-        time.sleep(60)
+        took, slow = WATCH_CLOCK.end()
+        if took > 60:
+            print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} 通知を作る手順の 1 周が {int(took)} 秒: " + '・'.join(f'{n} {s:.0f} 秒' for n, s in slow), flush=True)

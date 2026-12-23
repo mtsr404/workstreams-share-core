@@ -141,11 +141,21 @@ def coordinator_moments(item):
 
 
 def ahead(pr, rows, is_merged=merged, asking=()):
-    """順番の表で PR pr より前にあり、まだ済んでいない行。本人の答えを待つ PR (asking。asking_prs) は飛ばす。pr が表に無い・go・done なら空"""
-    at = next((i for i, r in enumerate(rows) if pr_number(r.get('pr')) == pr), None)
-    if at is None or rows[at].get('state') in ('go', 'done'):
+    """PR pr より先に入れる、まだ済んでいない行。pr が表に無い・go・done なら空。
+    順番の表で前にある行と、行の after に書いた PR。after の PR は、本人の答えを待っていても (asking。asking_prs)、表で後ろにあっても待つ
+    (飛ばすと、after の PR のコミットを含む PR が、その答えの前に入る)。前にある行のうち、答えを待つ PR と、それを after で待つ PR は飛ばす"""
+    left = {pr_number(r.get('pr')): (i, r) for i, r in enumerate(rows) if r.get('state') != 'done'}
+    if pr not in left or left[pr][1].get('state') == 'go':
         return []
-    return [r for r in rows[:at] if r.get('state') != 'done' and pr_number(r.get('pr')) not in asking and not is_merged(pr_number(r.get('pr')))]
+    at, first = left[pr][0], pr_number(left[pr][1].get('after'))
+
+    def stuck(n, seen=()):
+        """答えを待つ PR か、after をたどると、答えを待つ PR・表で後ろの PR に当たる PR"""
+        if n in asking or n in seen:
+            return True
+        then = pr_number(left[n][1].get('after'))
+        return then in left and not is_merged(then) and (left[then][0] > left[n][0] or stuck(then, (*seen, n)))
+    return [r for n, (i, r) in left.items() if n != pr and (n == first or i < at and not stuck(n)) and not is_merged(n)]
 
 
 def asking_prs(rows, state=None, answers=None):
@@ -483,6 +493,8 @@ def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None, alon
             if state == 'ask':
                 row.pop('sha', None)  # 承認を取り直す PR に、前に承認されたコミットを残さない
                 _forget_turn(pr_number(pr), started=True)
+            elif after and [r for r in rows if pr_number(r['pr']) == pr_number(after) and r.get('state') != 'done']:
+                _forget_turn(pr_number(pr), started=True)  # 通知した後に待つ PR を付けた。その PR が入ったら、もう一度通知する
         write_json_atomic(path, {'rows': rows, 'updated_at': time.strftime('%Y-%m-%d %H:%M:%S')})
     return rows
 

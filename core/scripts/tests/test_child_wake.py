@@ -362,7 +362,9 @@ class Wake(FakePorts):
                 return iter(())
         with mock.patch.object(coord_wake.re, 'compile', return_value=Mark()):
             coord_wake.busy_reason('child-b', self.path, time.time(), [(120, 'cut ' + '/x' * 9000), (120, 'cd /w/child-b')])
-        self.assertEqual(searched, ['cd /w/child-b'])
+            # 名前のある長いコマンドも、名前を含む語だけに当てる。パスになりえない長さの語には当てない
+            coord_wake.busy_reason('child-b', self.path, time.time(), [(120, 'cut ' + '/x' * 9000 + ' --dir=/w/child-b/out'), (120, 'echo child-b' + 'x' * 9000)])
+        self.assertEqual(searched, ['/w/child-b', '/w/child-b/out'])
 
     def test_ci_wait_is_checked_with_the_code_host(self):
         self.write(say(T0, 'PR #321 の検査が終わったら刷り直しに移ります。'))
