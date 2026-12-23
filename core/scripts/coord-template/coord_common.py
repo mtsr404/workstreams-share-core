@@ -2875,9 +2875,10 @@ def _other_repo_list(names):
     return re.compile(rf'(?:{alt})\s*の?\s*{pr_mark_re()}\s*\d{{1,6}}(?:\s*(?:・|、|,|と)\s*{pr_mark_re()}\d{{1,6}})*')
 
 
-def text_pr_refs(text, home='', pr=None):
+def text_pr_refs(text, home='', pr=None, urls=False):
     """文に出る PR を pr_state のキー (主のリポジトリは「<番号>」、別のリポジトリは「<別名>#<番号>」) で返す。home は文を書いた担当の
-    リポジトリの名前。主でないリポジトリの担当の文の番号は、そのリポジトリに PR があればそちらと読む (主の同じ番号と取り違えない)"""
+    リポジトリの名前。主でないリポジトリの担当の文の番号は、そのリポジトリに PR があればそちらと読む (主の同じ番号と取り違えない)。
+    urls は、番号を書かずに URL だけで書いた PR も読むか"""
     text = str(text or '')
     owner = {n: p for p, names in _other_repos() for m in _other_repo_list(names).finditer(text) for n in re.findall(pr_mark_re() + r'\s*(\d+)', m.group())}
     owner.update({n: p for p, n in pr_urls(text) if p})
@@ -2892,6 +2893,8 @@ def text_pr_refs(text, home='', pr=None):
             refs.append(f'{mine}#{n}')
         elif len(n) >= 3:
             refs.append(n)
+    if urls:
+        refs += [r for r in (f'{p}#{n}' if p else n for p, n in pr_urls(text)) if r not in refs]
     return refs
 
 

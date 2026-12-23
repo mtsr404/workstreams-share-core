@@ -117,8 +117,17 @@ def waits_on_pr_text(text):
                           r'(?:入ったら|入ってから|入った(?:日|後)|入る(?:のを待|まで|$|\s*/)|入り待ち|(?:マージ|取り込み)(?:待ち|を待|の後))', text))
 
 
+TURN_RENOTIFY_S = 24 * 3600  # 順番を待つタスクは、PR が動かなくても 24 時間に 1 回は送る (順番のほかに作業が残るタスクを、止まったまま見落とさない)
+WAITS_ON_TURN = re.compile(r'順番(?:の(?:通知|声)|待ち|を待|が来(?:た|る|たら))')
+
+
+def waits_on_turn_text(text):
+    """今の文が、PR を入れる順番を待つと書いているか (「#12 は順番待ち」「順番の通知が来た時に入れる」)。順番が来れば監視が担当へ通知する (coord_ask_gates.turns_come)"""
+    return bool(WAITS_ON_TURN.search(text))
+
+
 def row_pr_states(state, row, pr=None):
-    """担当のタスクが待つ PR の今の状態 {PR: (開いているか, 状態のフラグ)}。欄 pr と、今の文が PR を待つと書いていれば文に出る PR の全部。
+    """担当のタスクが待つ PR の今の状態 {PR: (開いているか, 状態のフラグ)}。欄 pr と、今の文が PR か PR を入れる順番を待つと書いていれば文に出る PR の全部。
     待つ PR が無い・どれかが読めなければ None"""
     mover = row.get('mover') if isinstance(row, dict) else None
     if not (isinstance(mover, dict) and mover.get('kind') == 'child'):
@@ -126,9 +135,10 @@ def row_pr_states(state, row, pr=None):
     pr = pr or coord_common.pr_state
     text = str(row.get('status') or '')
     refs = [row['pr']] if row.get('pr') else []
-    if waits_on_pr_text(text):
+    turn = waits_on_turn_text(text)
+    if turn or waits_on_pr_text(text):
         home = next((c.get('repo') or '' for c in state.get('children') or [] if isinstance(c, dict) and c.get('key') == mover.get('name')), '')
-        refs += coord_common.text_pr_refs(text, home, pr)
+        refs += coord_common.text_pr_refs(text, home, pr, urls=turn)  # 順番を待つ文は、PR を URL だけで書くことがある
     out = {}
     for ref in refs:
         p = pr(ref)
@@ -157,9 +167,10 @@ def due_notifications(state, notified, now_s, now_str, pr=None):
             out.append((f"CHECK {c['id']}", f"{c['due']} 担当 {c['owner']}: {c['what']}\n済んだら coord.py check done {c['id']}"))
     rows = ledger_due_rows(state, now_str)
     rows = [(sec, r) for sec, r in rows if sec != OWNER_ASKS and not waits_on_open_owner_item_row(state, r)]
-    # 担当のタスクは、開いたチケットの答え待ちなら送らず、待つ PR が開いていれば前に送った時からどれかが動いたときだけ送る
+    # 担当のタスクは、開いたチケットの答え待ちなら送らず、待つ PR が開いていれば前に送った時からどれかが動いたときだけ送る (順番を待つタスクは 24 時間に 1 回も送る)
     open_ids = open_item_ids(state)
     sent_pr = notified.setdefault('ledger_pr', {})
+    sent_pr_at = notified.setdefault('ledger_pr_at', {})  # 最後に送った時刻
     pr_now = {}
     kept = []
     for sec, r in rows:
@@ -167,7 +178,8 @@ def due_notifications(state, notified, now_s, now_str, pr=None):
         if child_row_waits_on_open_item(state, r, open_ids, prs):
             continue
         if prs is not None:
-            if prs_unmoved(prs, sent_pr.get(r['id'])):
+            day_passed = waits_on_turn_text(str(r.get('status') or '')) and now_s - sent_pr_at.get(r['id'], 0) >= TURN_RENOTIFY_S
+            if prs_unmoved(prs, sent_pr.get(r['id'])) and not day_passed:
                 continue
             pr_now[r['id']] = {ref: sig for ref, (_, sig) in prs.items()}
         kept.append((sec, r))
@@ -199,6 +211,7 @@ def due_notifications(state, notified, now_s, now_str, pr=None):
             continue
         notified[stamp] = now_s
         sent_pr.update({r['id']: pr_now[r['id']] for _, r in due if r['id'] in pr_now})
+        sent_pr_at.update({r['id']: now_s for _, r in due if r['id'] in pr_now})
         lines = [f"[{sec}] {r['id']} ({r.get('status')}): {str(r.get('what'))[:60]}" for sec, r in due[:LEDGER_NOTIFY_ROWS]]
         more = f'\nほか {len(due) - LEDGER_NOTIFY_ROWS} 件' if len(due) > LEDGER_NOTIFY_ROWS else ''
         subject = {'steward': f'LEDGER-DUE {len(due)} 件', 'coord': f'COORD-LEDGER-DUE {len(due)} 件'}.get(kind) or f'CHILD-LEDGER-DUE {name} {len(due)} 件'

@@ -620,8 +620,8 @@ def stall_task_args(row, why):
 NEGLECT_COUNT_FILE = os.path.join(DASH, 'neglect-count.json')  # LEDGER-NEGLECT の全部の件数 (放置の検出が書く)
 
 
-def record_quiet_history(quiet_ids, open_n, now_s):
-    """放置の件数を 1 時間に 1 行残す: 動いていない依頼の件数 (quiet)・開いた依頼の数 (open)・LEDGER-NEGLECT の全部の件数 (neglect)。
+def record_quiet_history(quiet_ids, open_n, now_s, queue=None):
+    """放置の件数を 1 時間に 1 行残す: 動いていない依頼の件数 (quiet)・開いた依頼の数 (open)・LEDGER-NEGLECT の全部の件数 (neglect)・PR を入れる順番を待つ数 (queue_n) といちばん長い待ち (queue_oldest_h)。
     放置を増やさない目的が満たせているかを、日ごとの推移で見るため"""
     try:
         lines = open(HISTORY_FILE).read().splitlines() if os.path.exists(HISTORY_FILE) else []
@@ -629,7 +629,7 @@ def record_quiet_history(quiet_ids, open_n, now_s):
             return
         neglect = (read_json(NEGLECT_COUNT_FILE, {}) or {}).get('n')
         with open(HISTORY_FILE, 'a') as f:
-            f.write(json.dumps({'at': _fmt(now_s), 'quiet': len(quiet_ids), 'open': open_n, 'neglect': neglect}, ensure_ascii=False) + '\n')
+            f.write(json.dumps({'at': _fmt(now_s), 'quiet': len(quiet_ids), 'open': open_n, 'neglect': neglect, 'queue_n': (queue or {}).get('n'), 'queue_oldest_h': (queue or {}).get('oldest_h')}, ensure_ascii=False) + '\n')
     except (OSError, ValueError):
         pass
 
@@ -746,23 +746,54 @@ def refresh(now_s=None, pr=None):
         fill_results(data, state, answers, words, facts.get, pairs, now_s)
         data = {**data}
     quiet = stalled(Watch(data, state, answers, words_at, facts.get, set((load_config() or {}).get('children') or {})), now_s)
-    split = quiet_split(quiet, data, state)
+    split = quiet_split(quiet, data, state, now_s, facts.get)
     write_json_atomic(QUIET_FILE, {'at': _fmt(now_s), **split})
     report = finish_report(data, state, answers, facts.get)
     write_json_atomic(FINISH_FILE, {'at': _fmt(now_s), 'rows': report})
-    record_quiet_history(split['ids'], sum(r['state'] == 'open' for r in data['rows']), now_s)
+    record_quiet_history(split['ids'], sum(r['state'] == 'open' for r in data['rows']), now_s, split.get('queue_wait'))
     made = add_remaining_tasks(load(), report, now_s)  # coord.py ledger add が要求を書くので、Edit のロックの外で流す
     return data, unsorted(data, words, read_json(coord_owner_words.TRACE, {}), now_s), quiet
 
 
-def quiet_split(quiet, data, state):
+ORDER_FILE = os.path.join(DASH, 'merge-order.json')  # 窓口が決めた、PR を入れる順番の表 (coord_ask_gates と同じ物)
+QUEUE_LIMIT_S = 24 * 3600  # 承認から 24 時間を超えて順番が来ない物は、待ちでなく放置に戻す
+QUEUE_NOT_WAIT = re.compile(r'取り直|聞き直|競合|衝突|失敗|draft|作りかけ')
+
+
+def queue_waits(now_s, answers=None):
+    """入れる順番を待つ PR {番号: 承認の時刻 (s)}。外すのは、順番の表で state=wait で、承認の時刻が分かる行だけ。
+    承認の時刻は、note の「承認済み (5193、…)」の番号 (本人の答えの番号 = answers の添字) の答えの at。番号が無い・答えが見つからない行 (順番を並べただけの PR) は
+    承認が確かめられないので放置の側に残す。「承認を取り直す」・競合・CI の失敗・draft の作りかけと書いた行も残す"""
+    answers = read_json(ANSWERS, []) if answers is None else answers
+    out = {}
+    for r in (read_json(ORDER_FILE, {}) or {}).get('rows') or []:
+        if not isinstance(r, dict) or r.get('state') != 'wait' or QUEUE_NOT_WAIT.search(str(r.get('note') or '')):
+            continue
+        m = re.search(r'(\d+)\s*$', str(r.get('pr') or ''))
+        paren = re.search(r'承認済み\s*[(（]([^)）]*)', str(r.get('note') or ''))
+        at = [_sec(answers[int(n)].get('at')) for n in re.findall(r'(?<![\w])\d{1,5}(?![\w])', paren.group(1) if paren else '')
+              if int(n) < len(answers) and isinstance(answers[int(n)], dict) and answers[int(n)].get('at')]
+        if m and at:
+            out[m.group(1)] = max(at)
+    return out
+
+
+def queue_summary(waits, now_s):
+    """順番待ちの数と、いちばん長い待ちの時間 (時間。待ち始めが分かる物だけ)"""
+    since = [t for t in waits.values() if t]
+    return {'n': len(waits), 'oldest_h': round((now_s - min(since)) / 3600, 1) if since else 0}
+
+
+def quiet_split(quiet, data, state, now_s=None, pr=None, answers=None):
     """止まっている要求 (stalled の返り値) を、誰を待っているかで分ける。ids は AI の側 (担当・窓口) の番なのに動いていない要求 (一覧の頭のバーの放置)。
     owner は本人の答え待ち (要求のチケットか、要求のタスクを待つチケットが一覧・待ちにある。または誰の番が owner)、event は外の出来事待ち
     (開いたタスクが全部、外の出来事か社内の人が進めるもの。または、要求か要求のタスクに監視が確認する待つ物 (coord_waits の waiting) がある)。
     待っている理由の文 (request wait) や次の手 (request next) を書いただけでは外さない (書くだけで放置が見えなくなるため)。
     社内の人が進めるタスクは stalled が初めから拾わない"""
     shown = {t.get('id') for k in ('todo', 'todo_waiting') for t in state.get(k) or [] if isinstance(t, dict)}
-    out = {'ids': [], 'owner': [], 'event': [], 'why': {}}
+    now_s = now_s or time.time()
+    waits = queue_waits(now_s, answers)
+    out = {'ids': [], 'owner': [], 'event': [], 'queue': [], 'why': {}, 'queue_wait': queue_summary(waits, now_s)}
     for r0, _, why in quiet:
         out['why'].setdefault(r0['id'], why)
     for rid in sorted({r['id'] for r, _, _ in quiet}):
@@ -770,8 +801,12 @@ def quiet_split(quiet, data, state):
         rows = open_rows_of(r, state) if r else {}
         items = {t[5:] for t in r.get('tasks') or [] if t.startswith('item:')} | {t.get('id') for t in state.get('todo') or [] if isinstance(t, dict) and t.get('ledger_row') in rows}
         kinds = {(x.get('mover') or {}).get('kind') for x in rows.values()}
+        nums = [m.group(1) for x in (pr_refs(r, state) if r else []) for m in [re.search(r'(\d+)\s*$', str(x))] if m
+                and (pr or (lambda p: {}))(x).get('state') != 'merged'] if r else []
         if items & shown or (r.get('turn') or {}).get('who') == 'owner':
             out['owner'].append(rid)
+        elif nums and all(n in waits and not (waits[n] and now_s - waits[n] > QUEUE_LIMIT_S) for n in nums):
+            out['queue'].append(rid)  # PR を入れる順番待ち。放置の数からは外し、別の数 (queue_wait) で見せる
         elif (kinds and kinds <= {'event', 'person'}) or has_open_wait(r, state):
             out['event'].append(rid)
         else:
@@ -804,7 +839,7 @@ def band(data, state, quiet):
     basis = [f'放置 = 開いた依頼のうち、担当か窓口の番なのに {STALL_S // 3600} 時間動いていない (渡す担当がいなければ {NO_WORKER_S // 3600} 時間・'
              f'タスクが無ければ {UNSORTED_S // 60} 分) 物。本人の答え待ち・社内の人待ち・外の出来事待ちは数えない。目標 0',
              '社内の人を待っている依頼 = 開いた依頼のうち、保留でない開いたタスク (子・孫も) を社内の人が進めている物を、人ごとに 1 件ずつ数える']
-    return {'persons': sorted(per.items(), key=lambda x: (-x[1], x[0])), 'quiet': len(ids), 'quiet_at': (quiet or {}).get('at') or '', 'basis': basis,
+    return {'persons': sorted(per.items(), key=lambda x: (-x[1], x[0])), 'quiet': len(ids), 'queue_wait': (quiet or {}).get('queue_wait') or {}, 'quiet_at': (quiet or {}).get('at') or '', 'basis': basis,
             'rows': [{'what': str(opened[i].get('what') or '')[:80], 'why': str(why.get(i) or '')} for i in sorted(ids, key=lambda i: opened[i]['opened_at'])]}
 
 

@@ -182,6 +182,35 @@ class LedgerDueForChildRows(unittest.TestCase):
         for n in (2, 3):  # 全部閉じたら、待つ物は無いので間隔ごとに送る
             self.assertEqual(self.due(state, notified, look, NOW_S + n * step), ['CHILD-LEDGER-DUE kid 1 件'])
 
+    def test_row_waiting_for_its_turn_is_sent_again_only_when_the_pr_moved(self):
+        step = sync_live.LEDGER_RENOTIFY_S
+        opened = {'state': 'open', 'merged_at': None, 'base': 'shelf'}
+        for text in ('続ける: 承認は済み。PR #701 は順番待ち', '#701 の順番の通知が届くまで入れない', '承認は出た (https://github.com/a/b/pull/701)。順番の通知が来た時に入れる'):
+            state, notified, now = {'ledger': {'found': [child_row('F-legend', text)]}}, {}, dict(opened)
+            look = lambda ref: now
+            with mock.patch.object(cc, 'pr_urls', lambda text: [('', '701')] if '/pull/701' in text else []):
+                self.assertEqual(self.due(state, notified, look), ['CHILD-LEDGER-DUE kid 1 件'], text)
+                self.assertEqual(self.due(state, notified, look, NOW_S + step), [], text)
+                now.update(state='merged', merged_at='2015-03-09T15:00:00Z')
+                self.assertEqual(self.due(state, notified, look, NOW_S + step), ['CHILD-LEDGER-DUE kid 1 件'], text)
+
+    def test_row_waiting_for_its_turn_is_sent_once_a_day_even_if_the_pr_is_still(self):
+        # 順番のほかに作業が残るタスクを見落とさないため。PR が入るのを待つタスクは、動くまで送らない
+        day = 24 * 3600
+        for text, want in (('#701 は順番待ち', ['CHILD-LEDGER-DUE kid 1 件']), ('#701 が入ったら凡例を足す', [])):
+            state, notified, look = {'ledger': {'found': [child_row('F-legend', text)]}}, {}, lambda ref: {'state': 'open', 'merged_at': None, 'base': 'shelf'}
+            self.assertEqual(self.due(state, notified, look), ['CHILD-LEDGER-DUE kid 1 件'], text)
+            self.assertEqual(self.due(state, notified, look, NOW_S + day - 60), [], text)
+            self.assertEqual(self.due(state, notified, look, NOW_S + day), want, text)
+            self.assertEqual(self.due(state, notified, look, NOW_S + 2 * day - 60), [], text)  # 送った後は、また 24 時間空ける
+
+    def test_turn_without_a_pr_or_unreadable_is_sent_at_the_interval(self):
+        # 待つ PR が分からなければ、止まったままを見落とさないように間隔ごとに送る
+        for text, look in (('順番の通知を待つ', lambda ref: {'state': 'open'}), ('#701 は順番待ち', lambda ref: None)):
+            state, notified = {'ledger': {'found': [child_row('F-legend', text)]}}, {}
+            for n in (0, 1):
+                self.assertEqual(self.due(state, notified, look, NOW_S + n * sync_live.LEDGER_RENOTIFY_S), ['CHILD-LEDGER-DUE kid 1 件'], text)
+
     def test_a_pr_only_mentioned_or_unreadable_does_not_stop(self):
         opened = {'state': 'open', 'merged_at': None, 'base': 'shelf'}
         for text, look in (('続ける: #701 のブランチで凡例を直している', lambda ref: opened), ('#701 が入ったら凡例を足す', lambda ref: None)):
