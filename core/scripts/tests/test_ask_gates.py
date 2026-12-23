@@ -198,7 +198,7 @@ class Order(Base):
             g.set_order(pr='12', state='ask')  # 送っている間に、窓口が 12 の承認を取り直すと書いた
             return True
         g.turns_come(send, self.fail, lambda p: False, state, [{'question_id': 'a', 'choices': ['刷る']}], {'child-a'})
-        self.assertEqual(sorted(g.read_json(os.path.join(self.dir, g.TURN_TOLD), {})), ['a', 'turn:11'])
+        self.assertEqual(sorted(g.read_json(os.path.join(self.dir, g.TURN_TOLD), {})), ['a', 'start:11', 'turn:11'])
 
     def test_pr_whose_last_answer_is_not_an_approval_is_skipped(self):
         rows = [{'pr': '11', 'state': 'wait'}]
@@ -290,6 +290,32 @@ class Order(Base):
             g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {})
             self.sent.clear(); self.batch(rows, branch='press/')
             self.assertEqual(len(self.sent), 2)
+
+    def test_no_other_pr_is_told_while_one_is_going_in(self):
+        """入れる途中に順番の表を並べ直すと、次の PR にも通知していた"""
+        import coord_common
+        ledger = {'a': [{'id': f'P-{pr}', 'pr': f'#{pr}', 'mover': {'kind': 'child', 'name': 'child-a'}} for pr in ('11', '12')]}
+        path, checks, draft = os.path.join(self.dir, g.TURN_TOLD), [], [False]
+        ago = lambda m: g.time.strftime('%Y-%m-%d %H:%M:%S', g.time.localtime(g.time.time() - m * 60))  # noqa: E731
+        with mock.patch.object(coord_common, 'pr_repo_num', side_effect=lambda ref: ('x/y', ref)), \
+                mock.patch.object(g.codehost, 'pr_view', side_effect=lambda n, **kw: {'draft': draft[0]}), \
+                mock.patch.object(g.codehost, 'pr_checks', side_effect=lambda n, **kw: [{'name': str(i), 'result': c} for i, c in enumerate(checks)]):
+            g.set_order(['11', '12'])
+            self.assertEqual(self.turn({'ledger': ledger}, []), ['pr:11'])
+            g.set_order(['12', '11'])  # 前の通知は忘れるが、入れ始めた時刻は残る
+            self.assertEqual([k for k in g.read_json(path, {}) if '11' in k], ['start:11'])
+            for minutes, is_draft, results, held in ((1, True, [], True), (20, False, ['fail', 'pending'], True), (20, False, ['pass'], True), (20, False, [], True),
+                                                     (20, False, ['fail', 'pass'], False), (20, True, [], False), (61, False, ['pending'], False)):
+                g.write_json_atomic(path, {'start:11': ago(minutes)})
+                checks[:], draft[0] = results, is_draft
+                self.assertEqual(self.turn({'ledger': ledger}, []), [] if held else ['pr:12'], (minutes, is_draft, results))
+            g.write_json_atomic(path, {'start:11': ago(20)})
+            checks[:], draft[0] = ['pending'], False
+            self.assertEqual(self.turn({'ledger': ledger}, [], merged=['11']), ['pr:12'])  # 入ったら次を通知する
+            g.write_json_atomic(path, {'start:11': ago(20)})
+            g.set_order(pr='11', state='ask')
+            self.assertEqual(g.read_json(path, {}), {})
+            self.assertEqual(self.turn({'ledger': ledger}, []), ['pr:12'])
 
     def test_pr_that_goes_in_alone_is_not_put_in_a_batch(self):
         import coord_common

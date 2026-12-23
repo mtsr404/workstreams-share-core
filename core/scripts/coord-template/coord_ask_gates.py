@@ -241,6 +241,35 @@ def batch_running(pr):
     return {n for p in found or [] if str(p.get('head') or '').startswith(branch) for n in re.findall(r'#(\d+) \([0-9a-f]{40}\)', p.get('body') or '')}
 
 
+ENTER_MINUTES, START_MINUTES = 60, 5  # 通知から入るまでの長さの上限と、担当がコマンドを流し始めるまでの長さ
+
+
+def entering(rows, told, is_merged, asking):
+    """入れる途中の PR の番号の list: 通知から START_MINUTES 分以内か、ENTER_MINUTES 分以内で、下書きでなく、チェックが落ちて終わっていない PR。
+    並べ直すと前の通知 (turn:) は忘れるので、忘れない start: の時刻で見る。PR を読めなければ途中と数える"""
+    import coord_common
+    out, now = [], time.time()
+    for r in rows:
+        pr = pr_number(r['pr'])
+        at, (repo, n) = told.get(f'start:{pr}') or told.get(f'turn:{pr}'), coord_common.pr_repo_num(pr)
+        if not at or not repo or r.get('state') == 'done' or pr in asking:
+            continue
+        try:
+            minutes = (now - time.mktime(time.strptime(at, '%Y-%m-%d %H:%M:%S'))) / 60
+        except ValueError:
+            continue
+        if minutes > ENTER_MINUTES or is_merged(pr):
+            continue
+        if minutes > START_MINUTES:
+            if (codehost.pr_view(n, repo=repo, fields='draft') or {}).get('draft'):
+                continue
+            results = {c.get('result') for c in codehost.pr_checks(n, repo=repo, fields='name,result') or []}
+            if 'fail' in results and 'pending' not in results:  # 流れている間は、下書きのときの落ちた回が残っていることがある
+                continue
+        out.append(pr)
+    return out
+
+
 def batch_alone(pr):
     """まとめずに 1 本で入れる PR か: 変えたファイルが、値 merge_batch の alone_file (1 行 1 つの glob。頭の ! と # から後は読まない) に当たる。
     読めなければ違うと数える (まとめるコマンドも外す)"""
@@ -313,8 +342,8 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
         found = turn_notice(pr, state, answers, children) if r.get('state') != 'done' and pr not in asking else None
         if not found or found[0] in told or is_merged(pr) or ahead(pr, rows, is_merged, asking):
             continue
-        if pr in batch_running(pr):  # 並べ直しで前の通知を忘れても、流れている組はもう一度通知しない (まとめの PR が閉じたら通知する)
-            continue
+        if entering(rows, told, is_merged, asking) or batch_running(pr):  # 並べ直して順番が先になっても、入れる途中の PR と組が終わるまで次を通知しない
+            break
         name, child, text = found
         subject = f'順番が来た: {pr_word(pr)}'
         group = batch_group(pr, rows, is_merged, asking, state, children) if child else []
@@ -324,7 +353,7 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
         if send(child, subject, text + '。入れる先が締められている間は、外れるまで待つ') if child else tell(subject, text + '。どの担当の PR か記録から決められないので、窓口が担当へ渡す'):
             told[name] = time.strftime('%Y-%m-%d %H:%M:%S')
             sent.append(name)
-            turns[f'turn:{pr}'] = told[name]
+            turns[f'turn:{pr}'] = turns[f'start:{pr}'] = told[f'start:{pr}'] = told[name]
             for r, other in group[1:]:
                 send(other, f"まとめて入れる組に入った: {pr_word(r['pr'])}", f"{pr_word(r['pr'])} は {pr_word(pr)} の担当がまとめて入れるので、自分では入れずに待つ。"
                      '入ったら、変えた画面を確認する。外れたら、順番が来たときに改めて通知する')
@@ -342,11 +371,11 @@ def _picked(answer):
     return [str(c) for c in answer.get('choices') or [] if c != COMMENT]
 
 
-def _forget_turn(pr):
+def _forget_turn(pr, started=False):
     """承認を取り直す PR と順番を下げた PR は、番が来たという前の通知を無かったことにする (また番が来たらもう一度通知する)。
-    通知の名前は turn_notice が決めるので、PR の番号とチケットの id の両方を消す"""
+    通知の名前は turn_notice が決めるので、PR の番号とチケットの id の両方を消す。started なら、入れ始めた時刻 (entering が見る) も消す"""
     path = _path(TURN_TOLD)
-    names = {f'turn:{pr}', f'pr:{pr}', *approval_items(pr, read_json(STATE, {}))}
+    names = {f'turn:{pr}', f'pr:{pr}', *approval_items(pr, read_json(STATE, {})), *([f'start:{pr}'] if started else [])}
     with file_lock(path):
         told = read_json(path, {})
         if names & set(told):
@@ -383,7 +412,7 @@ def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None):
             row.update({k: v for k, v in (('state', state), ('note', note), ('sha', sha), ('after', after), ('asked_at', time.strftime('%Y-%m-%d %H:%M:%S') if state == 'ask' else None)) if v is not None})
             if state == 'ask':
                 row.pop('sha', None)  # 承認を取り直す PR に、前に承認されたコミットを残さない
-                _forget_turn(pr_number(pr))
+                _forget_turn(pr_number(pr), started=True)
         write_json_atomic(path, {'rows': rows, 'updated_at': time.strftime('%Y-%m-%d %H:%M:%S')})
     return rows
 
