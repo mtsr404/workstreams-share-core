@@ -23,17 +23,18 @@ const performance = { now: () => clock };
 const requestAnimationFrame = f => { frames.push(f); };
 const tick = (ms = 16) => { clock += ms; const fs = frames; frames = []; fs.forEach(f => f(clock)); };
 const window = { scrollBy: (x, y) => { scrollY += y; }, matchMedia: () => ({ matches: reduce }) };
-let live = null, onClick = null;
+let live = null, onClick = null, hidden = false;
 const mkCard = (content, imgs = []) => {
   const cls = new Set(['more-body', 'folded']);
   const body = { style: {}, content, imgs, classList: { toggle: (c, on) => { on ? cls.add(c) : cls.delete(c); }, contains: c => cls.has(c), remove: c => cls.delete(c) } };
   const height = () => body.style.height ? parseFloat(body.style.height) : cls.has('folded') ? Math.min(240, body.content) : body.content;
-  Object.defineProperty(body, 'scrollHeight', { get: () => body.content });
+  Object.defineProperty(body, 'scrollHeight', { get: () => hidden ? 0 : body.content });
   Object.defineProperty(body, 'isConnected', { get: () => live === card });
   body.getBoundingClientRect = () => ({ top: ABOVE - scrollY, height: height() });
-  body.getClientRects = () => [1];
+  body.getClientRects = () => hidden ? [] : [1];
   body.querySelectorAll = () => body.imgs;
-  const btn = { dataset: { id: 'a' }, textContent: 'もっと見る', previousElementSibling: body, classList: { contains: c => c === 'more', toggle() {} },
+  body.querySelector = () => body.imgs[0] || null;
+  const btn = { dataset: { id: 'a' }, textContent: 'もっと見る', previousElementSibling: body, shown: false, classList: { contains: c => c === 'more', toggle: (_, on) => { btn.shown = on; } },
     getBoundingClientRect: () => ({ top: ABOVE + height() - scrollY }) };
   body.nextElementSibling = btn;
   const card = { body, btn, height, querySelectorAll: q => q === '.more-body' ? [body] : body.imgs };
@@ -98,19 +99,52 @@ console.log(JSON.stringify({ mid, after, up: f.every((h, i) => !i || h >= f[i - 
 
     def test_redrawn_card_keeps_loaded_images(self):
         out = self.run_js("""
-const mk = (src, complete) => { const i = { src, complete, naturalWidth: complete ? 10 : 0, alt: src, getAttribute: () => src }; i.replaceWith = o => { i.by = o; }; return i; };
-const was = [mk('a', true), mk('b', false)], now = [mk('a', false), mk('b', false), mk('c', false)];
+const mk = (src, complete, style = '') => { const i = { src, complete, naturalWidth: complete ? 10 : 0, alt: src, getAttribute: k => k === 'src' ? src : style }; i.replaceWith = o => { i.by = o; }; return i; };
+const was = [mk('a', true), mk('b', false), mk('d', true, '--w:10;--h:20')], now = [mk('a', false), mk('b', false), mk('c', false), mk('d', false, '--w:10;--h:40')];
 restoreMore(mkCard(4000, now), mkCard(4000, was));
-console.log(JSON.stringify(now.map(i => i.by === was[0])));""")
-        self.assertEqual(out, [True, False, False])
+console.log(JSON.stringify(now.map(i => !!i.by)));""")
+        self.assertEqual(out, [True, False, False, False], '縦横が変わった図は読み直す')
 
-    def test_waits_for_images_only_for_a_while(self):
+    STATE = "const state = () => [live.btn.shown, live.btn.textContent, live.body.classList.contains('folded')];"
+
+    def test_cards_with_images_start_open_and_long_text_starts_folded(self):
+        """図の届く順番 (高さが低い間に見る) と、見えていないタブの間 (高さ 0) で変わらない"""
+        out = self.run_js(self.STATE + """
+const see = (h, imgs, first) => { itemOpen.clear(); live = mkCard(h, imgs); restoreMore(live); first(); markOverflow(); return state(); };
+const now = () => {}, away = () => { hidden = true; markOverflow(); hidden = false; }, late = () => { live.body.content = 100; markOverflow(); live.body.content = 4000; };
+console.log(JSON.stringify({ image: [now, away, late].map(f => see(4000, [{}], f)), text: [now, away].map(f => see(4000, [], f)), short: see(200, [], now) }));""")
+        self.assertEqual(out['image'], [[True, '閉じる', False]] * 3)
+        self.assertEqual(out['text'], [[True, 'もっと見る', True]] * 2)
+        self.assertEqual(out['short'], [False, 'もっと見る', False])
+
+    def test_the_first_press_always_moves(self):
         out = self.run_js("""
-const img = { complete: false }; live = mkCard(900, [img]); press();
-run(5, () => 0); const waiting = live.height(); live.body.content = 1500; img.complete = true; run(30, () => 0); const loaded = live.height();
-expandedItems.clear(); live = mkCard(900, [{ complete: false }]); press(); run(120, () => 0);
-console.log(JSON.stringify({ waiting, loaded, never: live.height() }));""")
-        self.assertEqual(out, {'waiting': 240, 'loaded': 1500, 'never': 900})
+const moved = imgs => { itemOpen.clear(); live = mkCard(4000, imgs); restoreMore(live); markOverflow(); const was = live.height(); press(); run(30, () => 0); return [was, live.height()]; };
+console.log(JSON.stringify([moved([{}]), moved([])]));""")
+        self.assertEqual(out, [[4000, 240], [240, 4000]])
+
+    def test_what_the_owner_pressed_stays_after_a_redraw_and_another_view(self):
+        out = self.run_js(self.STATE + """
+const img = () => ({ getAttribute: () => 'a' });
+live = mkCard(4000, [img()]); restoreMore(live); markOverflow(); press(); run(30, () => 0);
+const next = mkCard(4000, [img()]); restoreMore(next, live); live = next;
+hidden = true; markOverflow(); hidden = false; markOverflow();
+console.log(JSON.stringify(state()));""")
+        self.assertEqual(out, [True, 'もっと見る', True])
+        self.assertIn("if (v === 'todo') markOverflow();", self.html)
+
+    def test_opens_at_once_while_images_are_still_coming(self):
+        """待つと、押しても反応しないように見える"""
+        out = self.run_js("""
+live = mkCard(900, [{ complete: false }]); itemOpen.set('a', false); press(); tick(); tick(48);
+const soon = live.height(); live.body.content = 1500; run(30, () => 0);
+console.log(JSON.stringify({ soon, last: live.height() }));""")
+        self.assertGreater(out['soon'], 240)
+        self.assertEqual(out['last'], 1500)
+
+    def test_sized_images_take_their_place_before_they_come(self):
+        self.assertIn('class="sized" style="--w:${+im.w};--h:${+im.h}"', self.html)
+        self.assertRegex(self.html, r"img\.sized \{[^}]*aspect-ratio:var\(--w\) / var\(--h\)")
 
     def test_reduced_motion_changes_at_once_and_keeps_the_place(self):
         out = self.run_js("""
@@ -119,10 +153,20 @@ scrollY = 8500; const was = btnTop(); press();
 console.log(JSON.stringify({ open, held: btnTop() === was, closed: live.height() }));""")
         self.assertEqual(out, {'open': [200, 4000], 'held': True, 'closed': 240})
 
+    def test_margins_change_only_on_cards_opened_by_a_press(self):
+        """全部のチケットに当てると、押していない一覧のカードが下へずれる"""
+        import re
+        self.assertEqual(re.findall(r'(\S+) \{[^}]*flow-root', self.html), ['.more-body.opened'])
+        out = self.run_js("""
+live = mkCard(4000); const has = () => live.body.classList.contains('opened'), was = has();
+press(); run(30, () => 0); const open = has(); press(); run(30, () => 0);
+console.log(JSON.stringify([was, open, has()]));""")
+        self.assertEqual(out, [False, True, False])
+
     def test_card_html_does_not_carry_the_state(self):
         """入れると、開閉した次の描き直しでカードを作り直す"""
         i = self.html.index('function itemCard(')
-        self.assertNotIn('expandedItems', self.html[i:self.html.index('\n}\n', i)])
+        self.assertNotRegex(self.html[i:self.html.index('\n}\n', i)], 'itemOpen|isOpen')
         for root in ('#th-open .th-q', '#held'):  # 丸ごと書く画面は、書いた後に状態を当てる
             self.assertIn(f"document.querySelectorAll('{root}').forEach(el => restoreMore(el));", self.html)
 

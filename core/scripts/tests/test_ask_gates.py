@@ -280,6 +280,20 @@ class Order(Base):
         self.batch([row('11'), row('12'), row('13'), row('15')], merged=['11', '13'])
         self.assertEqual([s[1] for s in self.sent], ['順番が来た: #12', 'まとめて入れる組に入った: #15'])  # 外れた PR は、次の番で改めて組む
 
+    def test_pr_that_just_went_in_is_not_told_again(self):
+        """まとめの PR が閉じた直後、前に読んだコピーでは入っていない PR を、もう一度先頭にして通知していた"""
+        row = lambda pr: {'pr': pr, 'state': 'wait', 'sha': pr * 20}  # noqa: E731
+        rows = [row(p) for p in ('11', '12', '13', '14', '15')]
+        items = [{'id': f"i{r['pr']}", 'pr': r['pr'], 'approval': 'print', 'child': 'child-a'} for r in rows]
+        answers = [{'question_id': i['id'], 'choices': ['刷る'], 'at': '2015-04-13 06:00:00'} for i in items]
+        g.write_json_atomic(os.path.join(self.dir, g.ORDER), {'rows': rows})
+        sent = []
+        with FakeLayers(project={'layer.json': {'ordered_approvals': ['print'], 'merge_batch': {'command': './press.sh', 'max': 3}}}), \
+                mock.patch.object(g, 'merged', lambda pr: False), mock.patch.object(g, 'merged_now', lambda pr, dash: pr in ('11', '13')):
+            g.turns_come(lambda *a: sent.append(a) or True, self.fail, g.merged, {'questions': items}, answers, {'child-a'})
+        self.assertEqual([s[1] for s in sent], ['順番が来た: #12', 'まとめて入れる組に入った: #14', 'まとめて入れる組に入った: #15'])
+        self.assertIn(f"./press.sh 12:{'12' * 20} 14:{'14' * 20} 15:{'15' * 20}\n", sent[0][2])
+
     def test_a_running_batch_is_not_told_or_started_twice(self):
         """組が流れている間に順番の表を並べ直すと前の通知を忘れ、同じ組をもう一度通知していた"""
         import coord_common

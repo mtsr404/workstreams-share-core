@@ -1,6 +1,6 @@
 # 窓口のダッシュボード (ローカル専用)。state.json を見せ、回答を answers.json に追記する
 # 回答を保存したら窓口へ "ANSWER <qid>" を送る (窓口が監視しなくても届く)。通知に失敗しても保存は成功させ、notify.log に残す
-import atexit, faulthandler, json, mimetypes, os, re, signal, subprocess, sys, tempfile, threading, time
+import atexit, faulthandler, json, mimetypes, os, re, signal, struct, subprocess, sys, tempfile, threading, time
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -143,6 +143,70 @@ def listed_item_files():
     return files
 
 
+_IMAGE_SIZES = {}
+
+
+def exif_turn(tiff):
+    """Exif の向きの番号 (書いていなければ 1 = そのまま)"""
+    order = '<' if tiff[:2] == b'II' else '>'
+    at = struct.unpack(order + 'I', tiff[4:8])[0]
+    for i in range(struct.unpack(order + 'H', tiff[at:at + 2])[0]):
+        row = tiff[at + 2 + i * 12:at + 14 + i * 12]
+        if struct.unpack(order + 'H', row[:2])[0] == 0x0112:
+            return struct.unpack_from(order + 'H', row, 8)[0]
+    return 1
+
+
+def read_image_size(path):
+    """画像の (幅, 高さ)。ファイルの頭の数字だけを読む (PNG・GIF・JPEG)。分からなければ None"""
+    with open(path, 'rb') as f:
+        head = f.read(24)
+        if head[:8] == b'\x89PNG\r\n\x1a\n' and head.find(b'IHDR') == 12:
+            return struct.unpack_from('>II', head, 16)
+        if head[:4] == b'GIF8':
+            return struct.unpack_from('<HH', head, 6)
+        if head[:2] != b'\xff\xd8':
+            return None
+        f.seek(2)
+        size, turned = None, False
+        while size is None:
+            mark = f.read(4)  # 区切りの記号 2 バイトと、続く長さ 2 バイト
+            if len(mark) < 4 or mark[0] != 0xff:
+                return None
+            n = struct.unpack('>H', mark[2:])[0] - 2
+            if n < 0:
+                return None
+            if 0xc0 <= mark[1] <= 0xcf and mark[1] not in (0xc4, 0xc8, 0xcc):
+                h, w = struct.unpack('>HH', f.read(5)[1:])
+                size = (w, h)
+            else:
+                body = f.read(n)
+                turned = turned or (mark[1] == 0xe1 and body[:4] == b'Exif' and exif_turn(body[6:]) != 1)
+        return None if turned else size  # 撮った向きの情報があると、縦横が入れ替わって出ることがある
+
+
+def image_size(path):
+    """read_image_size を、ファイルの更新時刻と大きさが同じ間は読み直さずに返す (/api/state は 10 秒ごとに呼ばれる)"""
+    try:
+        st = os.stat(path)
+        key = (st.st_mtime_ns, st.st_size)
+        if _IMAGE_SIZES.get(path, (None,))[0] != key:
+            _IMAGE_SIZES[path] = (key, read_image_size(path))
+        size = _IMAGE_SIZES[path][1]
+        return size if size and all(size) else None
+    except (OSError, TypeError, ValueError, struct.error):
+        return None
+
+
+def with_image_sizes(images):
+    """チケットの図に幅 (w) と高さ (h) を添える。画面は図が届く前からその分の場所を取るので、後から届いても下の文が動かない"""
+    out = []
+    for im in images:
+        size = image_size(im.get('path')) if isinstance(im, dict) else None
+        out.append({**im, 'w': size[0], 'h': size[1]} if size else im)
+    return out
+
+
 def with_item_files(items):
     """チケットの文に出るファイルと添付を files の欄に添える。画面はチケットの中に開く・ファイルの一覧で見せるボタンと絵で出す (どのファイルかがチケットの中で分かるように)"""
     out = []
@@ -159,6 +223,7 @@ def with_item_files(items):
         # (本文に同じ道を書いたチケットが差し戻された)。配る許可 (listed_item_files) は item_files のまま
         files = [f for f in files if not f.get('opened')]
         t = {**t, 'files': files} if files else t
+        t = {**t, 'images': with_image_sizes(t['images'])} if isinstance(t.get('images'), list) else t
         out.append(with_pdf_pages(with_view_kind(t)))
     return out
 

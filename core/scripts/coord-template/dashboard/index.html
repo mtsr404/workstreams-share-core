@@ -124,21 +124,25 @@
   .kind.action { background:#EEF2FF; color:#3730A3; }
   .todo .why { margin:4px 0; white-space:pre-wrap; font-size:15px; line-height:1.65; }  /* 本文は段階ごとの太字の頭・箇条書き・段階の間の空きで区切って読ませる */
   .todo .md { white-space:normal; }
-  .todo .more-body { position:relative; display:flow-root; }  /* 子の余白を、開閉の途中 (overflow:hidden) と同じく高さに数える */
+  .todo .more-body { position:relative; }
+  .todo .more-body.opened { display:flow-root; }  /* 押して開いたチケットだけ、子の余白を畳んだとき (overflow:hidden) と同じく高さに数える */
   .todo .more-body.folded { max-height:240px; overflow:hidden; }
   .todo .more-body.moving { max-height:none; overflow:hidden; }  /* 開閉の途中。高さは moveMore が入れる */
   .todo .more-body::after { content:''; position:absolute; left:0; right:0; bottom:0; height:64px; background:linear-gradient(rgba(255,255,255,0), var(--card, #fff)); pointer-events:none; opacity:0; transition:opacity .3s; }
   .todo .more-body.folded::after { opacity:1; }
   @media (prefers-reduced-motion: reduce) { .todo .more-body::after { transition:none; } }
   .todo button.more { display:none; margin:4px 0 8px; border:1px solid var(--line); background:var(--bg); border-radius:6px; padding:4px 12px; font-size:13px; color:var(--green); cursor:pointer; }
-  .todo button.more.show { display:inline-block; }
+  .todo button.more.show { display:inline-block; min-width:calc(5em + 26px); }  /* 「もっと見る」の幅。「閉じる」に替わっても隣のボタンが動かない */
   /* 図は 1 列に全幅で並べ、縮めずに読める大きさで出す (小さな並びにしない) */
   .todo .shots { display:grid; grid-template-columns:minmax(0, 1fr); gap:12px; margin:8px 0 10px; }
   /* チケットの枠の中で図をもう 1 重の枠で囲まない。図の中の枠と紛れる */
   .todo .shots figure { margin:0; overflow:hidden; }
   /* 図は元の幅より広げない (幅はカードの幅と元の幅の小さい方)。小さい図をカードの幅まで広げると
      縦も大きくなって情報が読みにくくなるので、縦長の図は高さも抑える */
-  .todo .shots img { display:block; width:auto; max-width:100%; height:auto; max-height:480px; cursor:zoom-in; }
+  .todo .shots img { display:block; width:auto; max-width:100%; height:auto; max-height:var(--shot-max); cursor:zoom-in; }
+  /* 大きさの分かる図は、届く前から同じ大きさの場所を取る (後から届いても下の文が動かない) */
+  .todo .shots { --shot-max:480px; }
+  .todo .shots img.sized { width:min(100%, var(--w) * 1px, var(--shot-max) * var(--w) / var(--h)); aspect-ratio:var(--w) / var(--h); }
   li[data-id] img, #holds .fig img { cursor:zoom-in; }
   .todo .shots figcaption { font-size:12px; padding:4px 6px; line-height:1.4; }
   .todo .shots figcaption b { display:block; }
@@ -425,7 +429,8 @@
     .todo .prio { margin:0 6px 4px 0; }  /* タスクの id の後ろに続けて置く (並び順はカードの外へ出した) */
     #th-open ol.todo.th-q .prio { position:static; margin:0 6px 4px 0; }  /* スレッドの今の質問は番号が無いので、頭の行の先頭のまま */
     .todo .shots, .todo .flow-steps { grid-template-columns:minmax(0, 1fr); }
-    .todo .shots img { height:auto; max-height:320px; object-fit:contain; background:#fff; }
+    .todo .shots { --shot-max:320px; }
+    .todo .shots img { height:auto; object-fit:contain; background:#fff; }
     .todo .shots figcaption, .todo .flow-title span, .todo .lowered-mark { font-size:13px; }
     .todo .stage-tag { font-size:12.5px; }
     table { display:block; max-width:100%; overflow-x:auto; }
@@ -582,24 +587,29 @@ const rejectOpen = new Set();
 // 差し戻しの本文。上の欄に書いた文があれば理由の後ろに付ける
 const rejectNote = (reason, text) => '差し戻し: ' + reason + (text.trim() ? '\n' + text.trim() : '');
 // 長いチケットは畳んで「もっと見る」で開く。開いたチケットは描き直しても開いたまま (開閉の状態はカードの html に入れない。入れると、開閉した次の描き直しでカードを作り直す)
-const expandedItems = new Set();
+// 図のあるチケットは、図を見て答えられるよう初めから開いて出す。図の無い長いチケットは畳んで出す。高さで決めると、図の届く順番や、
+// 見えていないタブの間の高さ 0 で変わってしまう。本人が押したら itemOpen の方を使う
+const itemOpen = new Map();  // チケットの id → 本人が押した後の状態 (開いた true・閉じた false)
+const isOpen = body => { const id = body.nextElementSibling.dataset.id; return itemOpen.has(id) ? itemOpen.get(id) : !!body.querySelector('img'); };
 function markOverflow() {
   for (const body of document.querySelectorAll('.more-body')) {
     const btn = body.nextElementSibling; if (!btn || !btn.classList.contains('more')) continue;
-    const id = btn.dataset.id; const long = body.scrollHeight > 260;
-    btn.classList.toggle('show', long || expandedItems.has(id));
-    if (!long) body.classList.remove('folded');
+    if (!body.getClientRects().length) continue;  // 見えていない間は高さが分からない。タブを開いたとき (setView) に見る
+    const long = body.scrollHeight > 260;
+    btn.classList.toggle('show', long || !!itemOpen.get(btn.dataset.id));
+    if (long) showMore(body); else body.classList.remove('folded');
   }
 }
 // 開閉は高さを少しずつ変える (一度に変えると、読んでいた場所を見失う)。
 // 開くときは本文の上端を、閉じるときは押したボタンを、画面の同じ位置に残す。動きを減らす設定では、位置だけ守ってすぐ変える
-const MORE_MS = 300, MORE_FOLDED_PX = 240, MORE_IMG_WAIT_MS = 1000;
+const MORE_MS = 300, MORE_FOLDED_PX = 240;
 const moreMoves = new Map();  // チケットの id → 動いている途中の { open, from, height, at }。描き直しでカードが替わっても、新しいカードがここから続ける
 const moreBodies = root => [...root.querySelectorAll('.more-body')].filter(b => b.nextElementSibling && b.nextElementSibling.classList.contains('more'));
 // 今の状態 (開いている・途中の高さ) をカードに当てる
 function showMore(body) {
-  const btn = body.nextElementSibling, open = expandedItems.has(btn.dataset.id), move = moreMoves.get(btn.dataset.id);
+  const btn = body.nextElementSibling, open = isOpen(body), move = moreMoves.get(btn.dataset.id);
   body.classList.toggle('folded', !open);
+  body.classList.toggle('opened', !!itemOpen.get(btn.dataset.id));
   body.classList.toggle('moving', !!move);
   body.style.height = move ? move.height + 'px' : '';
   btn.textContent = open ? '閉じる' : 'もっと見る';
@@ -608,10 +618,11 @@ function showMore(body) {
 function restoreMore(el, prev) {
   for (const body of moreBodies(el)) showMore(body);
   if (!prev) return;
-  const had = new Map([...prev.querySelectorAll('.more-body img')].filter(i => i.complete && i.naturalWidth).map(i => [i.getAttribute('src'), i]));
+  const key = i => i.getAttribute('src') + ' ' + i.getAttribute('style');  // 縦横が変わった図は、差し替わっているので使わない
+  const had = new Map([...prev.querySelectorAll('.more-body img')].filter(i => i.complete && i.naturalWidth).map(i => [key(i), i]));
   for (const img of el.querySelectorAll('.more-body img')) {
-    const old = had.get(img.getAttribute('src')); if (!old) continue;
-    had.delete(img.getAttribute('src')); old.alt = img.alt; img.replaceWith(old);
+    const old = had.get(key(img)); if (!old) continue;
+    had.delete(key(img)); old.alt = img.alt; img.replaceWith(old);
   }
 }
 // change で高さが変わっても、el を画面の同じ位置に残す
@@ -621,16 +632,16 @@ function holdPlace(el, change) {
   const d = el.getBoundingClientRect().top - was; if (d) window.scrollBy(0, d);
 }
 function toggleMore(btn) {
-  const id = btn.dataset.id, body = btn.previousElementSibling, open = !expandedItems.has(id);
+  const id = btn.dataset.id, body = btn.previousElementSibling, open = !isOpen(body);
   const from = Math.round(body.getBoundingClientRect().height);
-  if (open) expandedItems.add(id); else expandedItems.delete(id);
+  itemOpen.set(id, open);
   document.documentElement.style.overflowAnchor = 'none';  // ブラウザの自動の位置合わせと二重に動かさない
   if (!window.matchMedia || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     holdPlace(open ? body : btn, () => showMore(body));
     requestAnimationFrame(() => { document.documentElement.style.overflowAnchor = ''; });
     return;
   }
-  const move = { open, from, height: from, at: 0, asked: performance.now() };
+  const move = { open, from, height: from, at: 0 };
   moreMoves.set(id, move);
   holdPlace(open ? body : btn, () => showMore(body));
   requestAnimationFrame(now => moveMore(id, move, body, now));
@@ -641,11 +652,7 @@ function moveMore(id, move, body, now) {
   const end = () => { moreMoves.delete(id); if (!moreMoves.size) document.documentElement.style.overflowAnchor = ''; };
   if (!body) { end(); return; }
   const next = () => requestAnimationFrame(t => moveMore(id, move, body, t));
-  if (!move.at) {
-    // 読み込み中の画像があれば少し待つ (伸び終わった後に画像が入って跳ねないように)
-    if (move.open && now - move.asked < MORE_IMG_WAIT_MS && [...body.querySelectorAll('img')].some(i => !i.complete)) { next(); return; }
-    move.at = now;
-  }
+  if (!move.at) move.at = now;
   const k = Math.min(1, Math.max(0, (now - move.at) / MORE_MS)), ease = k < .5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k);
   const to = move.open ? body.scrollHeight : Math.min(MORE_FOLDED_PX, body.scrollHeight);
   holdPlace(move.open ? body : body.nextElementSibling, () => {
@@ -866,7 +873,7 @@ function itemCard(t, comments, lowered, held) {
       ${(t.criteria || []).length ? `<details class="criteria"><summary>外す基準 (${t.criteria.length})</summary><table>${t.criteria.map(c => `<tr><th>${esc(c.label)}</th><td>${esc(c.detail)}</td></tr>`).join('')}</table></details>` : ''}
       ${(t.reply || lastC) ? `<div class="reply">${(held ? cs : lastC ? [lastC] : []).map(c => `<div class="asked">あなたのコメント (${esc(commentAt(c))}): ${esc(c.note)}</div>`).join('')}${t.reply ? `<div class="md">${mdLite(t.reply)}</div>${flagBar('item', t.id, true, (window.__itemFlags || {})[t.id])}` : ''}</div>` : ''}
       <div class="more-body folded">
-      ${(t.images && t.images.length) ? `<div class="shots">${t.images.map(im => `<figure><img src="/api/img?path=${encodeURIComponent(im.path)}" alt="${esc(im.title || '')}"><figcaption>${im.title ? `<b>${esc(im.title)}</b>` : ''}${esc(im.caption || '')}</figcaption></figure>`).join('')}</div>` : ''}
+      ${(t.images && t.images.length) ? `<div class="shots">${t.images.map(im => `<figure><img src="/api/img?path=${encodeURIComponent(im.path)}"${im.w > 0 && im.h > 0 ? ` class="sized" style="--w:${+im.w};--h:${+im.h}"` : ''} alt="${esc(im.title || '')}"><figcaption>${im.title ? `<b>${esc(im.title)}</b>` : ''}${esc(im.caption || '')}</figcaption></figure>`).join('')}</div>` : ''}
       ${(t.flows && t.flows.length) ? `<div class="flows">${t.flows.map(f => `<div class="flow"><div class="flow-title">${esc(f.option || '')}${f.scene ? `<span>${esc(f.scene)}</span>` : ''}</div><div class="flow-steps">${(f.steps || []).map((st, k) => `<figure><img src="/api/img?path=${encodeURIComponent(st.path)}" alt="${esc(st.what || '')}"><figcaption><b>${k + 1}</b>${esc(st.what || '')}</figcaption></figure>`).join('')}</div></div>`).join('')}</div>` : ''}
       ${t.why ? `<div class="why md">${mdLite(t.why)}</div>` : ''}
       ${t.context ? `<p class="context">${esc(t.context)}</p>` : ''}
@@ -1501,6 +1508,7 @@ function setView(v) {
   document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   try { localStorage.setItem(VIEW_KEY, v); } catch {}
 
+  if (v === 'todo') markOverflow();
   if (v === 'hold') loadHolds();
   if (v === 'topics') loadTopics();
   if (v === 'chat') loadChat(true);

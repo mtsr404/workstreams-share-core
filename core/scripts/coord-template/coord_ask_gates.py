@@ -337,6 +337,9 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
     children = set((load_config() or {}).get('children') or {}) if children is None else children
     path, sent, turns, asking = _path(TURN_TOLD), [], {}, asking_prs(rows, state, answers)
     told = read_json(path, {})
+    # is_merged は数分前のコピーを見る。まとめの PR が入った直後は、中の PR が「まだ」のままなので、通知を出す直前だけコードホストに直に聞く
+    fresh, entered, copied = (lambda n: merged_now(n, DASH)) if is_merged is merged else is_merged, set(), is_merged
+    is_merged = lambda n: n in entered or copied(n)  # noqa: E731
     for r in rows:
         pr = pr_number(r.get('pr'))
         found = turn_notice(pr, state, answers, children) if r.get('state') != 'done' and pr not in asking else None
@@ -344,9 +347,15 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
             continue
         if entering(rows, told, is_merged, asking) or batch_running(pr):  # 並べ直して順番が先になっても、入れる途中の PR と組が終わるまで次を通知しない
             break
+        if fresh(pr):
+            entered.add(pr)
+            continue
         name, child, text = found
         subject = f'順番が来た: {pr_word(pr)}'
         group = batch_group(pr, rows, is_merged, asking, state, children) if child else []
+        while gone := {n for n in (pr_number(r['pr']) for r, _ in group) if fresh(n)}:
+            entered |= gone
+            group = batch_group(pr, rows, is_merged, asking, state, children)
         if group:
             names = '・'.join(pr_word(r['pr']) for r, _ in group)
             text += f"。{names} をまとめて 1 回で入れる。流すコマンド: {_open_batch(group)}\n外れた PR (OUT) は 1 本ずつ入れる。自分の PR が外れたら、続けて 1 本で入れる"
