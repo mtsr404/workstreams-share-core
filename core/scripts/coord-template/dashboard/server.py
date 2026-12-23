@@ -237,7 +237,7 @@ def requests_flow(now_s=None):
     pr = read_json(coord_requests.PR_FILE, {}).get
     data, state, words = coord_requests.load(), read_json(STATE, {}), coord_owner_words.read_rows()
     live = set((load_config() or {}).get('children') or {})
-    rep = coord_requests.gap_report(now_s, pr=pr, data=data, write=False)
+    rep = coord_requests.gap_report(now_s, pr=pr, data=data, write=False, whole=True)
     try:
         counts = ledger_central.steps_counts(DASH)
     except ledger_central.LedgerUnavailable:

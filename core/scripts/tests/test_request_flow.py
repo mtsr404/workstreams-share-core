@@ -170,6 +170,33 @@ class Gaps(unittest.TestCase):
                          (1, 1, 2, 2, 1, 0, 1))
 
 
+class ToldSince(unittest.TestCase):
+    """伝わっていない結果は、config の told_since より前に閉じた物を数えない。記録は変えない"""
+
+    def report(self, since, **kw):
+        data = blank()
+        for i, closed in enumerate(('2031-03-04 23:59:59', '2031-03-05 00:00:00', '')):
+            r = cr.new(data, f'r{i}', '依頼', [f'w-{i}'], [], NOW - 9 * 3600)
+            r['state'], r['result'] = 'done', {'kind': '', 'evidence': [], 'told_at': None, 'closed_at': closed}
+        before = json.dumps(data, sort_keys=True)
+        with mock.patch.object(cr, 'load_config', lambda: {'told_since': since} if since else {}), mock.patch.object(cr, 'read_json', lambda p, d=None: d), \
+                mock.patch.object(cr.coord_owner_words, 'read_rows', lambda: []):
+            rep = cr.gap_report(NOW, pr=lambda p: None, data=data, write=False, **kw)
+        self.assertEqual(json.dumps(data, sort_keys=True), before)
+        return rep, [r['id'] for r in data['rows']]
+
+    def test_results_closed_before_the_day_are_left_out_and_counted_apart(self):
+        rep, ids = self.report('2031-03-05')
+        self.assertEqual([g['key'] for g in rep['gaps']['told']], ids[1:])  # 起点の日の 0 時ちょうどと、閉じた日の分からない物は数える
+        self.assertEqual((rep['counts']['told'], rep['told_before'], cr.told_note(rep)), (2, 1, '3/4 以前の 1 件は対象外'))
+        self.assertEqual(rep['counts']['evidence'], 3)  # ほかの抜けの数え方は変えない
+
+    def test_without_the_value_or_for_the_board_everything_is_counted(self):
+        for since, kw in ((None, {}), ('3/5', {}), ('2031-03-05', {'whole': True})):
+            rep, ids = self.report(since, **kw)
+            self.assertEqual((rep['counts']['told'], rep['told_before'], cr.told_note(rep)), (3, 0, ''), (since, kw))
+
+
 class GapNotice(unittest.TestCase):
     """定期チェックの通知は、新しく切れた所があるときだけ 1 時間に 1 通。分けていない出典だけでは出さない"""
 

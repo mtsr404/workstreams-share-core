@@ -1115,14 +1115,41 @@ def _note_gap_wait(before, now):
         pass
 
 
-def gap_report(now_s=None, pr=None, data=None, write=True):
-    """今の抜けを数えて request-gaps.json に書く。{at, counts, gaps}"""
+def told_since():
+    """伝わっていない結果を数える起点の日 (config の told_since。'YYYY-MM-DD')。無いか日付でなければ None (全部数える)"""
+    text = str((load_config() or {}).get('told_since') or '').strip()
+    try:
+        return time.strftime('%Y-%m-%d', time.strptime(text, '%Y-%m-%d'))
+    except ValueError:
+        return None
+
+
+def split_told(rows, since):
+    """伝わっていない結果を (数える物, 起点の日より前に閉じたので数えない物) に分ける。閉じた日の分からない物は数える"""
+    old = [g for g in rows if since and g.get('at') and g['at'][:10] < since]
+    return [g for g in rows if g not in old], old
+
+
+def told_note(report):
+    """数えなかった物の 1 行 (「<月/日> 以前の N 件は対象外」)。無ければ空"""
+    since, n = report.get('told_since'), report.get('told_before') or 0
+    if not since or not n:
+        return ''
+    last = time.localtime(time.mktime(time.strptime(since, '%Y-%m-%d')) - 12 * 3600)
+    return f"{last.tm_mon}/{last.tm_mday} 以前の {n} 件は対象外"
+
+
+def gap_report(now_s=None, pr=None, data=None, write=True, whole=False):
+    """今の抜けを数えて request-gaps.json に書く。{at, counts, gaps, told_since, told_before}。
+    伝わっていない結果は、起点の日 (told_since) より前に閉じた物を数えない (要求の記録は変えない)。whole なら起点を見ずに全部数える (要求の画面)"""
     now_s = now_s or time.time()
     state, words = read_json(STATE, {}), coord_owner_words.read_rows()
     data = load() if data is None else data
     live = set((load_config() or {}).get('children') or {})
     out = gaps(data, state, words, read_json(coord_owner_words.TRACE, {}), live, pr or (lambda p: pr_fact(p, now_s)), now_s)
-    report = {'at': _fmt(now_s), 'counts': {k: len(v) for k, v in out.items()}, 'gaps': out}
+    since = None if whole else told_since()
+    out['told'], old = split_told(out['told'], since)
+    report = {'at': _fmt(now_s), 'counts': {k: len(v) for k, v in out.items()}, 'gaps': out, 'told_since': since, 'told_before': len(old)}
     if write:
         _note_gap_wait(((read_json(GAPS_FILE, {}) or {}).get('gaps') or {}).get('wait') or [], out['wait'])
         write_json_atomic(GAPS_FILE, report)

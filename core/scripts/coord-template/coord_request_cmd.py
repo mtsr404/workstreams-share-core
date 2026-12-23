@@ -45,6 +45,8 @@ def request_gaps_print(limit):
     import coord_requests as cr
     rep = cr.gap_report()
     print(f"抜け ({rep['at']}): " + ' / '.join(f"{cr.GAP_TITLES[k]} {rep['counts'][k]}" for k in cr.GAP_KINDS))
+    if cr.told_note(rep):
+        print(f"{cr.GAP_TITLES['told']}: {cr.told_note(rep)} (config の told_since = {rep['told_since']})")
     for k in cr.GAP_KINDS:
         rows = rep['gaps'][k]
         if not rows:
