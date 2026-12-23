@@ -1369,11 +1369,12 @@ def quick_redo_warning(comment, now_s):
             '本人の言い分を 1 つずつ並べ、それぞれに作り直しのどこで答えたかを説明に書いたかを確認する' + layers.note('quick_redo_warning'))
 
 
-def item_warnings(item):
-    """ITEM_WARNINGS (コアとレイヤー) を順に回した注意の文の一覧"""
+def item_warnings(item, only=None):
+    """ITEM_WARNINGS (コアとレイヤー) を順に回した注意の文の一覧。only があれば、その名前の注意だけ"""
     out = []
     for name, fn in registered('ITEM_WARNINGS'):
-        out += tag(name, fn(item))
+        if only is None or name in only:
+            out += tag(name, fn(item))
     return out
 
 

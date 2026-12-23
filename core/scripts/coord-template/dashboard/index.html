@@ -18,6 +18,19 @@
   /* コンテナのメモリはヘッダーにいつも出す。高いときは色だけ変える (出したり引っ込めたりしない) */
   header .mem { color:var(--sub); font-size:13px; white-space:nowrap; }
   header .mem.high { color:var(--red); font-weight:600; }
+  /* CI の費用 (coord_ci_cost.view)。上のバーの空いている所に置き、なるべくバーの段を増やさない。空く所は幅で変わるので、並びを幅ごとに替える */
+  header .cost { color:var(--sub); font-size:12px; line-height:18px; white-space:nowrap; display:inline-flex; align-items:center; gap:0 9px; cursor:default; }
+  header .cost[hidden] { display:none; }
+  header .cost b { color:var(--ink); font-weight:600; }
+  header .cost .over, header .cost .over b { color:var(--red); }
+  header .cost .bars { display:block; flex:none; width:123px; height:16px; }
+  @media (max-width:1365px) { header .cost .bars { width:84px; } header .cost .change { display:none; } header h1, header .views { order:-5; } header .cost { order:-3; } }  /* 切り替えのボタンの右 */
+  @media (min-width:881px) and (max-width:1308px) { header .mem { order:-4; } header .meta { order:-2; } }  /* メモリの右 */
+  @media (max-width:880px) {  /* 文は題の右、棒は切り替えのボタンの右の端 */
+    header .views { order:-2; } header .cost { margin-left:auto; }
+    header .cost .bars { position:absolute; right:24px; top:46px; }
+  }
+  @media (max-width:700px) { header .cost .bars, header .cost .prev { display:none; } }
   /* 放置されているタスクの数 (sync_live が毎分 state.ledger_neglect に書く) */
   .neglect { margin:0 0 12px; padding:6px 12px; border-radius:6px; font-size:14px; background:#fff; border:1px solid var(--line); color:var(--ink); }
   #neglect-band .band-sub { font-size: .85em; color: var(--sub); margin: 4px 0; }
@@ -388,7 +401,8 @@
     html { -webkit-text-size-adjust:100%; }
     html, body { overflow-x:clip; }  /* 右外に出たものでページが横に広がらないように。hidden だと上のバーの貼り付けが効かない */
     header { padding:6px 8px; gap:0; }
-    header h1, header .mem, header .stats-link, header .meta { display:none; }  /* スマホの上のバーはタブ 1 行だけ */
+    header h1, header .mem, header .stats-link, header .meta { display:none; }  /* スマホの上のバーは、切り替えの欄 1 行と、CI の費用の今の額と月末の額だけ */
+    header .cost { order:0; margin:2px 6px 0 auto; } header .cost .limit { display:none; }
     body.compact-header header .meta { display:none; }
     header .views { flex-wrap:nowrap; overflow-x:auto; width:100%; gap:6px; scrollbar-width:none; }
     header .views::-webkit-scrollbar { display:none; }
@@ -443,7 +457,7 @@
 </style>
 </head>
 <body>
-<header><h1 id="title">窓口</h1><nav class="views" id="views"><button data-view="todo" class="on">あなたがやること <span id="vcount"></span></button><button data-view="chat">窓口とのやりとり</button><button data-view="topics">議事録のトピック<span class="badge" id="topics-badge"></span></button><button data-view="hold">保留</button></nav><span class="meta" id="meta"></span><span class="mem" id="mem"></span><a class="stats-link" href="stats.html" target="_blank">統計 (トークンと通知の数)</a><a class="stats-link trials-link" href="trials.html" target="_blank">効果検証中</a></header>
+<header><h1 id="title">窓口</h1><nav class="views" id="views"><button data-view="todo" class="on">あなたがやること <span id="vcount"></span></button><button data-view="chat">窓口とのやりとり</button><button data-view="topics">議事録のトピック<span class="badge" id="topics-badge"></span></button><button data-view="hold">保留</button></nav><span class="meta" id="meta"></span><span class="mem" id="mem"></span><span class="cost" id="cost" hidden></span><a class="stats-link" href="stats.html" target="_blank">統計 (トークンと通知の数)</a><a class="stats-link trials-link" href="trials.html" target="_blank">効果検証中</a></header>
 <main id="main-chat" class="chat-main" hidden><div id="chat-list"><p class="empty">読み込んでいます…</p></div></main>
 <main id="main-threads" class="th-main" hidden><div id="th-list"><p class="empty">読み込んでいます…</p></div><section id="th-open" hidden></section></main>
 <main id="main-todo">
@@ -465,6 +479,20 @@
 new ResizeObserver(([e]) => { document.documentElement.style.scrollPaddingTop = `${Math.ceil(e.target.getBoundingClientRect().height) + 12}px`; }).observe(document.querySelector('header'));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let lastStamp = null, pageVersion = null;
+
+// CI の費用: 日ごとの棒 (1 日 1 本。まだ来ていない日は細い線)・今の合計・月末の見込み・上限・前の月の合計。文と計算はサーバー (coord_ci_cost.view) が作る
+const costHtml = c => {
+  const H = 16, top = Math.max(...c.days.map(d => d.amount), 0) || 1;
+  const bar = (d, i) => { const h = d.future ? 1 : Math.max(1, Math.round(d.amount / top * H)); return `<rect x="${i * 4}" y="${H - h}" width="3" height="${h}" fill="${d.future ? 'var(--line)' : d.today ? '#8FBFAE' : 'var(--green)'}"><title>${esc(d.text)}${d.today ? ' (途中)' : ''}</title></rect>`; };
+  const limit = !c.limit ? '' : c.over ? `<span class="limit over"><b>${esc(c.reach)}</b> に上限 ${esc(c.limit)}</span>` : `<span class="limit">上限 ${esc(c.limit)}</span>`;
+  return `<span>${esc(c.label)}</span><svg class="bars" viewBox="0 0 ${c.days.length * 4 - 1} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(c.label)} の日ごとの費用">${c.days.map(bar).join('')}</svg>`
+    + `<span>今 <b>${esc(c.total)}</b></span><span class="${c.over ? 'over' : ''}">月末 <b>${esc(c.forecast)}</b></span>${limit}<span class="prev">${esc(c.prev_label)} ${esc(c.prev)}${c.change ? `<span class="change">より${esc(c.change)}</span>` : ''}</span>${c.stale ? `<span>${esc(c.stale)}</span>` : ''}`;
+};
+const renderCost = c => {
+  const el = document.getElementById('cost');
+  el.hidden = !c;
+  if (c) { el.title = c.title; el.innerHTML = costHtml(c); }
+};
 
 // why の本文の Markdown の一部 (## 見出し・- 箇条書き・**太字**・リンク) だけを描く。それ以外は文字のまま出す
 const mdLite = src => {
@@ -1159,6 +1187,7 @@ async function load(force) {
   const D = live && live.containers, mem = document.getElementById('mem');
   mem.textContent = D && D.ratio != null ? `${pcWord('container')} のメモリ ${Math.round(D.ratio * 100)}% (${(D.used_bytes / 2 ** 30).toFixed(1)} / ${(D.total_bytes / 2 ** 30).toFixed(1)} GiB)` : '';
   mem.classList.toggle('high', !!(D && D.warn_ratio != null && D.ratio >= D.warn_ratio));  // 目安は使用量の warn_ratio (coord_resources.warn_ratio) だけ。無ければ判定しない
+  renderCost(meta && meta.ci_cost);
   // 全体の進め方 (窓口の状態の summary の欄) は書く所が無く空のままだったので、画面から外した
   renderNeglect(state.request_band);
   renderTodo(state, answers, window.__lowered);

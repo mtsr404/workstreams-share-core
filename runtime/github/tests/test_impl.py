@@ -174,5 +174,32 @@ class PrCommand(unittest.TestCase):
         self.assertEqual(impl.pr_command('gh pr ready 12 --undo && gh pr ready 12'), ('ready', '12'))
 
 
+
+class Cost(unittest.TestCase):
+    """Actions の費用と上限: 答えの行 (gh の --jq を当てた文) を日ごとの額にする"""
+    def run_lines(self, *lines, code=0):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return mock.Mock(returncode=code, stdout='\n'.join(lines) + '\n', stderr='')
+        run.calls = calls
+        return run
+
+    def test_days_are_summed(self):
+        run = self.run_lines('ok', '2015-03-01 0', '2015-03-02 1.5', '2015-03-02 0.25')
+        self.assertEqual(codehost.ci_cost('org', 2015, 3, run=run), {'2015-03-01': 0.0, '2015-03-02': 1.75})
+        self.assertEqual(run.calls[0][:3], ['gh', 'api', '/organizations/org/settings/billing/usage?year=2015&month=3'])
+        self.assertIn('"\\(.date[:10]) \\(.netAmount)"', run.calls[0][-1])
+
+    def test_a_month_without_cost_is_not_a_failure(self):
+        self.assertEqual(codehost.ci_cost('org', 2015, 3, run=self.run_lines('ok')), {})
+        self.assertIsNone(codehost.ci_cost('org', 2015, 3, run=self.run_lines(code=1)))
+
+    def test_budget(self):
+        self.assertEqual(codehost.ci_budget('org', run=self.run_lines('40')), 40.0)
+        self.assertIsNone(codehost.ci_budget('org', run=self.run_lines('')))
+
+
 if __name__ == '__main__':
     unittest.main()

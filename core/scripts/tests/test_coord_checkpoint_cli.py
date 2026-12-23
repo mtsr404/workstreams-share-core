@@ -184,6 +184,19 @@ class Cli(unittest.TestCase):
         self.assertEqual(item['images'], [{'path': self.image, 'caption': '帯の無い地図'}])
         self.assertEqual(self.run_cli('check', 'scale')[0], 0)
 
+    def test_check_shows_the_warnings_the_layer_picked(self):
+        """知らせるだけの注意は、レイヤーの値 child_warnings に並べた物だけを担当に見せ、通す"""
+        import coord_item_checks
+        import layers
+        real = layers.value
+        checks = [('wide_warnings', lambda item: ['注意 1']), ('other_warnings', lambda item: ['注意 2'])]
+        self.assertEqual(self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図'))[0], 0)
+        for names, shown in ((['wide_warnings'], True), (None, False)):
+            with mock.patch.object(coord_item_checks, 'registered', side_effect=lambda n: checks if n == 'ITEM_WARNINGS' else []), \
+                    mock.patch.object(layers, 'value', side_effect=lambda k, d=None: names if k == 'child_warnings' else real(k, d)):
+                code, out = self.run_cli('check', 'scale')
+            self.assertEqual((code, '注意 1' in out, '注意 2' in out), (0, shown, False), out)
+
     def test_reader_problems_are_recorded_not_blocking(self):
         """読み手 (Haiku) の指摘は、本人が比べの結果を見るまで止めずに注意で出し、窓口のフォルダに記録する"""
         self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図'))

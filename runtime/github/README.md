@@ -19,6 +19,8 @@
 | `pr_view` | `gh pr view <番号>` |
 | `pr_checks` | `gh pr checks <番号>` |
 | `run_list` | `gh run list` |
+| `ci_cost` | `gh api /organizations/<組織>/settings/billing/usage` (Actions の `netAmount` を日で足す。組織の管理者の権限が要る) |
+| `ci_budget` | `gh api /organizations/<組織>/settings/billing/budgets` (Actions の組織の上限) |
 | `run_view` | `gh run view <id>` |
 | `default_branch` | `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name` |
 

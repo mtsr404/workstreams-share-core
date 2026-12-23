@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from coord_common import (opens_without_login, next_morning, DASH, STATE, ANSWERS, LIVE, LOWERED, file_lock, load_config, notify_coordinator,  # noqa: E402
                           read_json, replace_owner_names, write_json_atomic, auto_relay_child, resolve_worktree)
 import coord_ask_gates  # noqa: E402
+import coord_ci_cost  # noqa: E402
 import coord_common  # noqa: E402
 import agent  # noqa: E402
 import layers  # noqa: E402
@@ -388,7 +389,8 @@ class Handler(SimpleHTTPRequestHandler):
                              # チケットの差し戻しの理由の並び (値 reject_presets)。無ければ差し戻しのボタンを出さない
                              'reject_presets': layers.value('reject_presets', []),
                              # 一覧が空のときの絵 (画像の URL)。無ければ線の汎用の形
-                             'empty_art': layers.value('empty_art', '')}
+                             'empty_art': layers.value('empty_art', ''),
+                             'ci_cost': coord_ci_cost.view()}
             return self._json(200, {**shown, 'page_version': int(os.path.getmtime(os.path.join(HERE, 'index.html')))})
         if self.path.startswith('/api/done'):
             # 済んだもの (閉じたチケットと答え)。一覧の「済んだもの」を開いたときだけ取る

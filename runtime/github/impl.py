@@ -140,6 +140,25 @@ def _api(path, jq, run, timeout=30, paginate=False):
     return [x for x in (r.stdout or '').splitlines() if x.strip()] if r.returncode == 0 else None
 
 
+def ci_cost(owner, year, month, run=None, timeout=30):
+    """組織の GitHub Actions の、その月の日ごとの額 (割引の後の netAmount。ドル)。読めなければ None"""
+    rows = _api(f'/organizations/{owner}/settings/billing/usage?year={year}&month={month}',
+                '"ok", (.usageItems[]? | select((.product | ascii_downcase) == "actions") | "\\(.date[:10]) \\(.netAmount)")', run or subprocess.run, timeout)
+    if not rows:  # 額の無い月も「ok」の 1 行は出る
+        return None
+    days = {}
+    for day, amount in (r.split() for r in rows[1:]):
+        days[day] = days.get(day, 0) + float(amount)
+    return days
+
+
+def ci_budget(owner, run=None, timeout=30):
+    """組織の GitHub Actions の月の上限 (ドル)。読めない・上限が無ければ None"""
+    rows = _api(f'/organizations/{owner}/settings/billing/budgets',
+                '.budgets[]? | select(.budget_product_sku == "actions" and .budget_scope == "organization") | .budget_amount', run or subprocess.run, timeout)
+    return float(rows[0]) if rows else None
+
+
 def _epoch(iso):
     try:
         return datetime.datetime.fromisoformat(str(iso).replace('Z', '+00:00')).timestamp()

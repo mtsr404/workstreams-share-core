@@ -205,6 +205,11 @@ class quiet:
         return False
 
 
+def is_quiet():
+    """記録を残さない囲み (quiet) の中か"""
+    return _quiet.get()
+
+
 def record(row):
     """記録に 1 行足す。書けなくても呼び手は止めない。quiet の中では残さない"""
     if _quiet.get():

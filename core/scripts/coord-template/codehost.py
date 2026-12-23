@@ -15,6 +15,7 @@ PR の機能は無いものとして扱う (問い合わせは None、URL は作
   コードホストの CLI・API の呼び方と、答えの欄の名前・値の読み替えはアダプターの中だけで持つ
 - branch_commits(path, branch, limit=, run=, timeout=) → worktree のリポジトリの、コードホストのブランチの最近のコミット (マージを除く) [{sha, day, subject}] か None
 - repo_of_remote(url) → 「持ち主/リポジトリ」か None、pr_url(repo, n) → PR の URL、PR_URL → PR の URL の正規表現
+- ci_cost(owner, year, month) → 組織 owner の、CI のその月の日ごとの額 {'YYYY-MM-DD': 割引の後の額} か None、ci_budget(owner) → 組織の CI の月の上限の額か None (coord_ci_cost が読む)
 - ready_gate(number, run=, sleep=, now=) → PR を ready にした後の CI の回が立っていれば (確認できなければも) None、立たなければ止める理由の文 (coord-ci-watch が監視の前に呼ぶ。draft のときの回を失敗と読まないため)
 - pr_command(command) → コマンドの文が PR を作る・下書きを外す・マージするものなら (動き, 番号か None)、ほかは None
 - TEXT_COMMAND → コードホストへ文を書くコマンドの正規表現、RUN_ID → ワークフローの回の番号の正規表現、PR_REF → 文の中の PR の番号の書き方、
@@ -105,6 +106,16 @@ def pr_url_pattern():
     """PR の URL の正規表現。アダプターが無ければ None"""
     h = _host()
     return getattr(h, 'PR_URL', None) if h else None
+
+
+def ci_cost(owner, year, month, run=subprocess.run, timeout=30):
+    """組織 owner の、CI のその月の日ごとの額 {'YYYY-MM-DD': 額}。読めなければ None"""
+    return _ask('ci_cost', owner, year, month, run=run, timeout=timeout)
+
+
+def ci_budget(owner, run=subprocess.run, timeout=30):
+    """組織 owner の CI の月の上限の額。読めない・上限が無ければ None"""
+    return _ask('ci_budget', owner, run=run, timeout=timeout)
 
 
 def ready_gate(number, **kw):

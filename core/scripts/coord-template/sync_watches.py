@@ -84,8 +84,8 @@ def flush_outbox(live=None, send=None):
                                                        capture_output=True, text=True, timeout=180).returncode)
     sent = []
     for child in coord_common.outbox_children():
-        if (live.get(child) or {}).get('gone'):
-            continue  # セッションの無い担当へは送れない。窓口へは notify_gone_children が通知する
+        if any((live.get(child) or {}).get(k) for k in ('gone', 'missing_since')):
+            continue  # 一覧に載っていない担当へは送れない (送ると送信キューに同じ文が増える)。載れば次の回に送る。無くなったままなら notify_gone_children が窓口へ通知する
         if (live.get(child) or {}).get('working'):
             # 作業を続けたまま窓口へ送り続ける担当は、手が空かず送信キューが出ない (届かないまま、移した仕事を重ねて作ってしまう)。送信キューが 10 分を過ぎたら、担当の最新の送りへの返事 (作業中でも届く) として渡す
             if reply_outbox_while_busy(child):

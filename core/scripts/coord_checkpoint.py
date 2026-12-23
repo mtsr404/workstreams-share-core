@@ -188,6 +188,18 @@ def fill_plan(common, path, data):
             print(n, file=sys.stderr)
 
 
+def shown_warnings(item):
+    """知らせるだけの注意の中から、担当にも見せるもの (名前はレイヤーの値 child_warnings)。注意は一覧に出すときに窓口の側で流れ、通ったときの出力は
+    担当へ返らないので、書いた担当が直せなかった。全部を見せると当たらない物も混ざるので、選んだ物だけにする"""
+    try:
+        import coord_item_checks  # noqa: E402  窓口のフォルダにある同じ版
+        import layers  # noqa: E402
+    except ImportError:
+        return []
+    names = layers.value('child_warnings') or []
+    return coord_item_checks.item_warnings(item, only=names) if names else []
+
+
 def cmd_check(a, common, dash, root):
     path = points_path(root, a.name)
     data = read_file(path)
@@ -199,6 +211,7 @@ def cmd_check(a, common, dash, root):
         if errors and hasattr(common, 'split_gate'):
             # 止めるものと注意だけのものは、窓口と同じ split_gate (チェックの名前) で分ける
             errors, warn = common.split_gate(errors)
+        warn = list(warn) + shown_warnings({'child': a.child_key, **(data.get('item') or {})})
         if warn:
             print('注意 (止めない。直せるなら直す):\n  ' + '\n  '.join(warn), file=sys.stderr)
     errors = list(errors) + child_side_errors(data.get('item') or {})

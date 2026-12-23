@@ -4,6 +4,7 @@ import json, os, re, shutil, subprocess, sys, time
 import agent
 if __name__ == '__main__':  # sync_notices・sync_watches が import sync_live で、動いているこのモジュールを読むように
     sys.modules.setdefault('sync_live', sys.modules['__main__'])
+import coord_ci_cost
 import coord_movers
 import coord_stats
 import layers
@@ -94,8 +95,19 @@ def gather(calls, deadline_s=SNAPSHOT_DEADLINE_S):
     return out
 
 
-def snapshot(deadline_s=SNAPSHOT_DEADLINE_S, previous=None):
+def missing_marks(missing, before, last_at_ms, now_s):
+    """セッションが実行環境の一覧に載っていない担当の状態に足す欄。載っていれば {}。
+    実行環境が起動し直した直後は、一覧に一部の担当しか載らない。その間も会話は動いているので、載っていないだけで「無い」とは書かない。
+    載らなくなってから (missing_since) と、会話の最後の動きからの、どちらも GONE_CONFIRM_S たったときだけ gone にする"""
+    if not missing:
+        return {}
+    since = (before or {}).get('missing_since') or now_s
+    return {'missing_since': since, **({'gone': True} if now_s - max(since, (last_at_ms or 0) / 1000) >= GONE_CONFIRM_S else {})}
+
+
+def snapshot(deadline_s=SNAPSHOT_DEADLINE_S, previous=None, now_s=None):
     live, raw_direct = {}, {}
+    now_s = time.time() if now_s is None else now_s
     children = load_config()['children']
     # 監視が送った要約のコマンドは、本人の書き込みに数えない
     compact_seen = read_json(os.path.join(DASH, coord_compact.COMPACT_STATE), {})
@@ -112,7 +124,7 @@ def snapshot(deadline_s=SNAPSHOT_DEADLINE_S, previous=None):
             continue  # 本人の直接の書き込みは、読めた回にだけ見る (空を入れると既読の記録が崩れる)
         if kind == 'error':
             e = p
-            live[name] = {'error': str(e)[:200], **({'gone': True} if coord_common.session_gone(sid, set(states)) else {})}; continue
+            live[name] = {'error': str(e)[:200], **missing_marks(coord_common.session_gone(sid, set(states)), prev.get(name), None, now_s)}; continue
         pending, pending_item, last_text, last_at, direct, direct_at = [], None, '', None, '', None
         for q in p.get('questions') or []:  # 担当の画面に出て答えを待っている選択肢のウィンドウ (いちばん新しいもの)
             pending, pending_item = list(q.get('headers') or []), q.get('id')
@@ -134,9 +146,8 @@ def snapshot(deadline_s=SNAPSHOT_DEADLINE_S, previous=None):
         if reports:
             live[name]['last_report'] = {'at': reports[-1].get('at'), 'text': replace_owner_names(str(reports[-1].get('text'))[:300])}
         st = states.get(coord_common.session_key(sid)) or {}
-        if coord_common.session_gone(sid, set(states)):
-            # worktree かセッションを閉じたのに登録に残っている担当 (送っても届かない)
-            live[name]['gone'] = True
+        # worktree かセッションを閉じたのに登録に残っている担当は gone (送っても届かない)
+        live[name].update(missing_marks(coord_common.session_gone(sid, set(states)), prev.get(name), last_at, now_s))
         if st.get('state') == 'blocked':
             # 操作の許可の確認か担当の画面の選択肢で止まっている (どちらで止まるかはエージェントと実行環境の設定による)。止まっている間、窓口からの連絡は届かない
             live[name]['blocked'] = {'since': time.strftime('%m-%d %H:%M', time.localtime(st['since_ms'] / 1000)) if st.get('since_ms') else None,
@@ -234,26 +245,18 @@ def flush_direct(now_s, send=None):
 
 
 GONE_NOTIFIED = os.path.join(DASH, 'gone-notified.json')
-GONE_SEEN = os.path.join(DASH, 'gone-seen.json')
-# 消えたのを初めて見てから、これだけたってもう一度見ても無い担当だけを通知する。
-# 実行環境が起動し直した直後は、セッションが戻るまで全部の担当が無いように見え、開いている担当を全員「無い」と通知していた
-GONE_CONFIRM_S = 300
+GONE_CONFIRM_S = 300  # 一覧に載らないまま会話も動かずにこれだけたったら、セッションが無いと数える (missing_marks)
 
 
-def notify_gone_children(data, notify=None, now_s=None):
+def notify_gone_children(data, notify=None):
     """登録に残っているのにセッションがどこにも開いていない担当を、窓口へ 1 回通知する (開き直したら次に消えたときにまた通知する)。
-    通知しないと、閉じた担当へ送り続けてどれも届かない。初めて無いと見てから GONE_CONFIRM_S たっても無いときだけ通知する"""
+    通知しないと、閉じた担当へ送り続けてどれも届かない。起動し直しの間だけ載っていない担当は、gone にならない (missing_marks)"""
     notify = notify or notify_coordinator
-    now_s = time.time() if now_s is None else now_s
     notified = read_json(GONE_NOTIFIED, {})
     gone = sorted(n for n, l in data['children'].items() if l.get('gone'))
-    seen = read_json(GONE_SEEN, {})
-    seen_now = {n: seen.get(n, now_s) for n in gone}
-    if seen_now != seen:
-        write_json_atomic(GONE_SEEN, seen_now)
     told = []
     for name in gone:
-        if name in notified or now_s - float(seen_now[name]) < GONE_CONFIRM_S:
+        if name in notified:
             continue
         held = len(coord_common.peek_outbox(name))
         role = '監査役' if name == (load_config() or {}).get('auditor') else '担当'
@@ -877,6 +880,10 @@ if __name__ == '__main__':
             refresh_stats()
         except Exception as e:
             print('stats error', e, flush=True)
+        try:
+            coord_ci_cost.refresh_due()
+        except Exception as e:  # noqa: BLE001
+            print('ci cost error', e, flush=True)
         try:
             flush_coord_digest(time.time())
             flush_steward_digest(time.time())

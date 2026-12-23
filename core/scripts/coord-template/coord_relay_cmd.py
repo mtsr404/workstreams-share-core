@@ -49,7 +49,8 @@ def hold_if_gone(cfg, child, sid, raw):
         return False
     coord_common.hold_for_busy_child(child, raw, {}, force=True)
     coord_events.add('coord_send_gone', child=child, body=str(raw)[:500])
-    print(f'{child} のセッションがどこにも開いていない (worktree かセッションを閉じた)。送らずに送信キュー (dashboard/child-outbox/{child}.jsonl) に足した。\n'
+    print(f'{child} のセッションが {runtime.name()} の一覧に載っていない (起動し直しの直後か、worktree かセッションを閉じた)。送らずに送信キュー (dashboard/child-outbox/{child}.jsonl) に足した。\n'
+          f'  起動し直しの直後なら、一覧に戻った次の回に監視が届けるので、することは無い。\n'
           f'  閉じた担当なら `coord.py child archive {child}` で登録から外し、送信キューの文を引き継ぐ担当へ送る。作り直すなら config.json のセッションを新しいものに替える (替えると監視が送信キューを届ける)')
     return True
 

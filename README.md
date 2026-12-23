@@ -182,12 +182,13 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 - チェックの強さ: `check_levels` (`{検査の名前: "block" か "warn" か "off"}`。一覧のチケットのチェックごとに、止める・注意だけ・出さないを選ぶ。チェックの名前は関数の名前。秘密の値のチェック `secret_errors` は替えられない)・`commit_permit_answers` (どの答えならコミット・push を許せるか。止める文に出す。既定「PR・配布」)
 - 一覧のチケットの欄: `folded_item_fields` (チケットのカードで畳んで出す、行の並びの欄 `[{field, title, short}]`。`short` の語の後ろの 16 進の頭 6 字を見出しに添える。無ければ出さない)
 - 一覧のチケットの差し戻し: `reject_presets` (チケットのカードの差し戻しのボタンを押すと出る、理由の行の並び。持ち主の言い方で書き、先頭を目立たせる。理由を押すと「差し戻し: <理由>」をコメントとして送る。無ければ差し戻しのボタンを出さない)。`reject_guides` (`{理由: 文}`。その理由で差し戻したコメントを担当へ渡すとき、文の後ろに読み方として添える。無ければ添えない)
+- CI の費用: `ci_cost` (`{owner, name, label, rate, unit, round, show_rate}`。組織 `owner` の CI の費用を、ダッシュボードの上のバーに小さく出す。`name` は説明に書く名前、`label` はバーに出す短い名前、`rate` は 1 ドルの換算、`unit` は額の後ろの単位、`round` は丸めの単位、`show_rate` は換算を説明に書くか。無ければ出さない。`coord_ci_cost`)
 - 一覧が空のときの絵: `empty_art` (画像の URL。`http(s):`・`data:image/`・`/` で始まるもの。無ければ線の汎用の形 (丸の中のチェック))
 - チケットの平文の塊の線: `item_block_max_chars` (担当がチケットを出す前に止める、本文・確認したこと・灰色の欄で、太字の頭・空行・箇条書きで区切られない塊の字数の上限。既定 200)
 - 灰色の字の欄の線: `gray_text_limits` (`{how_chars, how_sentences, option_chars, option_sentences}`。how と選択肢の説明が超えると一覧に出す前に止める線。既定は `coord_item_checks.GRAY_TEXT_LIMITS` の 60 字・1 文・60 字・2 文)・`how_old_tail_heads` (以前のスクリプトが how の末尾に書き足した段階の見出しの並び。その見出しから後ろは線に数えない)
 - 本人の言葉の引用の見分け: `owner_quote_allow` (`coord_owner_quotes` が引用と見なさない決まった言い回しの正規表現の並び。`coord-decision mark --in` の行の見分けに使う)
 - 使用量: `account_daily_limit_pct` (1 日で 1 アカウントが使ってよい割合。無ければ鳴らさない)
-- チェックの順と注: `check_order` (`{登録の一覧の名前: [検査の名前, ...]}`。コアとレイヤーのチェックを流す順。`coord_item_checks.check_order`)・`<関数の名前>_note` (チェックと通知の文の決まった所に足す注。`layers.note`。例 `minutes_unread_notification_note`・`done_pr_gate_note`・`approvals_find_caller_note`・PC の空きが無くなったときの通知の `host_alerts_disk_full_note`)・`ask_ui_words`・`stop_words` (`[[一般の言い方, そのレイヤーの言い方], ...]`。エージェントのフックの止める文を、そのレイヤーの言い方に置き換える。フックの `_hook.reword`)
+- チェックの順と注: `child_warnings` (知らせるだけの注意 (`ITEM_WARNINGS`) の中から、担当の `coord-checkpoint check`・`ask` にも見せる物の名前の一覧。無ければ見せない)・`check_order` (`{登録の一覧の名前: [検査の名前, ...]}`。コアとレイヤーのチェックを流す順。`coord_item_checks.check_order`)・`<関数の名前>_note` (チェックと通知の文の決まった所に足す注。`layers.note`。例 `minutes_unread_notification_note`・`done_pr_gate_note`・`approvals_find_caller_note`・PC の空きが無くなったときの通知の `host_alerts_disk_full_note`)・`ask_ui_words`・`stop_words` (`[[一般の言い方, そのレイヤーの言い方], ...]`。エージェントのフックの止める文を、そのレイヤーの言い方に置き換える。フックの `_hook.reword`)
 - フォルダ (個人のレイヤーから読む): `tools` (使うプログラムの場所)・`registry_dir` (窓口の登録簿のフォルダ)・`pc_state_dir` (窓口どうしで共有する PC 全体の記録の保存先)・`skill_dir` (スキルのフォルダ)・`branch_prefix` (担当のブランチの頭)・`tool_roots` (持ち主のスキル・フックのフォルダ)
 - 見た目の比較の基準のフォルダ: どの種類のレイヤーも `visual-baseline/` (`<幅>.png`) を持てる。後ろの種類 (personal・project・agent…) から順に探し、どこにも無い幅はコアの `scripts/visual-baseline/`。`coord_visual.py accept` はある中で最も後ろの種類のレイヤーへ書く
 

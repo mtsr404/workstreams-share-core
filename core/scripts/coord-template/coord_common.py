@@ -3239,6 +3239,8 @@ def facts_for_text(text, state, answers, live_children, children=(), pr=None, li
             lines.append(f'{name}: 状態が取れていない')
         elif lc.get('gone'):
             lines.append(f"{name}: {runtime.word('session_gone')} (送っても届かない)")
+        elif lc.get('missing_since'):
+            lines.append(f"{name}: {runtime.name()} の一覧に載っていない (起動し直しの直後のことがある。終わったとは限らない)、最後の動き {lc.get('last_at') or '-'}")
         else:
             lines.append(f"{name}: {'作業中' if lc.get('working') else '手が空いている'}、最後の動き {lc.get('last_at') or '-'}")
     return lines

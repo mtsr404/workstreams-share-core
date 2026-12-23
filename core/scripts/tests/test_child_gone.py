@@ -83,7 +83,7 @@ class WatcherTellsOnce(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        for mod, name, value in ((sync_live, 'GONE_NOTIFIED', os.path.join(tmp.name, 'gone.json')), (sync_live, 'GONE_SEEN', os.path.join(tmp.name, 'gone-seen.json')),
+        for mod, name, value in ((sync_live, 'GONE_NOTIFIED', os.path.join(tmp.name, 'gone.json')), 
                                  (cc, 'DASH', tmp.name)):
             p = mock.patch.object(mod, name, value)
             p.start()
@@ -97,47 +97,69 @@ class WatcherTellsOnce(unittest.TestCase):
         notify = lambda subject, body: told.append((subject, body))  # noqa: E731
         cc.hold_for_busy_child('child-z', '棚の数えの続き', {}, force=True)
         data = {'children': {'child-p': {'working': False}, 'child-z': {'gone': True}}}
-        wait = sync_live.GONE_CONFIRM_S
-        self.assertEqual(sync_live.notify_gone_children(data, notify, now_s=T0), [])  # 初めて無いと見ただけでは言わない
-        self.assertEqual(sync_live.notify_gone_children(data, notify, now_s=T0 + wait), ['child-z'])
-        self.assertEqual(sync_live.notify_gone_children(data, notify, now_s=T0 + wait + 60), [])  # 2 回目は言わない
+        self.assertEqual(sync_live.notify_gone_children(data, notify), ['child-z'])
+        self.assertEqual(sync_live.notify_gone_children(data, notify), [])  # 2 回目は言わない
         self.assertEqual(len(told), 1)
         self.assertIn('監査役 child-z', told[0][1])
         self.assertIn('送信キューに 1 通', told[0][1])
-        sync_live.notify_gone_children({'children': {'child-z': {}}}, notify, now_s=T0 + wait + 120)  # 開き直した
-        sync_live.notify_gone_children(data, notify, now_s=T0 + wait + 180)  # また閉じた
-        sync_live.notify_gone_children(data, notify, now_s=T0 + 2 * wait + 180)
+        sync_live.notify_gone_children({'children': {'child-z': {}}}, notify)  # 開き直した
+        sync_live.notify_gone_children(data, notify)  # また閉じた
         self.assertEqual(len(told), 2)
 
-    def test_everyone_gone_for_a_moment_after_restart_is_not_told(self):
-        """実行環境が起動し直した直後は全員のセッションが無いように見える。もう一度見て戻っていれば通知しない"""
-        told = []
-        notify = lambda subject, body: told.append(subject)  # noqa: E731
-        everyone_gone = {'children': {'child-p': {'gone': True}, 'child-z': {'gone': True}}}
-        back = {'children': {'child-p': {}, 'child-z': {}}}
-        sync_live.notify_gone_children(everyone_gone, notify, now_s=T0)
-        sync_live.notify_gone_children(everyone_gone, notify, now_s=T0 + 60)
-        sync_live.notify_gone_children(back, notify, now_s=T0 + 120)
-        sync_live.notify_gone_children(everyone_gone, notify, now_s=T0 + sync_live.GONE_CONFIRM_S + 10)  # 消えた時刻は数え直す
-        self.assertEqual(told, [])
+    def test_not_told_while_only_missing_from_the_list(self):
+        self.assertEqual(sync_live.notify_gone_children({'children': {'child-z': {'missing_since': T0}}}, lambda *a: self.fail('通知した')), [])
 
     def test_outbox_is_not_flushed_to_gone_child(self):
         cc.hold_for_busy_child('child-z', '棚の数えの続き', {}, force=True)
         sent = []
         with mock.patch.object(cc, 'reset_queued_for_idle'):
-            sync_live.flush_outbox({'child-z': {'gone': True}}, send=lambda c, t: sent.append(c) or 0)
-        self.assertEqual(sent, [])
-        self.assertEqual(len(cc.peek_outbox('child-z')), 1)
+            for state in ({'gone': True}, {'missing_since': T0}):
+                sync_live.flush_outbox({'child-z': state}, send=lambda c, t: sent.append(c) or 0)
+            self.assertEqual(sent, [])
+            self.assertEqual(len(cc.peek_outbox('child-z')), 1)
+            sync_live.flush_outbox({'child-z': {}}, send=lambda c, t: sent.append(c) or 0)
+        self.assertEqual(sent, ['child-z'], '一覧に戻れば届ける')
 
-    def test_snapshot_marks_gone(self):
-        states = {cc.session_key(CFG['children']['child-p']): {'state': 'done'}}
+    def look(self, now_s, before=None, listed=('child-p',), last_at_ms=None, tail=None):
+        states = {cc.session_key(CFG['children'][n]): {'state': 'done'} for n in listed}
+        messages = [{'role': 'assistant', 'text': '数えている', 'at_ms': last_at_ms}] if last_at_ms else []
         with mock.patch.object(sync_live, 'agent_states', return_value=states), \
-                mock.patch.object(sync_live, 'tail', return_value={'items': [], 'working': False}), \
+                mock.patch.object(sync_live, 'tail', tail or (lambda sid: {'messages': messages, 'working': False})), \
                 mock.patch.object(sync_live, 'read_reports', return_value=[]), \
                 mock.patch.object(sync_live, 'container_usage', return_value={}):
-            data, _ = sync_live.snapshot()
-        self.assertTrue(data['children']['child-z'].get('gone'))
-        self.assertFalse(data['children']['child-p'].get('gone'))
+            return sync_live.snapshot(previous=before or {}, now_s=now_s)[0]
+
+    def test_gone_only_after_the_wait(self):
+        """起動し直した直後の一覧には一部の担当しか載らない。載っていないだけでは「無い」と書かず、載らないまま動きも無ければ書く"""
+        first = self.look(T0)
+        self.assertEqual(first['children']['child-z'].get('missing_since'), T0)
+        self.assertNotIn('gone', first['children']['child-z'])
+        self.assertNotIn('missing_since', first['children']['child-p'])
+        soon = self.look(T0 + 299, first)
+        self.assertNotIn('gone', soon['children']['child-z'])
+        self.assertTrue(self.look(T0 + 300, soon)['children']['child-z'].get('gone'))
+        back = self.look(T0 + 300, soon, listed=('child-p', 'child-z'))
+        self.assertNotIn('missing_since', back['children']['child-z'])
+        self.assertNotIn('gone', self.look(T0 + 310, back)['children']['child-z'], '消えた時刻は数え直す')
+
+    def test_moving_conversation_is_not_gone(self):
+        before = {'children': {'child-z': {'missing_since': T0}}}
+        self.assertNotIn('gone', self.look(T0 + 900, before, last_at_ms=(T0 + 700) * 1000)['children']['child-z'])
+        self.assertTrue(self.look(T0 + 1000, before, last_at_ms=(T0 + 700) * 1000)['children']['child-z'].get('gone'))
+
+    def test_unreadable_conversation_or_list(self):
+        def fail(sid):
+            raise RuntimeError('読めない')
+        first = self.look(T0, tail=fail)['children']['child-z']
+        self.assertEqual((first.get('missing_since'), first.get('gone')), (T0, None))
+        self.assertTrue(self.look(T0 + 300, {'children': {'child-z': first}}, tail=fail)['children']['child-z'].get('gone'))
+        self.assertNotIn('missing_since', self.look(T0 + 300, {'children': {'child-z': first}}, listed=())['children']['child-z'], '空の一覧では判断しない')
+
+    def test_the_added_record_does_not_say_gone_while_missing(self):
+        [line] = cc.facts_for_text('', {}, [], {'child-z': {'missing_since': T0, 'last_at': '03:11'}}, children=('child-z',))
+        self.assertIn('終わったとは限らない', line)
+        self.assertIn('最後の動き 03:11', line)
+        self.assertNotIn('届かない', line)
 
 
 if __name__ == '__main__':
