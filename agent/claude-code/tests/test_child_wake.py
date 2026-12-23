@@ -147,6 +147,27 @@ class Wake(unittest.TestCase):
         self.assertEqual(got, [('child-a', '会話記録 0000abcd', 120)])
         self.assertEqual(coord_wake.parallel_sessions('child-a', lambda c: [self.path, other], T0)[0][2], T0 - 7200)
 
+    def test_compact_after_the_stop_does_not_hide_the_last_message(self):
+        # 本物の記録の形: 手の空いた担当に /compact を送ると、要約・注意書き・コマンド・出力の行が type user で続く
+        def line(t, text, **more):
+            return {'type': 'user', 'timestamp': utc(t), 'message': {'content': text}, **more}
+        compact = [line(T0 + 900, 'This session is being continued from a previous conversation', isCompactSummary=True),
+                   line(T0 + 860, '<local-command-caveat>x</local-command-caveat>', isMeta=True),
+                   line(T0 + 860, '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>'),
+                   line(T0 + 901, '<local-command-stdout>Compacted\n2 行目</local-command-stdout>')]
+        self.state['children'][0]['wait_until'] = time.strftime('%Y-%m-%d %H:%M', time.localtime(T0 + 3600)) + ' 朝の確認'
+        self.write(say(T0, '朝まで待ちます。'), *compact)
+        tail = coord_wake.transcript_tail(self.path)
+        self.assertEqual((tail['role'], tail['at']), ('assistant', T0))
+        self.assertEqual(self.due(T0 + 3000), ([], []))
+        self.assertEqual([c for c, _ in self.due(T0 + 3660)[0]], ['child-a'])
+        # 要約の後に届いた連絡・エージェントが応答するスキルのコマンド・出力の行に続けて書いた文は、発言に数える
+        for text in ('窓口からです。色を替える', '<command-message>draw</command-message>\n<command-name>/draw</command-name>',
+                     '<local-command-stdout>x</local-command-stdout>\n色を替えて'):
+            self.write(say(T0, '朝まで待ちます。'), *compact, hear(T0 + 1000, text))
+            self.assertEqual(coord_wake.transcript_tail(self.path)['role'], 'user', text)
+
+
 class ScheduledWake(unittest.TestCase):
     """自分を再開させる予約 (ScheduleWakeup) を入れてから止まった担当は、待つ相手のある担当と見る"""
 

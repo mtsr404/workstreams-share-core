@@ -194,7 +194,7 @@ def compact_command():
 
 
 def context_size(path):
-    """記録 path の最後の本体の応答が読んだ文脈の大きさ (トークンの数)。読めない・アダプターが無ければ 0"""
+    """記録 path の最後の本体の応答が読んだ文脈の大きさ (トークンの数)。会話を要約にした後にまだ応答が無い・読めない・アダプターが無ければ 0"""
     fn = _fn('context_size')
     return (fn(path) if fn else 0) or 0
 
@@ -282,7 +282,7 @@ def transcript_row(line):
       id: 行の id か None
       at: 時刻 (epoch 秒、UTC)。読めなければ 0
       role: 'user' (エージェントへ届いた文・ツールの結果)・'assistant' (エージェントの応答)・None (会話でない行。時刻と finished だけを持つ)
-      side: 下位のエージェントの行か / meta: エージェントが自分で入れた付帯の行か / summary: 会話を縮めた要約の行か
+      side: 下位のエージェントの行か / meta: エージェントが自分で入れた付帯の行か (エージェントが応答しないコマンドとその出力の行も) / summary: 会話を縮めた要約の行か
       blocks: 内容を順に。{'type': 'text', 'text'}・
               {'type': 'call', 'id', 'name': ツールの名前, 'input': 入力の dict, 'command': 入力のコマンドの文 (無ければ ''), 'self_wake': 自分を後で再開させる予約か}・
               {'type': 'result', 'call_id': 呼び出しの id, 'content': 結果の文, 'background': 呼び出しが裏に回ったと告げる結果か}・

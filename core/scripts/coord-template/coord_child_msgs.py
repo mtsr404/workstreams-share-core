@@ -250,7 +250,7 @@ def tail_of_file(path, tail_bytes=400 * 1024):
         lines = f.read().decode('utf-8', 'replace').splitlines()
     for line in reversed(lines):
         row = agent.transcript_row(line)
-        if not row or row['side'] or row['meta'] or row['role'] is None:
+        if not row or row['side'] or row['meta'] or row.get('summary') or row['role'] is None:
             continue
         at = row['at'] or os.path.getmtime(path)
         if row['role'] == 'assistant':

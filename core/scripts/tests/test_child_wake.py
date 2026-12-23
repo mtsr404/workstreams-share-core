@@ -141,6 +141,18 @@ class Wake(FakePorts):
         self.assertIn(f'カードに書いた待つ時刻 {at} になった (機械の負荷が下がるのを待つ)', wake[0][1])
         self.assertEqual(self.due(T0 + 3600 + 120)[0], [])  # 同じ時刻では 2 度起こさない (後はいつもの判定と間隔で見る)
 
+    def test_card_wait_until_wakes_a_child_whose_conversation_was_summarized(self):
+        """止まった後に会話が要約になっても、要約の行を最後の発言に数えず、カードの時刻で起こす"""
+        at = time.strftime('%Y-%m-%d %H:%M', time.localtime(T0 + 3600))
+        self.state['children'][0]['wait_until'] = f'{at} 朝の確認'
+        summary = {**hear(T0 + 1200, 'これまでの要約\n窓口からです。作業はここでやめる'), 'summary': True}
+        self.write(hear(T0 - 60, '窓口からです。朝に確認する'), say(T0, '朝まで待ちます。'), summary)
+        tail = coord_wake.transcript_tail(self.path)
+        self.assertEqual((tail['role'], tail['at'], tail['heard'], tail['text']), ('assistant', T0, T0 - 60, '朝まで待ちます。'))
+        self.assertEqual(coord_common.tail_of_file(self.path)[0], 'assistant')
+        self.assertEqual(self.due(T0 + 3000), ([], []))
+        self.assertEqual([c for c, _ in self.due(T0 + 3600 + 60)[0]], ['child-b'])
+
     def test_card_wait_until_does_not_wake_a_child_that_moved_after_the_time_or_is_held(self):
         at = time.strftime('%Y-%m-%d %H:%M', time.localtime(T0 + 3600))
         self.state['children'][0]['wait_until'] = f'{at} 朝の確認'

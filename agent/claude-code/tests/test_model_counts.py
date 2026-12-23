@@ -74,6 +74,12 @@ class ContextAndSessions(unittest.TestCase):
                 f.write(usage_row(10) + usage_row(250_000) + usage_row(900_000, side=True) + json.dumps({'type': 'user', 'message': {}}) + '\n')
             self.assertEqual(agent.context_size(path), 250_015)
             self.assertEqual(agent.context_size(os.path.join(d, 'missing.jsonl')), 0)
+            with open(path, 'a') as f:
+                f.write(json.dumps({'type': 'user', 'isCompactSummary': True, 'message': {'content': 'x'}}) + '\n')
+            self.assertEqual(agent.context_size(path), 0)  # 要約の後にまだ応答が無い
+            with open(path, 'a') as f:
+                f.write(usage_row(30_000))
+            self.assertEqual(agent.context_size(path), 30_015)
 
     def test_session_transcripts_pick_the_session_in_the_shared_place(self):
         with tempfile.TemporaryDirectory() as root:

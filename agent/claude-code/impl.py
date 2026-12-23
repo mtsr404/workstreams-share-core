@@ -560,6 +560,10 @@ TOOL_USE_ID = re.compile(r'<tool-use-id>([^<]+)</tool-use-id>')
 # ローカルのコマンドの注意書き・スキルの読み込み・続けての依頼・システムの通知。フックの差し戻しはここでは外さない (CHAT_PREFIXES と違う所。前の版と同じ)
 NOT_OWNER_PREFIXES = (_TAG, _INTERRUPTED, _CAVEAT, _CONTINUED, 'Base directory for this skill', 'Continue the conversation', '[SYSTEM NOTIFICATION')
 
+# /compact・/model のように Claude Code だけが処理するコマンドと、その出力の行。type は user で isMeta が付かないが、発言ではない。
+# スキルのコマンドは <command-message> から始まり、エージェントが応答するので含めない
+LOCAL_COMMAND = re.compile(r'\s*(?:<command-name>.*</command-args>|<local-command-(stdout|stderr|caveat)>.*</local-command-\1>)\s*', re.S)
+
 
 def _row_time(timestamp):
     try:
@@ -599,8 +603,9 @@ def transcript_row(line):
             blocks = [_block(b) for b in content if isinstance(b, dict)]
         else:
             blocks = [{'type': 'text', 'text': content if isinstance(content, str) else ''}]
+    local_command = role == 'user' and bool(blocks) and all(b['type'] == 'text' and LOCAL_COMMAND.fullmatch(b['text']) for b in blocks)
     return {'id': row.get('uuid'), 'at': _row_time(row.get('timestamp')) if row.get('timestamp') else 0, 'role': role,
-            'side': bool(row.get('isSidechain')), 'meta': bool(row.get('isMeta')), 'summary': bool(row.get('isCompactSummary')),
+            'side': bool(row.get('isSidechain')), 'meta': bool(row.get('isMeta')) or local_command, 'summary': bool(row.get('isCompactSummary')),
             'blocks': blocks, 'finished': finished, 'queued': _queued_text(row.get('attachment'))}
 
 
@@ -792,7 +797,8 @@ _CONTEXT_TAIL_BYTES = 8 * 1024 * 1024
 
 
 def context_size(path, tail_bytes=_CONTEXT_TAIL_BYTES):
-    """会話の記録の最後の本体の応答の文脈の大きさ (入力 + コピーの読み + コピーの書き)。読めなければ 0"""
+    """会話の記録の最後の本体の応答の文脈の大きさ (入力 + コピーの読み + コピーの書き)。読めなければ 0。
+    会話を要約にした後にまだ応答が無ければ 0 (要約の前の大きさを返すと、小さくなった会話にもう一度要約を送る)"""
     try:
         with open(path, 'rb') as f:
             f.seek(max(0, os.path.getsize(path) - tail_bytes))
@@ -800,12 +806,14 @@ def context_size(path, tail_bytes=_CONTEXT_TAIL_BYTES):
     except (OSError, TypeError):
         return 0
     for line in reversed(lines):
-        if '"usage"' not in line:
+        if '"usage"' not in line and '"isCompactSummary"' not in line:
             continue
         try:
             row = json.loads(line)
         except ValueError:
             continue
+        if row.get('isCompactSummary') and not row.get('isSidechain'):
+            return 0
         if row.get('type') != 'assistant' or row.get('isSidechain'):
             continue
         u = (row.get('message') or {}).get('usage') or {}

@@ -240,7 +240,8 @@ def transcript_tail(path, tail_bytes=TAIL_BYTES):
         queued = row.get('queued') or ''  # 作業中に届いてツールの合間に入った文 (role は無い)。質問への返事かだけを見る
         if ask and not row['side'] and heard_mark.search(queued) and not coord_ack(queued) and answers_ask(queued, ask['id'], ask['command']):
             out['answered'] = row['at'] or out['asked']
-        if row['side'] or row['meta'] or row['role'] is None:
+        # 要約の行は発言に数えない。手の空いた担当の会話を要約にすると、これが最後の行になり、担当が話し終えたと読めずに起こされなくなる
+        if row['side'] or row['meta'] or row.get('summary') or row['role'] is None:
             continue
         role, at = row['role'], row['at']
         out['role'], out['at'] = role, at
