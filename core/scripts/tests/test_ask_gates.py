@@ -179,6 +179,7 @@ class Order(Base):
         for state, name in (({'ledger': ledger}, 'pr:11'), ({'ledger': ledger, 'questions': [{'id': 'a', 'pr': '11', 'approval': 'print'}]}, 'a')):
             g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {})
             g.write_json_atomic(g.STATE, state)
+            g.write_json_atomic(os.path.join(self.dir, g.ORDER), {})  # 前の回で入った 12 は済みになっている
             answers = [{'question_id': 'a', 'choices': ['刷る']}]
             g.set_order(['11', '12', '13'])
             self.assertEqual(self.turn(state, answers), [name])
@@ -280,20 +281,6 @@ class Order(Base):
         self.batch([row('11'), row('12'), row('13'), row('15')], merged=['11', '13'])
         self.assertEqual([s[1] for s in self.sent], ['順番が来た: #12', 'まとめて入れる組に入った: #15'])  # 外れた PR は、次の番で改めて組む
 
-    def test_pr_that_just_went_in_is_not_told_again(self):
-        """まとめの PR が閉じた直後、前に読んだコピーでは入っていない PR を、もう一度先頭にして通知していた"""
-        row = lambda pr: {'pr': pr, 'state': 'wait', 'sha': pr * 20}  # noqa: E731
-        rows = [row(p) for p in ('11', '12', '13', '14', '15')]
-        items = [{'id': f"i{r['pr']}", 'pr': r['pr'], 'approval': 'print', 'child': 'child-a'} for r in rows]
-        answers = [{'question_id': i['id'], 'choices': ['刷る'], 'at': '2015-04-13 06:00:00'} for i in items]
-        g.write_json_atomic(os.path.join(self.dir, g.ORDER), {'rows': rows})
-        sent = []
-        with FakeLayers(project={'layer.json': {'ordered_approvals': ['print'], 'merge_batch': {'command': './press.sh', 'max': 3}}}), \
-                mock.patch.object(g, 'merged', lambda pr: False), mock.patch.object(g, 'merged_now', lambda pr, dash: pr in ('11', '13')):
-            g.turns_come(lambda *a: sent.append(a) or True, self.fail, g.merged, {'questions': items}, answers, {'child-a'})
-        self.assertEqual([s[1] for s in sent], ['順番が来た: #12', 'まとめて入れる組に入った: #14', 'まとめて入れる組に入った: #15'])
-        self.assertIn(f"./press.sh 12:{'12' * 20} 14:{'14' * 20} 15:{'15' * 20}\n", sent[0][2])
-
     def test_a_running_batch_is_not_told_or_started_twice(self):
         """組が流れている間に順番の表を並べ直すと前の通知を忘れ、同じ組をもう一度通知していた"""
         import coord_common
@@ -367,6 +354,93 @@ class Order(Base):
             self.batch(rows)
             self.assertEqual([s[1] for s in self.sent], ['順番が来た: #11'])
             self.assertNotIn('press.sh', self.sent[0][2])
+
+    ROW = staticmethod(lambda pr, **kw: {'pr': pr, 'state': 'wait', 'sha': pr * 20, **kw})
+
+    def rows(self):
+        return {r['pr']: r for r in g.order_rows()}
+
+    def test_only_the_runner_is_given_the_batch(self):
+        """組を先頭の PR の担当に流させると、組が落ちて先頭が替わるたびに流す担当が替わり、同じ PR の組が 2 つできた"""
+        rows = [self.ROW('11'), self.ROW('12')]
+        with mock.patch.object(g, 'load_config', side_effect=AssertionError):
+            self.batch(rows, runner='child-b')
+        self.assertEqual([(s[0], s[1]) for s in self.sent], [('child-b', 'まとめて入れる組の順番が来た: #11'), ('child-a', 'まとめて入れる組に入った: #11')])
+        self.assertIn(f"./press.sh 11:{'11' * 20} 12:{'12' * 20}\n", self.sent[0][2])
+        self.assertNotIn('press.sh', self.sent[1][2])  # 先頭の PR の担当にも、コマンドは渡さない
+        self.assertIn('child-b がまとめて入れるので、自分では入れずに待つ', self.sent[1][2])
+        self.assertIn('続けて child-b が 1 本で入れる', self.sent[1][2])  # 先頭には、改めての通知は出ない
+        self.assertEqual((self.batch(rows, runner='child-b'), self.sent), ([], []))  # 1 回だけ
+        self.assertIsNone(g.turn_refusal('11', self.dir, lambda n: False))  # 組をやめたとき、先頭を 1 本で入れられる
+
+    def test_one_pr_still_goes_to_its_own_child_with_a_runner(self):
+        self.batch([self.ROW('11'), self.ROW('12', sha='')], runner='child-b')
+        self.assertEqual([(s[0], s[1]) for s in self.sent], [('child-a', '順番が来た: #11')])
+
+    def test_a_missing_runner_goes_to_the_coordinator(self):
+        """流す担当がいないとき、黙って先頭の PR の担当に流させない"""
+        self.batch([self.ROW('11'), self.ROW('12')], runner='gone')
+        self.assertEqual([s[1] for s in self.sent], ['まとめて入れる組に入った: #11', 'まとめて入れる組に入った: #12'])
+        self.assertEqual((len(self.told), 'gone' in self.told[0][1]), (1, True))
+
+    def test_a_row_marked_alone_is_not_put_in_a_batch(self):
+        """「1 本で入れる」を note に書いた PR が、組に入っていた"""
+        rows = [self.ROW('11'), self.ROW('12'), self.ROW('13')]
+        g.write_json_atomic(os.path.join(self.dir, g.ORDER), {'rows': rows})
+        g.set_order(pr='12', alone='単独の約束')
+        self.assertIn('2. #12 待ち [1 本で入れる: 単独の約束]', g.order_text(g.order_rows()))
+        self.batch(g.order_rows(), runner='child-b')
+        self.assertIn(f"./press.sh 11:{'11' * 20} 13:{'13' * 20}\n", self.sent[0][2])
+        g.set_order(pr='13', alone='後から')  # 組を決めた後に書いた
+        self.assertIn('1 本で入れることになった', g.turn_refusal(f"11:{'11' * 20} 13:{'13' * 20}", self.dir, lambda n: False))
+        g.set_order(pr='12', sha='ab' * 20)
+        self.assertEqual(g.alone_why(self.rows()['12']), '単独の約束')  # 窓口の理由は、コミットが変わっても残る
+        g.set_order(pr='12', alone='no')
+        self.assertEqual(g.alone_why(self.rows()['12']), '')
+
+    def test_prs_of_a_batch_that_fell_go_in_one_by_one(self):
+        """組が落ちた 11 秒後に、落ちた原因の PR をもう一度入れた組を通知していた"""
+        import coord_common
+        body = lambda *prs: '\n'.join(f'- #{p} ({p * 20})' for p in prs)  # noqa: E731
+        shut = [{'number': 90, 'head': 'press/1', 'state': 'closed', 'body': body('11', '12')}, {'number': 91, 'head': 'press/2', 'state': 'merged', 'body': body('13')},
+                {'number': 92, 'head': 'fix', 'state': 'closed', 'body': body('14')}]
+        rows = [self.ROW(p) for p in ('11', '12', '13', '14')]
+        with mock.patch.object(coord_common, 'pr_repo_num', side_effect=lambda ref: ('x/y', ref)), mock.patch.object(g.codehost, 'pr_view', return_value={'state': 'open'}), \
+                mock.patch.object(g.codehost, 'pr_checks', return_value=[]), \
+                mock.patch.object(g.codehost, 'pr_list', side_effect=lambda **kw: shut if kw['state'] == 'closed' else []):
+            self.batch(rows, branch='press/', runner='child-b')
+            self.assertEqual([(s[0], s[1]) for s in self.sent], [('child-a', '順番が来た: #11')])
+            self.assertEqual({p: g.alone_why(r) for p, r in self.rows().items()}, {'11': 'まとめた #90 が入らなかった', '12': 'まとめた #90 が入らなかった', '13': '', '14': ''})
+            again = lambda: (g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {}), self.batch(g.order_rows(), branch='press/', runner='child-b'))  # noqa: E731
+            g.set_order(pr='11', sha='ab' * 20)  # 直した新しいコミット
+            g.set_order(pr='12', alone='no')  # 窓口が、原因でないと分かって戻した
+            again()
+            self.assertIn(f"./press.sh 11:{'ab' * 20} 12:{'12' * 20} 13:{'13' * 20}\n", self.sent[0][2])
+
+    def test_a_pr_that_went_in_is_marked_done(self):
+        """まとめの PR で入った PR が、順番の表で待ちのまま残っていた"""
+        self.batch([self.ROW('11'), self.ROW('12'), self.ROW('13')], merged=['11'])
+        self.assertEqual({p: r['state'] for p, r in self.rows().items()}, {'11': 'done', '12': 'wait', '13': 'wait'})
+        self.assertEqual(self.rows()['11']['sha'], '11' * 20)  # 承認の記録は残す
+
+    def test_a_stale_copy_does_not_call_a_pr_that_went_in(self):
+        """読んだコピーが古く、4 分前に入った PR をもう一度組にして通知していた"""
+        rows, live = [self.ROW('11'), self.ROW('12'), self.ROW('13')], {'11', '12'}
+        now = mock.patch.object(g, 'merged_now', side_effect=lambda n, dash: n in live)
+        with now:
+            self.assertEqual((self.batch(rows), self.sent), ([], []))
+            self.assertEqual({p: r['state'] for p, r in self.rows().items()}, {'11': 'done', '12': 'done', '13': 'wait'})
+            self.batch(g.order_rows())
+        self.assertEqual([s[1] for s in self.sent], ['順番が来た: #13'])
+
+    def test_marking_done_does_not_bring_back_a_row_taken_out(self):
+        def went_in(n):
+            g.write_json_atomic(os.path.join(self.dir, g.ORDER), {'rows': [self.ROW('12', note='窓口が直した')]})  # 読んでいる間に、窓口が並べ替えた
+            return n == '11'
+        g.write_json_atomic(os.path.join(self.dir, g.ORDER), {'rows': [self.ROW('11'), self.ROW('12')]})
+        state = {'questions': [{'id': 'i11', 'pr': '11', 'approval': 'print', 'child': 'child-a'}]}
+        g.turns_come(lambda *a: True, lambda *a: True, went_in, state, [{'question_id': 'i11', 'choices': ['刷る']}], {'child-a'})
+        self.assertEqual([(r['pr'], r['note']) for r in g.order_rows()], [('12', '窓口が直した')])
 
     def test_the_command_takes_only_a_full_commit(self):
         run = lambda *a: subprocess.run([sys.executable, os.path.join(os.path.dirname(g.__file__), 'coord.py'), 'merge-order', *a], capture_output=True, text=True)  # noqa: E731

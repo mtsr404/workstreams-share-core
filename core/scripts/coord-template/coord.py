@@ -2245,6 +2245,7 @@ def main():
     x.add_argument('prs', nargs='*'); x.add_argument('--pr'); x.add_argument('--state', choices=('wait', 'ask', 'go', 'done')); x.add_argument('--note')
     x.add_argument('--sha', type=full_sha, help='--pr のとき: 本人が承認したコミット (40 桁)。書いた PR だけを、まとめて入れる組に入れる')
     x.add_argument('--after', help='--pr のとき: 先に入れる PR。入るまで組に入れない')
+    x.add_argument('--alone', help='--pr のとき: 組に入れずに 1 本で入れる理由。no で組に戻す。入らずに閉じた組にいた PR には、監視が付ける (新しいコミットを --sha で書けば外れる)')
     x.add_argument('--json', action='store_true')
     x.set_defaults(fn=lambda a: __import__('coord_ask_gates').order_command(a))
     chk = sub.add_parser('check').add_subparsers(dest='sub', required=True)

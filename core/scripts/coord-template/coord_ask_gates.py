@@ -19,7 +19,7 @@ from coord_common import DASH, STATE, ANSWERS, file_lock, load_config, read_json
 
 RECENT_S = 24 * 3600
 SHOWN = 'ask-answers-shown.json'  # 担当に見せた答え {担当: [答えの id]}
-ORDER = 'merge-order.json'  # {"rows": [{"pr": "123", "state": "wait|ask|go|done", "note": …, "sha": 承認されたコミット, "after": 先に入れる PR}], "updated_at": …}。上から順
+ORDER = 'merge-order.json'  # {"rows": [{"pr": "123", "state": "wait|ask|go|done", "note": …, "sha": 承認されたコミット, "after": 先に入れる PR, "alone": 組に入れずに 1 本で入れる理由 {why, sha}}], "updated_at": …}。上から順
 TURN_TOLD = 'turn-told.json'  # 順番が来たと通知したもの {チケットの id か pr:<番号>: 時刻}。turn:<番号> は番が来た PR
 BATCH = 'merge-batch.json'  # 今まとめて入れてよい組 {prs: [{pr, sha}], at}。まとめるコマンドは、この組とコミットに合うときだけ通す
 STATES = ('wait', 'ask', 'go', 'done')  # ask は承認を取り直す PR。答えが出るまで後ろを止めない
@@ -179,7 +179,7 @@ def _on_list(state):
 
 def order_text(rows, pr=''):
     words = {'ask': '承認を取り直す', 'wait': '待ち', 'go': '出してよい', 'done': '済み'}
-    return '\n'.join(f"{i}. {pr_word(r.get('pr'))} {words.get(r.get('state') or 'wait', '待ち')}{' ' + str(r['note']) if r.get('note') else ''}"
+    return '\n'.join(f"{i}. {pr_word(r.get('pr'))} {words.get(r.get('state') or 'wait', '待ち')}{' [1 本で入れる: ' + alone_why(r) + ']' if alone_why(r) else ''}{' ' + str(r['note']) if r.get('note') else ''}"
                      f"{' ← このチケット' if pr and pr_number(r.get('pr')) == pr else ''}" for i, r in enumerate(rows, 1)) or '順番の表は空'
 
 
@@ -233,12 +233,36 @@ def turn_notice(pr, state, answers, children):
     return item['id'], child, f"チケット {item['id']} への本人の選択は「{picked}」。承認の答えなら、{word} を入れてよい。承認でなければ何もしない"
 
 
-def batch_running(pr):
-    """PR pr のリポジトリで、開いているまとめの PR (値 merge_batch の branch で始まるブランチ) に入っている PR の番号。branch が無い・読めなければ空"""
+def _batch_prs(pr, state):
+    """PR pr のリポジトリの、状態が state のまとめの PR (値 merge_batch の branch で始まるブランチ) の [(まとめの PR の番号, 入っている PR の番号, コミット)]。
+    state="closed" で引くと入った物も一緒に返るので、状態の欄で分ける。branch が無い・読めなければ空"""
     import coord_common
     branch, repo = (layers.value('merge_batch') or {}).get('branch'), coord_common.pr_repo_num(pr)[0]
-    found = codehost.pr_list(repo=repo, state='open', limit=100, fields='number,head,body') if branch and repo else None
-    return {n for p in found or [] if str(p.get('head') or '').startswith(branch) for n in re.findall(r'#(\d+) \([0-9a-f]{40}\)', p.get('body') or '')}
+    found = codehost.pr_list(repo=repo, state=state, limit=100, fields='number,head,body,state') if branch and repo else None
+    return [(p.get('number'), n, sha) for p in found or [] if str(p.get('head') or '').startswith(branch) and p.get('state') in (None, state)
+            for n, sha in re.findall(r'#(\d+) \(([0-9a-f]{40})\)', p.get('body') or '')]
+
+
+def batch_running(pr):
+    """開いているまとめの PR に入っている PR の番号"""
+    return {n for _, n, _ in _batch_prs(pr, 'open')}
+
+
+def alone_why(row):
+    """順番の表の行を、組に入れずに 1 本で入れる理由。組に入れてよければ空。sha のある理由は、承認されたコミットが変われば効かない"""
+    alone = row.get('alone') or {}
+    return str(alone.get('why') or '') if alone.get('sha') in (None, row.get('sha')) else ''
+
+
+def mark_fallen(pr, rows):
+    """入らずに閉じた組にいた PR の行に、alone を付ける (まとめるコマンドは、やめるときに 1 本ずつ入れるよう出す)。同じコミットをもう一度まとめると、
+    落ちた原因の PR がまた全部を落とす。新しいコミットには効かない。窓口が付けた alone と、同じコミットで外した alone は変えない"""
+    fallen = {(n, sha): batch for batch, n, sha in _batch_prs(pr, 'closed')}
+    for r in rows:
+        n, sha, alone = pr_number(r.get('pr')), r.get('sha'), r.get('alone') or {}
+        if r.get('state') != 'done' and (n, sha) in fallen and not alone_why(r) and alone.get('sha') != sha:
+            r['alone'] = {'why': f'まとめた {pr_word(fallen[n, sha])} が入らなかった', 'sha': sha}
+            _update_row(n, alone=r['alone'])
 
 
 ENTER_MINUTES, START_MINUTES = 60, 5  # 通知から入るまでの長さの上限と、担当がコマンドを流し始めるまでの長さ
@@ -286,7 +310,7 @@ def batch_alone(pr):
 
 def batch_group(pr, rows, is_merged, asking, state, children):
     """順番の来た PR pr から始めて、一緒に入れてよい行 [(行, 担当)]。値 merge_batch (command と max) が無い・pr をまとめられない・相手がいなければ空。
-    まとめられるのは、窓口が承認されたコミット (sha) を書いた行で、1 本で入れる PR (batch_alone) でないものだけ。上限までそろうのは待たない。衝突で外すのは、まとめるコマンドがする"""
+    まとめられるのは、窓口が承認されたコミット (sha) を書いた行で、1 本で入れる PR (alone_why・batch_alone) でないものだけ。上限までそろうのは待たない。衝突で外すのは、まとめるコマンドがする"""
     batch = layers.value('merge_batch') or {}
     live = [r for r in rows if r.get('state') != 'done' and pr_number(r['pr']) not in asking and not is_merged(pr_number(r['pr']))]
     left = {pr_number(r['pr']) for r in rows if r.get('state') != 'done' and not is_merged(pr_number(r['pr']))}
@@ -294,7 +318,7 @@ def batch_group(pr, rows, is_merged, asking, state, children):
     for r in live[next((i for i, r in enumerate(live) if pr_number(r['pr']) == pr), len(live)):] if batch.get('command') else []:
         n = pr_number(r['pr'])
         child = ledger_child(n, state, children) or next((t.get('child') for t in items.values() if pr_number(t.get('pr')) == n and t.get('child') in children), None)
-        if r.get('sha') and child and pr_number(r.get('after')) not in left and not batch_alone(n):
+        if r.get('sha') and child and pr_number(r.get('after')) not in left and not alone_why(r) and not batch_alone(n):
             out.append((r, child))
         elif n == pr:
             return []
@@ -319,16 +343,29 @@ def batch_refusal(pairs, dash, is_merged=None):
     if twice:
         return f"{'・'.join(twice)} は、開いているまとめの PR でもう流れている。2 本目は流さず、その結果を待つ"
     asking = asking_prs(order_rows(dash), read_json(os.path.join(dash, 'state.json'), {}), read_json(os.path.join(dash, 'answers.json'), []))
-    back = [pr_word(n) for n, _ in want if n in asking]
+    alone = {pr_number(r['pr']) for r in order_rows(dash) if alone_why(r)}
+    back = [pr_word(n) for n, _ in want if n in asking or n in alone]
     if back:
-        return f"{'・'.join(back)} は、組を決めた後に承認を取り直すことになった。まとめずに、先頭の PR だけを 1 本で入れる"
+        return f"{'・'.join(back)} は、組を決めた後に、承認を取り直すか 1 本で入れることになった。まとめずに、先頭の PR だけを 1 本で入れる"
     return turn_refusal(want[0][0], dash, is_merged)
 
 
-def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=None):
+def batch_notice(group, runner=None):
+    """まとめて入れる組を流す担当への本文。runner (値 merge_batch の runner) が無ければ、先頭の PR の担当が読む続きの文"""
+    names, command, head = '・'.join(pr_word(r['pr']) for r, _ in group), _open_batch(group), pr_word(group[0][0]['pr'])
+    if not runner:
+        return f'。{names} をまとめて 1 回で入れる。流すコマンド: {command}\n外れた PR (OUT) は 1 本ずつ入れる。自分の PR が外れたら、続けて 1 本で入れる'
+    return (f'{names} をまとめて 1 回で入れる。どれも、承認されたコミットを窓口が順番の表に書いた PR。流すコマンド: {command}\n'
+            f'{head} が外れたか、まとめるのをやめたら、続けて {head} を 1 本で入れる。それも入らなければ、{head} の担当へ理由を直接伝える。'
+            'ほかの外れた PR は、順番が来たときに通知が出るので、ここでは入れない')
+
+
+def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=None, is_merged_now=None):
     """順番の来た PR の担当へ 1 回だけ通知する。通知した名前 (turn_notice) の並び。送れなければ次の回にもう一度送る。
     順番の表・タスク・答えから毎回引くので、表を書く前に答えたチケットも、窓口が手で出したチケットも漏れない。
-    担当を決められない PR は、推測で送らず tell (件名, 本文) で窓口に渡す"""
+    担当を決められない PR は、推測で送らず tell (件名, 本文) で窓口に渡す。
+    まとめて入れる組は、値 merge_batch の runner の担当にだけ流させ、組の PR の担当には待つように送る (runner が無ければ先頭の PR の担当が流す)。
+    入ったと分かった PR の行は済みにする。is_merged は前に読んだコピーを使うので、通知の直前に is_merged_now で読み直す"""
     rows = order_rows()
     if not rows:
         return []
@@ -336,10 +373,13 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
     answers = read_json(ANSWERS, []) if answers is None else answers
     children = set((load_config() or {}).get('children') or {}) if children is None else children
     path, sent, turns, asking = _path(TURN_TOLD), [], {}, asking_prs(rows, state, answers)
-    told = read_json(path, {})
-    # is_merged は数分前のコピーを見る。まとめの PR が入った直後は、中の PR が「まだ」のままなので、通知を出す直前だけコードホストに直に聞く
-    fresh, entered, copied = (lambda n: merged_now(n, DASH)) if is_merged is merged else is_merged, set(), is_merged
-    is_merged = lambda n: n in entered or copied(n)  # noqa: E731
+    told, runner, read, facts = read_json(path, {}), (layers.value('merge_batch') or {}).get('runner'), is_merged, {}
+    is_merged_now = is_merged_now or (lambda n: merged_now(n, DASH))
+
+    def is_merged(n):
+        if n not in facts:
+            facts[n] = bool(read(n))
+        return facts[n]
     for r in rows:
         pr = pr_number(r.get('pr'))
         found = turn_notice(pr, state, answers, children) if r.get('state') != 'done' and pr not in asking else None
@@ -347,25 +387,32 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
             continue
         if entering(rows, told, is_merged, asking) or batch_running(pr):  # 並べ直して順番が先になっても、入れる途中の PR と組が終わるまで次を通知しない
             break
-        if fresh(pr):
-            entered.add(pr)
-            continue
         name, child, text = found
         subject = f'順番が来た: {pr_word(pr)}'
+        if child:
+            mark_fallen(pr, rows)
         group = batch_group(pr, rows, is_merged, asking, state, children) if child else []
-        while gone := {n for n in (pr_number(r['pr']) for r, _ in group) if fresh(n)}:
-            entered |= gone
-            group = batch_group(pr, rows, is_merged, asking, state, children)
-        if group:
-            names = '・'.join(pr_word(r['pr']) for r, _ in group)
-            text += f"。{names} をまとめて 1 回で入れる。流すコマンド: {_open_batch(group)}\n外れた PR (OUT) は 1 本ずつ入れる。自分の PR が外れたら、続けて 1 本で入れる"
-        if send(child, subject, text + '。入れる先が締められている間は、外れるまで待つ') if child else tell(subject, text + '。どの担当の PR か記録から決められないので、窓口が担当へ渡す'):
+        late = [n for n in [pr_number(x['pr']) for x, _ in group] or [pr] if is_merged_now(n)]
+        if late:  # コピーが古く、もう入っていた。次の回に、入った PR を外して組み直す
+            facts.update(dict.fromkeys(late, True))
+            break
+        waits = group[1:]
+        if group and runner:
+            subject, text, waits = f'まとめて入れる組の順番が来た: {pr_word(pr)}', batch_notice(group, runner), [x for x in group if x[1] != runner]
+            child = runner if runner in children else None
+        elif group:
+            text += batch_notice(group)
+        if send(child, subject, text + '。入れる先が締められている間は、外れるまで待つ') if child else tell(subject, text + (f'。組を入れる担当 {runner} (値 merge_batch の runner) が担当の一覧に無いので、窓口が値を直して渡す' if group else '。どの担当の PR か記録から決められないので、窓口が担当へ渡す')):
             told[name] = time.strftime('%Y-%m-%d %H:%M:%S')
             sent.append(name)
             turns[f'turn:{pr}'] = turns[f'start:{pr}'] = told[f'start:{pr}'] = told[name]
-            for r, other in group[1:]:
-                send(other, f"まとめて入れる組に入った: {pr_word(r['pr'])}", f"{pr_word(r['pr'])} は {pr_word(pr)} の担当がまとめて入れるので、自分では入れずに待つ。"
-                     '入ったら、変えた画面を確認する。外れたら、順番が来たときに改めて通知する')
+            by = f'{runner} ' if group and runner else f'{pr_word(pr)} の担当'
+            for r, other in waits:
+                send(other, f"まとめて入れる組に入った: {pr_word(r['pr'])}", f"{pr_word(r['pr'])} は {by}がまとめて入れるので、自分では入れずに待つ。"
+                     '入ったら、変えた画面を確認する。' + (f'組から外れても、続けて {by}が 1 本で入れる' if r is group[0][0] else '外れたら、順番が来たときに改めて通知する'))
+    for r in rows:
+        if r.get('state') != 'done' and facts.get(pr_number(r['pr'])):
+            _update_row(pr_number(r['pr']), state='done')
     if sent:
         with file_lock(path):
             write_json_atomic(path, {**read_json(path, {}), **{n: told[n] for n in sent}, **turns})  # 今回送った分だけ書く (間に --state ask が消した物を戻さない)
@@ -400,8 +447,20 @@ def _lowered(old, new):
     return [p for p, ahead_now in before(new).items() if p in was and ahead_now - was[p]]
 
 
-def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None):
-    """順番の表を書く (窓口の coord.py merge-order)。prs があれば並びを置き換え (前からある PR の状態は残す)、pr があればその行の状態と一言を直す。書いた後の行"""
+def _update_row(pr, **fields):
+    """監視が順番の表の 1 行だけを直す。読んだ後に窓口が外した行には何もしない"""
+    path = _path(ORDER)
+    with file_lock(path):
+        rows = order_rows()
+        row = next((r for r in rows if pr_number(r['pr']) == pr), None)
+        if row:
+            row.update(fields)
+            write_json_atomic(path, {'rows': rows, 'updated_at': time.strftime('%Y-%m-%d %H:%M:%S')})
+
+
+def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None, alone=None):
+    """順番の表を書く (窓口の coord.py merge-order)。prs があれば並びを置き換え (前からある PR の状態は残す)、pr があればその行の状態と一言を直す。
+    alone は組に入れずに 1 本で入れる理由で、no なら組に戻す。書いた後の行"""
     path = _path(ORDER)
     with file_lock(path):
         rows = order_rows()
@@ -419,6 +478,8 @@ def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None):
             if not row:
                 raise ValueError(f'{pr_word(pr)} は順番の表に無い')
             row.update({k: v for k, v in (('state', state), ('note', note), ('sha', sha), ('after', after), ('asked_at', time.strftime('%Y-%m-%d %H:%M:%S') if state == 'ask' else None)) if v is not None})
+            if alone is not None:  # 戻すときはコミットを残し、同じコミットに監視が alone を付け直さないようにする
+                row['alone'] = {'why': alone} if alone != 'no' else {'why': '', 'sha': row.get('sha')}
             if state == 'ask':
                 row.pop('sha', None)  # 承認を取り直す PR に、前に承認されたコミットを残さない
                 _forget_turn(pr_number(pr), started=True)
@@ -478,7 +539,7 @@ def order_command(a):
     """coord.py merge-order [<PR>...] / --pr <PR> --state wait|go|done [--note …]。引数が無ければ表を出す"""
     if a.prs or a.pr:
         try:
-            rows = set_order(a.prs, a.pr, a.state, a.note, a.sha, a.after)
+            rows = set_order(a.prs, a.pr, a.state, a.note, a.sha, a.after, a.alone)
         except ValueError as e:
             raise SystemExit(str(e))
     else:
