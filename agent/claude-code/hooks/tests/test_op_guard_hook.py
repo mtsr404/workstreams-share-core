@@ -53,6 +53,7 @@ class OpGuardHook(unittest.TestCase):
         self.assertEqual([k for k, _ in ctx], ['user', 'text', 'command'])
         self.assertIn('まだ残っている', ctx[1][1])
         self.assertEqual(load_impl().recent_context(self.transcript, max_items=1), [('text', '後の発言')])
+        self.assertEqual(load_impl().recent_context(self.transcript, max_items=1, with_time=True), [('text', '後の発言', '2031-01-02T03:20:53Z')])
 
 
 if __name__ == '__main__':

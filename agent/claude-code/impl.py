@@ -222,10 +222,11 @@ def transcript_events(path, since='', owner_only=False):
                 yield at, row.get('uuid'), kind, text
 
 
-def recent_context(path, until=None, max_items=12, item_chars=600, total_chars=4000, tail_bytes=4_000_000):
+def recent_context(path, until=None, max_items=12, item_chars=600, total_chars=4000, tail_bytes=4_000_000, with_time=False):
     """会話の記録の末尾から、直前の発言を古い順に [(種類, 本文)] で出す。種類: text (AI の本文)・thinking (考え)・
     command (流したコマンド)・result (ツールの結果)・user (人か仕組みが入れた文)。1 つは item_chars、合計は total_chars まで。
-    until (記録の行の時刻の文字列) を渡すと、その時刻より前だけを見る (過去の操作を測り直すとき)。読めなければ []"""
+    until (記録の行の時刻の文字列) を渡すと、その時刻より前だけを見る (過去の操作を測り直すとき)。
+    with_time なら [(種類, 本文, 記録の行の時刻)]。読めなければ []"""
     try:
         with open(path, 'rb') as f:
             f.seek(0, os.SEEK_END)
@@ -245,31 +246,32 @@ def recent_context(path, until=None, max_items=12, item_chars=600, total_chars=4
         if until and str(row.get('timestamp') or '') >= until:
             break
         content = (row.get('message') or {}).get('content')
+        at = str(row.get('timestamp') or '')
         if row.get('type') == 'user':
             if isinstance(content, str):
-                items.append(('user', content))
+                items.append(('user', content, at))
                 continue
             for b in content if isinstance(content, list) else []:
                 if b.get('type') == 'tool_result':
                     c = b.get('content')
                     text = c if isinstance(c, str) else ' '.join(x.get('text', '') for x in c or [] if isinstance(x, dict))
-                    items.append(('result', text))
+                    items.append(('result', text, at))
                 elif b.get('type') == 'text':
-                    items.append(('user', b.get('text', '')))
+                    items.append(('user', b.get('text', ''), at))
         elif row.get('type') == 'assistant':
             for b in content if isinstance(content, list) else []:
                 if b.get('type') == 'text':
-                    items.append(('text', b.get('text', '')))
+                    items.append(('text', b.get('text', ''), at))
                 elif b.get('type') == 'thinking':
-                    items.append(('thinking', b.get('thinking', '')))
+                    items.append(('thinking', b.get('thinking', ''), at))
                 elif b.get('type') == 'tool_use' and b.get('name') == SHELL_TOOL:
-                    items.append(('command', (b.get('input') or {}).get('command', '')))
+                    items.append(('command', (b.get('input') or {}).get('command', ''), at))
     out, used = [], 0
-    for kind, text in reversed([(k, ' '.join(str(t).split())) for k, t in items if str(t).strip()]):
+    for kind, text, at in reversed([(k, ' '.join(str(t).split()), a) for k, t, a in items if str(t).strip()]):
         piece = text[:item_chars]
         if len(out) >= max_items or used + len(piece) > total_chars:
             break
-        out.append((kind, piece))
+        out.append((kind, piece, at) if with_time else (kind, piece))
         used += len(piece)
     return list(reversed(out))
 

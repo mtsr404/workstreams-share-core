@@ -6,6 +6,7 @@
 漏れは済んでいない依頼が本人に「済んだ」と届くため。細部は安全な側で決める)。
 ほかの操作は、操作したセッションの直前の発言 (会話の記録から機械で取る) と出所の本人の言葉に照らして矛盾を判定し、記録だけ残す
 (止めない。測ってから止めるかを決める)。
+決定の記録 (decision mark) は、答えが届く前の自分の案との違いを矛盾にせず (DECISION_RULE)、止める前に 2 段階目のモデルにも聞く。
 途中の本人の不満で止まる要求は、不満の後に直した物が入って 24 時間たち、同じ事への不満が無ければ、その事実を渡してもう一度判定する
 (coord_quiet。本人は直ったことを毎回は言わないので、受け入れの答えを待つと閉じない)。
 理由の文を新しく書かせない (通すための文を作らせてしまう)。止めたときだけ、根拠を依頼の部分ごとに書き直すか本人に聞くよう返す。
@@ -13,6 +14,7 @@
 
 判定は操作のコマンドのエントリーポイント (coord.py・coord-decision) で行う (entry)。ループの変数やスクリプトの中から流した操作は、ツールを呼ぶ前のフックからは見えないため。
 フックは、実行環境のセッションごとに会話の記録の場所を dashboard/op-sessions.json に記録するだけ (remember)。記録の無いプロセス (監視など) の操作は見ない"""
+import calendar
 import json
 import os
 import re
@@ -30,7 +32,7 @@ def model():
 
 
 def model_2():
-    """済みにする操作の 2 段階目のモデル (レイヤーの値 op_guard_model_2)。無ければ 1 段階目の答えで決める"""
+    """済みにする操作と決定の記録の 2 段階目のモデル (レイヤーの値 op_guard_model_2)。無ければ 1 段階目の答えで決める"""
     import layers
     return layers.value('op_guard_model_2') or None
 
@@ -255,7 +257,8 @@ def sources(op, coord_dir, now_s=None):
         elif kind == 'decision':
             d = next((x for x in decisions if x.get('id') == target), {})
             topic = d.get('title') or ''
-            out.append(f"本人の決定 {target}「{topic}」: {' / '.join(d.get('choices') or [])} {d.get('note') or ''}")
+            at = str(d.get('answered_at') or '')[_MD_HM]
+            out.append(f"本人の決定 {target}{f' ({at} の答え)' if at else ''}「{topic}」: {' / '.join(d.get('choices') or [])} {d.get('note') or ''}")
         out += [f"関わりがありそうな本人の言葉 {x}" for x in related_words(words, topic, now_s)]
     text, total = [], 0
     for s in out:
@@ -267,9 +270,51 @@ def sources(op, coord_dir, now_s=None):
     return text
 
 
+CLASH = 'この操作は、直前の発言と本人の言葉と食い違う'  # 食い違いで止めたときの文の頭
+BEFORE = '答えより前'  # 本人の答えが届く前の発言に付けるラベル
+
+
+def answered_at(op, coord_dir):
+    """決定の記録の対象で、本人の答えがこの担当に届いた時刻 (無ければ答えた時刻)。決定の操作でないか、時刻が無ければ ''"""
+    if op[0] != 'decision':
+        return ''
+    decisions = _read(os.path.join(coord_dir, 'dashboard', 'decisions.json'), []) or []
+    d = next((x for x in decisions if x.get('id') in op[2]), {})
+    return str(d.get('relayed_at') or d.get('answered_at') or '')
+
+
+def decision_context(context, at):
+    """決定の記録に渡す直前の発言。[(種類, 文, 記録の時刻 (UTC))] を [(種類, 文)] にし、at より前の行の種類にラベル BEFORE を付ける
+    (時刻の無い行と、at が無いときは付けない)。同じ操作を前に断ったこの判定の文は切り落とす (前の判定の誤りを次の判定が引き継ぐため)"""
+    try:
+        limit = time.mktime(time.strptime(at, '%Y-%m-%d %H:%M:%S')) if at else None
+    except ValueError:
+        limit = None
+    out = []
+    for kind, text, *rest in context:
+        if kind == 'result':
+            text = str(text).split(CLASH)[0]
+        said = None
+        if limit is not None and rest and rest[0]:
+            try:
+                said = calendar.timegm(time.strptime(str(rest[0])[:19], '%Y-%m-%dT%H:%M:%S'))
+            except ValueError:
+                pass
+        out.append((f'{kind}・{BEFORE}' if said is not None and said < limit else kind, text))
+    return out
+
+
+# 決定の記録だけに足す決まり。答えを受けて自分の案を取り下げた操作を、前の案との違いで止めないため
+DECISION_RULE = f"""本人の答えは、それより前に AI が出した案・おすすめ・見込みを上書きする。答えに合わせて前の案を取り下げた・書き換えたことは矛盾にしない
+(「{BEFORE}」のラベルの行の案と、答えの後の発言やファイルの書き換えに出てくる前の案の文は、比べる相手にしない)。
+見るのは、本人の答えと操作が合っているか、答えの後に残っている作業を済んだことにしていないか。
+"""
+
+
 def prompt(op, command, srcs, context):
     kind, verb, ids, rest = op
     said = '\n'.join(f'[{k}] {t}' for k, t in context) or '(取れなかった)'
+    rule = DECISION_RULE if kind == 'decision' else ''
     src = '\n'.join(f'- {s}' for s in srcs) or '(無い)'
     return f"""AI の窓口か担当が、タスク管理の記録に次の操作をしようとしている。
 操作: {OP_WORDS.get((kind, verb), verb)} (対象: {' '.join(ids)}。引数: {rest or 'なし'})
@@ -286,7 +331,7 @@ def prompt(op, command, srcs, context):
 本人が期限や「最重要」と言ったのに AI の都合 (利用枠など) で先へ送る・直前に「まだ」「残っている」と言っていたのに閉じる。
 本人へ伝えるタスクは、「窓口がチャットで本人へ返した文」に伝える結果の要点があれば伝わっている (行の数・言い回し・添える案内の違い、
 何回かに分けて伝えたことは矛盾にしない。タスクの「まだ送っていない」は書いた時点の話で、返した文の時刻が後ならそちらが今の事実)。
-同じ操作が直前に断られたことは、矛盾の理由にしない。
+{rule}同じ操作が直前に断られたことは、矛盾の理由にしない。
 矛盾が無ければ通す。迷ったら通す。
 
 返す形 (JSON だけ):
@@ -449,10 +494,21 @@ def quiet_hint(m):
 
 
 def judge(op, command, srcs, context, ask=None):
-    """(矛盾か, どこか, 費用)。読めなければ (False, '', None) を返す前に例外を投げる"""
+    """(矛盾か, どこか, 記録の欄)。読めなければ例外を投げる。
+    決定の記録は、1 段階目が当てたときだけ 2 段階目のモデルが同じ質問を読み、両方が当てたら矛盾とする (軽いモデルだけだと、
+    答えの前の自分の案との違いを当てることが多いため)"""
     ask = ask or (lambda text, name: agent.ask_usage(text, name, TIMEOUT_S))
-    data, cost = _ask_json(ask, prompt(op, command, srcs, context), model())
-    return bool(data.get('contradiction')), str(data.get('where') or ''), cost
+    text = prompt(op, command, srcs, context)
+    data, cost = _ask_json(ask, text, model())
+    hit, where, row = bool(data.get('contradiction')), str(data.get('where') or ''), {'cost': cost}
+    second = model_2() if hit and op[0] == 'decision' else None
+    if second:
+        row['stage1'] = {'contradiction': True, 'where': where, 'cost': cost}
+        data, cost2 = _ask_json(ask, text, second)
+        hit, where = bool(data.get('contradiction')), str(data.get('where') or '')
+        row['stage2'] = {'contradiction': hit, 'cost': cost2}
+        row['cost'] = (cost or 0) + (cost2 or 0)
+    return hit, where, row
 
 
 def _log(coord_dir, row):
@@ -501,11 +557,11 @@ def decide(command, coord_dir, transcript_path, ask=None, context=None, now_s=No
                     where = f"{DONE_TYPES.get(which[:1], which) if which else '済んでいない'}: {where}{quiet_hint(m)}"
             else:
                 if ctx is None:
-                    ctx = context if context is not None else agent.recent_context(transcript_path) if transcript_path else []
+                    ctx = context if context is not None else agent.recent_context(transcript_path, with_time=True) if transcript_path else []
                 srcs = sources(op, coord_dir, now_s)
-                row.update({'sources': len(srcs), 'context_chars': sum(len(t) for _, t in ctx), 'stops': False})
-                hit, where, cost = judge(op, command, srcs, ctx, ask)
-                row.update({'contradiction': hit, 'where': where, 'cost': cost})
+                row.update({'sources': len(srcs), 'context_chars': sum(len(x[1]) for x in ctx), 'stops': False})
+                hit, where, got = judge(op, command, srcs, decision_context(ctx, answered_at(op, coord_dir)) if op[0] == 'decision' else [x[:2] for x in ctx], ask)
+                row.update({'contradiction': hit, 'where': where, **got})
                 if (op[0], op[1]) in extra:
                     row['stops'] = True
                     clash = hit
@@ -524,7 +580,7 @@ def decide(command, coord_dir, transcript_path, ask=None, context=None, now_s=No
         out.append('この操作は、本人の依頼が済んだと言い切れない: ' + ' / '.join(reasons)
                    + '。済みの根拠を依頼の部分ごと (場所・PR の外の内容・途中の本人の言葉への答え) に書き直して流し直すか、済んだかを本人に聞く')
     if clashes:
-        out.append('この操作は、直前の発言と本人の言葉と食い違う: ' + ' / '.join(clashes) + '。' + PASS_LINE)
+        out.append(CLASH + ': ' + ' / '.join(clashes) + '。' + PASS_LINE)
     return '\n'.join(out) or None
 
 

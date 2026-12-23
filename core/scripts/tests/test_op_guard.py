@@ -167,6 +167,47 @@ class Entry(unittest.TestCase):
         with mock.patch.object(coord_op_guard.agent, 'ask_usage', side_effect=AssertionError('呼ばない')):
             self.assertIsNone(coord_op_guard.entry('coord', ['ledger', 'done', 'F-1', '--note', 'x'], self.coord_dir, session='sess-a'))
 
+    def test_decision_mark_labels_what_was_said_before_the_answer(self):
+        """決定の記録では、答えが担当に届く前の発言にラベルを付け、前の案との違いを矛盾にしない決まりを渡す"""
+        with open(os.path.join(self.coord_dir, 'dashboard', 'decisions.json'), 'w') as f:
+            json.dump([{'id': 'd7-a', 'title': '甲の形', 'choices': ['今のまま'], 'note': '',
+                        'answered_at': '2015-03-04 03:17:41', 'relayed_at': '2015-03-04 03:19:47'}], f)
+
+        def utc(local):
+            return time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(time.mktime(time.strptime(local, '%Y-%m-%d %H:%M:%S'))))
+        said = [('text', '甲を作り替える案', utc('2015-03-04 03:18:43')), ('text', '甲は今のまま', utc('2015-03-04 03:20:53')), ('text', '時刻なし', '')]
+        with mock.patch.object(coord_op_guard.agent, 'recent_context', return_value=said):
+            coord_op_guard.decide("coord-decision mark d7-a --none 'x'", self.coord_dir, self.transcript, ask=self.ask)
+            coord_op_guard.decide('coord ledger done F-1 --note x', self.coord_dir, self.transcript, ask=self.ask)
+        mark, other = self.calls
+        self.assertIn(f'[text・{coord_op_guard.BEFORE}] 甲を作り替える案', mark)
+        self.assertIn('[text] 甲は今のまま', mark)
+        self.assertIn('[text] 時刻なし', mark)
+        self.assertIn('(03-04 03:17 の答え)', mark)
+        self.assertIn(coord_op_guard.DECISION_RULE, mark)
+        self.assertIn('[text] 甲を作り替える案', other)
+        self.assertNotIn(coord_op_guard.BEFORE, other)
+
+    def test_decision_mark_needs_both_models_to_stop(self):
+        """決定の記録は 2 段階のモデルが両方とも当てたときだけ止め、前に断った文は次の判定に渡さない"""
+        self.extra = {('decision', 'mark'), ('ledger', 'done')}
+        yes, no = '{"contradiction": true, "where": "甲"}', '{"contradiction": false, "where": ""}'
+        refused = [('result', f'保存した {coord_op_guard.CLASH}: 前の判定の理由')]
+        mark = "coord-decision mark d7-a --none 'x'"
+        with mock.patch.object(coord_op_guard, 'model', return_value='m1'), mock.patch.object(coord_op_guard, 'model_2', return_value='m2'), \
+                mock.patch.object(coord_op_guard.agent, 'recent_context', return_value=refused):
+            self.answer = [yes, no]
+            self.assertIsNone(coord_op_guard.decide(mark, self.coord_dir, self.transcript, ask=self.ask))
+            self.answer = [yes, yes]
+            self.assertIn(coord_op_guard.CLASH, coord_op_guard.decide(mark, self.coord_dir, self.transcript, ask=self.ask))
+            self.answer = [yes]  # ほかの操作は 1 段階のまま
+            self.assertIn(coord_op_guard.CLASH, coord_op_guard.decide('coord ledger done F-1 --note x', self.coord_dir, self.transcript, ask=self.ask))
+        self.assertEqual(self.models, ['m1', 'm2', 'm1', 'm2', 'm1'])
+        self.assertIn('[result] 保存した', self.calls[0])
+        self.assertNotIn('前の判定の理由', self.calls[0])
+        self.assertEqual([r['contradiction'] for r in self.log()], [False, True, True])
+        self.assertEqual(self.log()[0]['stage2']['contradiction'], False)
+
     def write_request(self, words=()):
         """要求 r-1 (依頼 甲を本番に入れる) と、結ばれた本人の言葉"""
         dash = os.path.join(self.coord_dir, 'dashboard')
