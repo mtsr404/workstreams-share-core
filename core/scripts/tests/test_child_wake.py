@@ -351,6 +351,19 @@ class Wake(FakePorts):
         self.assertIsNone(coord_wake.busy_reason('child-b', self.path, now, [(3 * 3600, test[1])]))
         self.assertIsNone(coord_wake.busy_reason('child-b', self.path, now, [(120, '/bin/sh -c cd /home/u/worktrees/shop/child-b-x && x')]))
 
+    def test_long_commands_of_others_are_not_searched(self):
+        """パスの形を探す時間はコマンドの長さの 2 乗で伸びる。担当の名前の無い長いコマンド 1 つで、監視の 1 周が何分も止まっていた"""
+        self.write(say(T0, '見本を置きました。'))
+        searched = []
+
+        class Mark:
+            def finditer(self, command):
+                searched.append(command)
+                return iter(())
+        with mock.patch.object(coord_wake.re, 'compile', return_value=Mark()):
+            coord_wake.busy_reason('child-b', self.path, time.time(), [(120, 'cut ' + '/x' * 9000), (120, 'cd /w/child-b')])
+        self.assertEqual(searched, ['cd /w/child-b'])
+
     def test_ci_wait_is_checked_with_the_code_host(self):
         self.write(say(T0, 'PR #321 の検査が終わったら刷り直しに移ります。'))
         self.assertEqual(self.due(T0 + 900, ci=lambda pr: True, judge='{"wake": true}'), ([], []))  # 検査がまだ動いていれば、モデルの判定に回さずに通す

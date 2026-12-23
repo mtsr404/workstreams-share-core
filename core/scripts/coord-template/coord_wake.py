@@ -552,7 +552,8 @@ def busy_reason(child, transcript_path, now_s, processes=(), recent_s=SUBAGENT_R
     # worktree のパスの形はインターフェース runtime.worktree_path_pattern。実行環境が決めていなければプロセスでは見分けない (どの道が worktree かを決め打ちしない)
     mark = re.compile(runtime.worktree_path_pattern()) if runtime.worktree_path_pattern() else None
     for age, command in processes if mark else ():
-        if age < PROCESS_MAX_AGE_S and any(m.group(2) == child for m in mark.finditer(command)):
+        # 担当の名前を含まないコマンドは先に外す (パスの形を探す時間はコマンドの長さの 2 乗で伸びるので、全部に当てると監視が何分も止まる)
+        if age < PROCESS_MAX_AGE_S and child in command and any(m.group(2) == child for m in mark.finditer(command)):
             return f'worktree でプロセスが動いている: {command[:80]}'
     return None
 
