@@ -136,7 +136,7 @@ class Order(Base):
         self.assertEqual((self.sent[0][0], '刷る' in self.sent[0][2]), ('child-a', True))
         self.assertEqual((self.turn(state, yes), self.sent), ([], []))
         self.assertEqual(self.turn(state, yes, merged=['11']), ['i12'])
-        g.set_order(['99'])
+        g.set_order(['99'], drop=['12'])
         self.assertEqual(self.turn(state, yes, merged=['99']), [])  # もう入った
 
     def test_child_of_a_hand_made_item_is_read_from_the_relay(self):
@@ -468,6 +468,77 @@ class Order(Base):
         state = {'questions': [{'id': 'i11', 'pr': '11', 'approval': 'print', 'child': 'child-a'}]}
         g.turns_come(lambda *a: True, lambda *a: True, went_in, state, [{'question_id': 'i11', 'choices': ['刷る']}], {'child-a'})
         self.assertEqual([(r['pr'], r['note']) for r in g.order_rows()], [('12', '窓口が直した')])
+
+    def test_an_order_that_loses_an_unfinished_pr_is_refused(self):
+        g.set_order(['11', '12', '13', '14'])
+        g.set_order(pr='14', state='done')
+        with self.assertRaisesRegex(ValueError, '済んでいない PR 2 本が並びに無い: 11 13。.*--drop 11 13'):
+            g.set_order(['12'])
+        self.assertEqual([r['pr'] for r in g.order_rows()], ['11', '12', '13', '14'])
+        self.assertEqual([r['pr'] for r in g.set_order(['15', '12', '13'], drop=['#11'])], ['15', '12', '13'])  # 済んだ 14 は書かなくても抜ける
+
+    def test_the_table_before_each_change_can_be_restored(self):
+        g.set_order(['11', '12', '13'])
+        g.set_order(pr='12', state='go', note='先に')
+        before = g.order_rows()
+        g.set_order(['13', '12', '11'])
+        self.assertEqual(g.restore_order()[1], before)
+        self.assertEqual(g.order_rows(), before)
+        self.assertEqual([r['pr'] for r in g.restore_order()[1]], ['13', '12', '11'])  # 戻したのも取り消せる
+        first = g.order_backups()[0]
+        self.assertEqual((first['what'], first['pr'], [r['state'] for r in first['rows']]), ('row', '12', ['wait'] * 3))
+        self.assertEqual([r['state'] for r in g.restore_order(first['at'])[1]], ['wait'] * 3)
+        with self.assertRaisesRegex(ValueError, '残っていない'):
+            g.restore_order('2015-03-02 04:05:06')
+
+    def test_row_changes_do_not_push_out_the_table_before_a_new_order(self):
+        g.set_order(['11', '12'])
+        g.set_order(['12', '11'])
+        for i in range(g.ORDER_BACKUPS_KEPT + 5):
+            g.set_order(pr='11', note=f'{i} 回目')
+        kept = g.order_backups()
+        self.assertEqual([sum(b['what'] == w for b in kept) for w in ('order', 'row')], [1, g.ORDER_BACKUPS_KEPT])
+        self.assertEqual([r['pr'] for r in next(b for b in kept if b['what'] == 'order')['rows']], ['11', '12'])
+        self.assertEqual(len({b['at'] for b in kept}), len(kept))
+
+    def test_no_change_leaves_no_copy_and_nothing_to_restore(self):
+        with self.assertRaisesRegex(ValueError, '残してある前の表が無い'):
+            g.restore_order()
+        g.set_order(['11', '12'])
+        g.set_order(['11', '12'])
+        self.assertEqual(g.order_backups(), [])
+
+    def test_a_pr_that_went_in_stays_finished_after_restoring(self):
+        g.set_order(['11', '12'])
+        g.set_order(['12', '11'])
+        g._update_row('11', state='done')  # 並べ替えた後に、監視が入ったのを見つけた
+        self.assertEqual([(r['pr'], r['state']) for r in g.restore_order()[1]], [('11', 'done'), ('12', 'wait')])
+
+    def command(self, *a):
+        """coord.py merge-order を本物の引数の読み方で流す。(終わりの値, 標準出力, 標準エラー)"""
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(g.__file__), 'coord.py'), 'merge-order', *a], capture_output=True, text=True,
+                           env={**os.environ, 'COORD_DASH_DIR': self.dir})
+        return r.returncode, r.stdout, r.stderr
+
+    def test_numbers_alone_only_show_the_rows(self):
+        self.assertEqual(self.command('--set-order', '11', '12', '13')[0], 0)
+        path = os.path.join(self.dir, g.ORDER)
+        with open(path, encoding='utf-8') as f:
+            before = f.read()
+        code, out, err = self.command('#12')
+        self.assertEqual((code, out.strip()), (0, '2. #12 待ち'))  # 表の中の番号のまま
+        self.assertIn('表は変えていない。並べ替えるなら merge-order --set-order', err)
+        code, out, err = self.command('13', '77', '--json')
+        self.assertEqual(([r['pr'] for r in json.loads(out)], '順番の表に無い: 77' in err), (['13'], True))
+        for bad in (['12', '--state', 'go'], ['12', '--pr', '12'], ['--state', 'go'], ['--drop', '11'], ['--set-order'], ['--set-order', '12'],
+                    ['--set-order', '13', '12', '11', '--restore']):
+            self.assertNotEqual(self.command(*bad)[0], 0, bad)
+        with open(path, encoding='utf-8') as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(self.command('--set-order', '12', '13', '--drop', '11')[0], 0)
+        self.assertIn('並べ替えの前 (3 行)', self.command('--restore', 'list')[1])
+        self.assertEqual(self.command('--restore')[0], 0)
+        self.assertEqual([r['pr'] for r in g.order_rows()], ['11', '12', '13'])
 
     def test_the_command_takes_only_a_full_commit(self):
         run = lambda *a: subprocess.run([sys.executable, os.path.join(os.path.dirname(g.__file__), 'coord.py'), 'merge-order', *a], capture_output=True, text=True)  # noqa: E731

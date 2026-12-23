@@ -10,6 +10,7 @@ import fnmatch
 import json
 import os
 import re
+import sys
 import time
 
 import codehost
@@ -187,10 +188,11 @@ def _on_list(state):
     return {t.get('id') for k in ('todo_waiting', 'todo_drafts', 'todo') for t in state.get(k) or [] if isinstance(t, dict)}
 
 
-def order_text(rows, pr=''):
+def order_text(rows, pr='', only=None):
+    """順番の表の文。only があれば、その PR の行だけを表の中の番号のまま出す"""
     words = {'ask': '承認を取り直す', 'wait': '待ち', 'go': '出してよい', 'done': '済み'}
     return '\n'.join(f"{i}. {pr_word(r.get('pr'))} {words.get(r.get('state') or 'wait', '待ち')}{' [1 本で入れる: ' + alone_why(r) + ']' if alone_why(r) else ''}{' ' + str(r['note']) if r.get('note') else ''}"
-                     f"{' ← このチケット' if pr and pr_number(r.get('pr')) == pr else ''}" for i, r in enumerate(rows, 1)) or '順番の表は空'
+                     f"{' ← このチケット' if pr and pr_number(r.get('pr')) == pr else ''}" for i, r in enumerate(rows, 1) if only is None or pr_number(r.get('pr')) in only) or ('順番の表は空' if only is None else '')
 
 
 def order_note(item):
@@ -457,8 +459,46 @@ def _lowered(old, new):
     return [p for p, ahead_now in before(new).items() if p in was and ahead_now - was[p]]
 
 
+ORDER_BACKUPS = 'merge-order-backups.json'  # [{"at", "what": "order" (並べ替え) | "row" (1 行の書き換え), "pr", "rows": 書き換える前の表}] 古い順
+ORDER_BACKUPS_KEPT = 20  # 並べ替えと 1 行の書き換えのそれぞれで残す数 (1 行の書き換えが続いても、並べ替える前の表が押し出されない)
+
+
+def order_backups():
+    rows = read_json(_path(ORDER_BACKUPS), [])
+    return [b for b in rows if isinstance(b, dict) and isinstance(b.get('rows'), list)] if isinstance(rows, list) else []
+
+
+def _back_up(rows, what, pr=None):
+    """窓口が表を書き換える前に、今の表を残す。順番の表のロックを握った中で呼ぶ"""
+    kept = order_backups()
+    stamp, taken = time.strftime('%Y-%m-%d %H:%M:%S'), {b.get('at') for b in kept}
+    at, n = stamp, 2
+    while at in taken:  # 戻すときに名前で選ぶので、同じ秒に 2 回書いても重ねない
+        at, n = f'{stamp}-{n}', n + 1
+    kept.append({'at': at, 'what': what, **({'pr': pr} if pr else {}), 'rows': json.loads(json.dumps(rows))})
+    old = {id(b) for w in ('order', 'row') for b in [b for b in kept if b.get('what') == w][:-ORDER_BACKUPS_KEPT]}
+    write_json_atomic(_path(ORDER_BACKUPS), [b for b in kept if id(b) not in old])
+
+
+def restore_order(at=None):
+    """順番の表を、残してある前の表に戻す (at が無ければ直前の書き換えの前)。戻す前の表も残すので、もう一度戻せば取り消せる。(戻した記録, 書いた後の行)"""
+    path = _path(ORDER)
+    with file_lock(path):
+        kept = order_backups()
+        hit = next((b for b in reversed(kept) if at is None or b.get('at') == at), None)
+        if not hit:
+            raise ValueError('残してある前の表が無い' if at is None else f'{at} の表は残っていない。merge-order --restore list で時刻を見る')
+        now = order_rows()
+        _back_up(now, 'order')
+        for p in _lowered(now, hit['rows']):
+            _forget_turn(p)
+        write_json_atomic(path, {'rows': hit['rows'], 'updated_at': time.strftime('%Y-%m-%d %H:%M:%S')})
+    return hit, hit['rows']
+
+
 def _update_row(pr, **fields):
-    """監視が順番の表の 1 行だけを直す。読んだ後に窓口が外した行には何もしない"""
+    """監視が順番の表の 1 行だけを直す。読んだ後に窓口が外した行には何もしない。
+    残してある前の表の同じ行にも書く (戻したときに、入った PR が待ちに戻らないように)"""
     path = _path(ORDER)
     with file_lock(path):
         rows = order_rows()
@@ -466,19 +506,32 @@ def _update_row(pr, **fields):
         if row:
             row.update(fields)
             write_json_atomic(path, {'rows': rows, 'updated_at': time.strftime('%Y-%m-%d %H:%M:%S')})
+            kept = order_backups()
+            same = [r for b in kept for r in b['rows'] if pr_number(r.get('pr')) == pr]
+            for r in same:
+                r.update(fields)
+            if same:
+                write_json_atomic(_path(ORDER_BACKUPS), kept)
 
 
-def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None, alone=None):
+def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None, alone=None, drop=()):
     """順番の表を書く (窓口の coord.py merge-order)。prs があれば並びを置き換え (前からある PR の状態は残す)、pr があればその行の状態と一言を直す。
+    並びから抜ける PR のうち済んでいないものは、drop に書いたときだけ外す。書く前の表は残す (restore_order で戻す)。
     alone は組に入れずに 1 本で入れる理由で、no なら組に戻す。書いた後の行"""
     path = _path(ORDER)
     with file_lock(path):
         rows = order_rows()
+        before = json.loads(json.dumps(rows))
         if prs:
             old = {pr_number(r['pr']): r for r in rows}
             want = [pr_number(p) for p in prs]
             if not all(want) or len(set(want)) != len(want):
                 raise ValueError('PR は番号で、重ならないように並べる')
+            leaving = {pr_number(p) for p in drop or ()}
+            lost = [p for p, r in old.items() if p not in want and r.get('state') != 'done' and p not in leaving]
+            if lost:
+                raise ValueError(f"書き換えなかった。今の表にある、まだ済んでいない PR {len(lost)} 本が並びに無い: {' '.join(lost)}。"
+                                 f"並びに足すか、表から外してよいものは --drop {' '.join(lost)} と書く")
             new = [old.get(p) or {'pr': p, 'state': 'wait'} for p in want]
             for p in _lowered(rows, new):
                 _forget_turn(p)
@@ -495,6 +548,8 @@ def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None, alon
                 _forget_turn(pr_number(pr), started=True)
             elif after and [r for r in rows if pr_number(r['pr']) == pr_number(after) and r.get('state') != 'done']:
                 _forget_turn(pr_number(pr), started=True)  # 通知した後に待つ PR を付けた。その PR が入ったら、もう一度通知する
+        if before and before != rows:
+            _back_up(before, 'order' if prs else 'row', pr_number(pr) if pr and not prs else None)
         write_json_atomic(path, {'rows': rows, 'updated_at': time.strftime('%Y-%m-%d %H:%M:%S')})
     return rows
 
@@ -548,14 +603,37 @@ def childless(rows, state=None, children=None):
 
 
 def order_command(a):
-    """coord.py merge-order [<PR>...] / --pr <PR> --state wait|go|done [--note …]。引数が無ければ表を出す"""
-    if a.prs or a.pr:
-        try:
-            rows = set_order(a.prs, a.pr, a.state, a.note, a.sha, a.after, a.alone)
-        except ValueError as e:
-            raise SystemExit(str(e))
-    else:
-        rows = order_rows()
+    """coord.py merge-order [<PR>...] は表 (番号があればその行) を出すだけ。書き換えるのは --set-order・--pr・--restore を書いたときだけ"""
+    one_row = [n for n in ('state', 'note', 'sha', 'after', 'alone') if getattr(a, n) is not None]
+    if sum(map(bool, (a.prs, a.pr, a.set_order, a.restore))) > 1:
+        raise SystemExit('番号だけの指定 (見る)・--pr (1 行を直す)・--set-order (並べ替える)・--restore (戻す) は、1 回に 1 つだけ書く')
+    if one_row and not a.pr:
+        raise SystemExit(f"--{one_row[0]} は 1 行を直す引数なので、--pr <PR> と一緒に書く")
+    if a.drop and not a.set_order:
+        raise SystemExit('--drop は --set-order と一緒に書く')
+    if a.prs:
+        want = [pr_number(p) for p in a.prs]
+        rows = [r for r in order_rows() if pr_number(r['pr']) in want]
+        print(json.dumps(rows, ensure_ascii=False) if a.json else order_text(order_rows(), only=set(want)))
+        missing = [p for p, n in zip(a.prs, want) if n not in {pr_number(r['pr']) for r in rows}]
+        if missing:
+            print(f"順番の表に無い: {' '.join(missing)}", file=sys.stderr)
+        print('見ただけで、表は変えていない。並べ替えるなら merge-order --set-order <PR> <PR> …', file=sys.stderr)
+        return
+    if a.restore == 'list':
+        for b in reversed(order_backups()):
+            print(f"{b['at']}  {'並べ替え' if b.get('what') == 'order' else pr_word(b.get('pr')) + ' の書き換え'}の前 ({len(b['rows'])} 行)")
+        return
+    try:
+        if a.restore:
+            hit, rows = restore_order(None if a.restore == 'last' else a.restore)
+            print(f"{hit['at']} の書き換えの前の表に戻した ({len(rows)} 行)。取り消すなら、もう一度 merge-order --restore", file=sys.stderr)
+        elif a.pr or a.set_order:
+            rows = set_order(a.set_order or (), a.pr, a.state, a.note, a.sha, a.after, a.alone, drop=a.drop or ())
+        else:
+            rows = order_rows()
+    except ValueError as e:
+        raise SystemExit(str(e))
     print(json.dumps(rows, ensure_ascii=False) if a.json else order_text(rows))
     lost = childless(rows)
     if lost and not a.json:
