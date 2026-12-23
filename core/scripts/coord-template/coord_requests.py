@@ -782,7 +782,7 @@ QUEUE_NOT_WAIT = re.compile(r'取り直|聞き直|競合|衝突|失敗|draft|作
 
 def queue_waits(now_s, answers=None):
     """入れる順番を待つ PR {番号: 承認の時刻 (s)}。外すのは、順番の表で state=wait で、承認の時刻が分かる行だけ。
-    承認の時刻は、note の「承認済み (5193、…)」の番号 (本人の答えの番号 = answers の添字) の答えの at。番号が無い・答えが見つからない行 (順番を並べただけの PR) は
+    承認の時刻は、note の「承認済み (5193、…)」か「5193 で承認済み」の番号 (本人の答えの番号 = answers の添字) の答えの at。番号が無い・答えが見つからない行 (順番を並べただけの PR) は
     承認が確かめられないので放置の側に残す。「承認を取り直す」・競合・CI の失敗・draft の作りかけと書いた行も残す"""
     answers = read_json(ANSWERS, []) if answers is None else answers
     out = {}
@@ -790,8 +790,9 @@ def queue_waits(now_s, answers=None):
         if not isinstance(r, dict) or r.get('state') != 'wait' or QUEUE_NOT_WAIT.search(str(r.get('note') or '')):
             continue
         m = re.search(r'(\d+)\s*$', str(r.get('pr') or ''))
-        paren = re.search(r'承認済み\s*[(（]([^)）]*)', str(r.get('note') or ''))
-        at = [_sec(answers[int(n)].get('at')) for n in re.findall(r'(?<![\w-])\d{3,5}(?![\w-])', paren.group(1) if paren else '')
+        paren = re.search(r'(?:(?<![\w#-])(\d{3,5})\s*で)?承認済み\s*(?:[(（]([^)）]*))?', str(r.get('note') or ''))
+        # 頭に # の付く番号は、合わせる相手などの PR の番号で、本人の答えの番号ではない
+        at = [_sec(answers[int(n)].get('at')) for n in re.findall(r'(?<![\w#-])\d{3,5}(?![\w-])', ' '.join(x or '' for x in paren.groups()) if paren else '')
               if int(n) < len(answers) and isinstance(answers[int(n)], dict) and answers[int(n)].get('at')]
         if m and at:
             out[m.group(1)] = max(at)

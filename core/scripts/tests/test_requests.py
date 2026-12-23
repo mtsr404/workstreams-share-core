@@ -260,6 +260,15 @@ class QueueWait(unittest.TestCase):
         self.assertEqual((out['ids'], out['queue']), ([], [r['id']]))
         self.assertEqual(out['queue_wait'], {'n': 1, 'oldest_h': 5.0})  # 待ち始めは聞いた時刻でなく、承認の答えの時刻
 
+    def test_pr_numbers_in_the_note_are_not_answers(self):
+        """note の中の、ほかの PR の番号を本人の答えの番号と読み、待ちの時間が何百時間にもなっていた"""
+        old = [{'at': at(800)}] * 101 + self.ANSWERS[101:]  # 100 番までは、ずっと前の別の答え
+        for note, hours in (('101 で承認済み (abc1234 と、#100・#99 への合わせ)。#98 の後', 5.0), ('承認済み (101、#100 への合わせ)', 5.0),
+                            ('承認済み (#100 への合わせ)', 0), ('#100 で承認済み', 0)):
+            with mock.patch.object(self, 'ANSWERS', old):
+                _, out = self.split([{'pr': '123', 'state': 'wait', 'note': note}])
+            self.assertEqual(out['queue_wait']['oldest_h'], hours, note)
+
     def test_wait_without_a_found_approval_stays_neglect(self):
         for rows in ([{'pr': '123', 'state': 'wait'}],  # 順番を並べただけで、承認の note が無い
                      [{'pr': '123', 'state': 'wait', 'note': '承認済み (9999)'}],  # 答えが見つからない
