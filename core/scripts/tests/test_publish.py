@@ -282,6 +282,34 @@ class AddPublish(ItemCommands, unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertEqual(self.read()['children'][0]['wait_until'], '3/28 09:00 map-new の答え')
 
+    def test_closing_an_item_with_an_open_question_needs_the_reply(self):
+        """返していない本人の質問が付いたチケットを --closes で閉じるとき、新しいチケットの reply に答えが無ければ出さず、何も閉じない"""
+        self.assertEqual(self.add(id='map-old')[0], 0)
+        self.assertEqual(self.publish('map-old')[0], 0)
+        self.assertEqual(self.add(id='map-new', title='配達の順路を地図に描くか')[0], 0)
+        asked = os.path.join(os.path.dirname(self.state), 'answers.json')
+        with open(asked, 'w') as f:
+            json.dump([{'question_id': 'map-old', 'choices': [], 'note': '線はどっちに引くの？', 'at': '2099-03-02 05:13:47'}], f, ensure_ascii=False)
+        with mock.patch.object(coord, 'ANSWERS', asked):
+            code, out = self.publish('map-new', closes=['map-old'])
+            self.assertEqual(code, 1, out)
+            self.assertIn('置き換える map-old', out)
+            self.assertEqual(([t['id'] for t in self.read()['todo']], [t['id'] for t in self.read()['todo_drafts']]), (['map-old'], ['map-new']))
+            self.assertEqual(self.edit('reply', '右の道路の側に引きます', item_id='map-new')[0], 0)
+            code, out = self.publish('map-new', closes=['map-old'])
+            self.assertEqual(code, 0, out)
+        [new] = self.read()['todo']
+        self.assertEqual((new['id'], new['reply_at']), ('map-new', new['published_at']))
+
+    def test_priority_set_by_the_coordinator_is_no_longer_from_the_draft(self):
+        """todo priority で書いた優先と期限は、担当の下書きから来た欄 (draft_fields) から外す。--due が無ければ期限は外さない"""
+        for due, left in ((None, ['why', 'due']), ('2015-03-30', ['why'])):
+            with open(self.state, 'w') as f:
+                json.dump({'todo': [{**ITEM, 'due': '2015-03-29', 'draft_fields': ['why', 'priority', 'due']}], 'todo_drafts': [], 'questions': [], 'children': []}, f)
+            with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(coord, 'load_config', return_value={'priority_order': ['先に見る']}):
+                coord.todo_priority(argparse.Namespace(value='先に見る', ids=['q1'], due=due, missing=False))
+            self.assertEqual(self.read()['todo'][0]['draft_fields'], left)
+
     def test_publish_needs_closes_or_keeps_for_open_items_of_the_same_child(self):
         # 同じ担当の開いたチケットと内容が食い違う質問も出せる。注意に並べるだけで、AI に判じさせて止めはしない。
         # 末尾の -<数字> だけが違う id は同じチケットの新しい版とみて、古い方を閉じる

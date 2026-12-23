@@ -2240,7 +2240,8 @@ def main():
     x = ans.add_parser('done'); x.add_argument('--track', action='store_true', help='コメントを本人の指摘の追跡に足してから処理する'); x.add_argument('idx', type=int, nargs='+')
     x.add_argument('--no-relay', help=f'{layers.child_word()}へ渡さずに処理済みにするときの一言 (記録に残る)'); x.set_defaults(fn=answers_done)
 
-    x = sub.add_parser('merge-order', help='PR を入れる順番の表 (dashboard/merge-order.json)。PR を並べると置き換え、--pr と --state で 1 行を直す。引数が無ければ出す')
+    x = sub.add_parser('merge-order', help='PR を入れる順番の表 (dashboard/merge-order.json)。PR を並べると置き換え、--pr と --state で 1 行を直す。引数が無ければ出す。'
+                       '--state go は前の PR を待たずに入れてよいという意味で、本人の選択が無い PR には効かない (コメントだけの答えなら、選択肢を付けたチケットを出し直す)')
     x.add_argument('prs', nargs='*'); x.add_argument('--pr'); x.add_argument('--state', choices=('wait', 'ask', 'go', 'done')); x.add_argument('--note')
     x.add_argument('--sha', type=full_sha, help='--pr のとき: 本人が承認したコミット (40 桁)。書いた PR だけを、まとめて入れる組に入れる')
     x.add_argument('--after', help='--pr のとき: 先に入れる PR。入るまで組に入れない')

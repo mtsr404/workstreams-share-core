@@ -189,6 +189,19 @@ class Order(Base):
             self.assertTrue(g.turn_refusal('11', self.dir, lambda p: False))
             self.assertEqual(self.turn(state, answers, merged=['12']), [name])
 
+    def test_a_comment_without_a_choice_never_passes_even_when_the_row_is_go(self):
+        """選択の無い答えの PR は、表を go にしても入れられない。断りの文は、選択肢を付けたチケットの出し直しを案内する"""
+        g.set_order(['11'])
+        g.set_order(pr='11', state='go')
+        g.write_json_atomic(os.path.join(self.dir, 'state.json'), {'questions': [{'id': 'a', 'pr': '11', 'approval': 'print'}]})
+        for choices, stops in (([], True), (['コメント'], True), (['刷る'], False)):
+            g.write_json_atomic(os.path.join(self.dir, 'answers.json'), [{'question_id': 'a', 'choices': choices, 'note': '早めに', 'at': '2015-04-15 03:11:27'}])
+            said = g.turn_refusal('11', self.dir, lambda p: False)
+            self.assertEqual(bool(said), stops, choices)
+            if stops:
+                self.assertIn('選択肢を付けた短いチケットを窓口が出し直す', said)
+                self.assertNotIn('--state go', said)
+
     def test_a_turn_taken_back_while_sending_is_not_restored(self):
         g.set_order(['11', '12'])
         g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {'turn:12': '前'})

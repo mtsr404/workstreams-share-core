@@ -155,7 +155,7 @@ class Act(unittest.TestCase):
         self.draft = os.path.join(tmp.name, 'Legend Size!.json')
         with open(self.draft, 'w') as f:
             json.dump({'item': {'kind': 'question', 'title': 't', 'closes': ['prev-q']}}, f)
-        self.calls = []
+        self.calls, self.sets = [], []
         # 名前が重なったときの窓口への通知。偽物に替えないと、テストのたびに本物の実行環境へ送る
         import coord_common
         p = mock.patch.object(coord_common, 'notify_coordinator')
@@ -172,7 +172,7 @@ class Act(unittest.TestCase):
         return {'route': route, 'child': 'kid-l', 'msg_id': 'm-1', 'draft': self.draft, 'why': '検査で止まる: 表の絵が無い'}
 
     def test_list_is_added_published_and_answered(self):
-        out = cr.act(self.row(), {'todo': [{'id': 'legend-size'}, {'id': 'prev-q', 'child': 'other'}]}, self.run_ok())
+        out = cr.act(self.row(), {'todo': [{'id': 'legend-size'}, {'id': 'prev-q', 'child': 'kid-l'}]}, self.run_ok())
         self.assertEqual(out, {'acted': 'published', 'id': 'legend-size-2', 'replied': True})
         self.assertEqual(self.calls[0], ['todo', 'add', '--id', 'legend-size-2', '--task', 'kid-l', '--from-child', self.draft])
         self.assertEqual(self.calls[1], ['todo', 'publish', 'legend-size-2', '--closes', 'prev-q'])
@@ -194,18 +194,22 @@ class Act(unittest.TestCase):
 
     def replace_run(self, out_for_reply='待ちから一覧へ戻した'):
         def run(args):
+            if '--set-file' in args:  # 差し替えの中身は一時ファイルで渡り、呼んだ後に消える
+                with open(args[-1]) as f:
+                    self.sets.append(json.load(f))
             self.calls.append(args)
             return (0, out_for_reply) if args[:2] == ['todo', 'edit'] and '--field' in args and args[args.index('--field') + 1] == 'reply' else (0, 'ok')
         return run
 
     def test_same_title_open_item_is_replaced_in_place(self):
         """同じ題で開いているチケットがあれば、新しく足さずにその内容を差し替える"""
-        state = {'todo': [{'id': 'item-a', 'child': 'kid-l', 'title': 't', 'why': '前の本文', 'status': 'open'}]}
+        state = {'todo': [{'id': 'item-a', 'child': 'kid-l', 'kind': 'question', 'title': 't', 'why': '前の本文', 'status': 'open'}]}
         with open(self.draft, 'w') as f:
             json.dump({'item': {'kind': 'question', 'title': 't', 'why': '縮尺は右下に置く'}}, f, ensure_ascii=False)
         out = cr.act(self.row(), state, self.replace_run())
         self.assertEqual((out['acted'], out['id'], out['fields']), ('replaced', 'item-a', ['why']))
-        self.assertEqual(self.calls[0], ['todo', 'edit', 'item-a', '--field', 'why', '--value', '縮尺は右下に置く'])
+        self.assertEqual(self.calls[0][:4], ['todo', 'edit', 'item-a', '--set-file'])
+        self.assertEqual(self.sets, [{'why': '縮尺は右下に置く', 'draft_fields': ['kind', 'title', 'why']}])
         self.assertFalse(any(c[:2] == ['todo', 'add'] for c in self.calls))
         self.assertIn('差し替えた', self.calls[-1][3])
 
@@ -213,12 +217,12 @@ class Act(unittest.TestCase):
         """差し替えた本文にも、一覧に出すときと同じ「■ 決めること」の行が付く。同じ内容なら差し替えない"""
         import coord_common
         head = coord_common.why_with_decide({'kind': 'question', 'decide': 'この PR を入れるか', 'why': '前の本文'})
-        state = {'todo': [{'id': 'item-a', 'child': 'kid-l', 'title': 't', 'decide': 'この PR を入れるか', 'why': head, 'status': 'open'}]}
+        state = {'todo': [{'id': 'item-a', 'child': 'kid-l', 'kind': 'question', 'title': 't', 'decide': 'この PR を入れるか', 'why': head, 'status': 'open'}]}
         with open(self.draft, 'w') as f:
             json.dump({'item': {'kind': 'question', 'title': 't', 'decide': 'この PR を入れるか', 'why': '新しい本文'}}, f, ensure_ascii=False)
         out = cr.act(self.row(), state, self.replace_run())
         self.assertEqual((out['acted'], out['fields']), ('replaced', ['why']))
-        self.assertEqual(self.calls[0][6], head.replace('前の本文', '新しい本文'))
+        self.assertEqual(self.sets[0]['why'], head.replace('前の本文', '新しい本文'))
         self.calls.clear()
         with open(self.draft, 'w') as f:
             json.dump({'item': {'kind': 'question', 'title': 't', 'decide': 'この PR を入れるか', 'why': '前の本文'}}, f, ensure_ascii=False)
@@ -230,15 +234,15 @@ class Act(unittest.TestCase):
         for kind in ('question', 'action'):
             top = lambda why: coord_common.why_with_decide({'kind': kind, 'decide': 'この図を貼るか', 'why': why})  # noqa: B023,E731
             state = {'todo': [{'id': 'item-a', 'child': 'kid-l', 'kind': kind, 'title': 't', 'decide': 'この図を貼るか', 'why': top('前の本文'), 'status': 'open'}]}
-            self.calls.clear()
+            self.sets.clear()
             with open(self.draft, 'w') as f:
                 json.dump({'item': {'kind': kind, 'title': 't', 'decide': 'この図を貼るか', 'why': top('新しい本文')}}, f, ensure_ascii=False)
             self.assertEqual(cr.act(self.row(), state, self.replace_run())['acted'], 'replaced')
-            self.assertEqual(self.calls[0][6], top('新しい本文'))
-            self.assertEqual(self.calls[0][6].count('この図を貼るか'), 1)
+            self.assertEqual(self.sets[0]['why'], top('新しい本文'))
+            self.assertEqual(self.sets[0]['why'].count('この図を貼るか'), 1)
 
     def test_same_content_already_replaced_by_the_coordinator_does_nothing(self):
-        state = {'todo': [{'id': 'legend-size', 'child': 'kid-l', 'title': 't', 'status': 'open'}]}
+        state = {'todo': [{'id': 'legend-size', 'child': 'kid-l', 'kind': 'question', 'title': 't', 'status': 'open'}]}
         with open(self.draft, 'w') as f:
             json.dump({'item': {'kind': 'question', 'title': 't'}}, f)
         out = cr.act(self.row(), state, self.replace_run())
@@ -246,18 +250,90 @@ class Act(unittest.TestCase):
         self.assertEqual([c[:2] for c in self.calls], [['send', 'kid-l']])
         self.assertIn('差し替え済み', self.calls[0][3])
 
-    def test_waiting_item_named_by_closes_is_replaced_and_brought_back(self):
-        state = {'todo_waiting': [{'id': 'prev-q', 'child': 'kid-l', 'title': '前の見出し', 'status': 'open'}]}
+    def test_waiting_item_of_the_same_name_is_replaced_and_brought_back(self):
+        state = {'todo_waiting': [{'id': 'legend-size', 'child': 'kid-l', 'title': '前の見出し', 'status': 'open'}]}
         with open(self.draft, 'w') as f:
-            json.dump({'item': {'kind': 'question', 'title': '縮尺の見出し', 'closes': ['prev-q'], 'keep_reason': '別の話: 週の表の注'}}, f, ensure_ascii=False)
+            json.dump({'item': {'kind': 'question', 'title': '縮尺の見出し', 'keep_reason': '別の話: 週の表の注'}}, f, ensure_ascii=False)
         out = cr.act(self.row(), state, self.replace_run())
-        self.assertEqual((out['acted'], out['id']), ('replaced', 'prev-q'))
+        self.assertEqual((out['acted'], out['id']), ('replaced', 'legend-size'))
         back = next(c for c in self.calls if c[:2] == ['todo', 'edit'] and c[4] == 'reply')
         self.assertEqual(back[-2:], ['--keep-reason', '別の話: 週の表の注'])
         self.calls.clear()
-        out = cr.act(self.row(), state, self.replace_run(out_for_reply='prev-q は待ちのまま'))
+        out = cr.act(self.row(), state, self.replace_run(out_for_reply='legend-size は待ちのまま'))
         self.assertEqual(out['acted'], 'back')  # 待ちから戻せないときは担当へ理由を返す
         self.assertIn('戻せなかった', self.calls[-1][3])
+
+    def test_a_new_name_with_closes_is_a_new_item_and_closes_the_old_one(self):
+        """名前を変えて closes に前の id を書いた下書きは、前のチケットの内容を入れ替えず、新しいチケットとして出して前を閉じる (待ちにあっても)"""
+        for place in ('todo', 'todo_waiting'):
+            self.calls.clear()
+            out = cr.act(self.row(), {place: [{'id': 'prev-q', 'child': 'kid-l', 'title': '前の見出し', 'status': 'open'}]}, self.replace_run())
+            self.assertEqual((out['acted'], out['id']), ('published', 'legend-size'))
+            self.assertEqual([c[:3] for c in self.calls[:2]], [['todo', 'add', '--id'], ['todo', 'publish', 'legend-size']])
+            self.assertEqual(self.calls[1][-2:], ['--closes', 'prev-q'])
+
+    def test_closes_reaches_only_the_childs_own_items(self):
+        """closes にほかの担当のチケットの id があっても、一覧でも待ちでも閉じず、担当に伝える"""
+        for place in ('todo', 'todo_waiting'):
+            self.calls.clear()
+            cr.act(self.row(), {place: [{'id': 'prev-q', 'child': 'kid-m', 'title': '前の見出し', 'status': 'open'}]}, self.run_ok())
+            self.assertEqual(self.calls[1], ['todo', 'publish', 'legend-size'])
+            self.assertIn('prev-q はほかの担当のチケットなので閉じていない', self.calls[2][3])
+
+    def test_closing_an_item_with_an_open_question_needs_the_answer(self):
+        """返していない本人の質問が付いたチケットを closes で閉じるときも、新しいチケットの返事に答えが無ければ出さない"""
+        old = {'id': 'prev-q', 'child': 'kid-l', 'title': '前の見出し', 'status': 'open', 'published_at': '2015-03-02 03:11:27'}
+        rows = [{'question_id': 'prev-q', 'choices': [], 'note': '線はどっちに引くの？', 'at': '2015-03-02 05:13:47'}]
+        real = cr.read_json
+        for reply, acted in ((None, 'back'), ('担当に確認させています', 'back'), ('右に引きます', 'published')):
+            self.calls.clear()
+            with open(self.draft, 'w') as f:
+                json.dump({'item': {'kind': 'question', 'title': 't', 'closes': ['prev-q'], **({'reply': reply} if reply else {})}}, f, ensure_ascii=False)
+            with mock.patch.object(cr, 'read_json', lambda p, d=None: rows if str(p).endswith('answers.json') else real(p, d)):
+                self.assertEqual(cr.act(self.row(), {'todo_waiting': [dict(old)]}, self.run_ok())['acted'], acted, reply)
+            self.assertEqual(any(c[:2] == ['todo', 'add'] for c in self.calls), acted == 'published')
+
+    def test_what_the_coordinator_decided_stays(self):
+        """優先・期限・重要さ・何の承認かは、窓口が決めた値を残す。担当の下書きから来た値なら、新しい下書きに合わせる"""
+        fields = {'approval': 'design', 'priority': '高', 'due': '2015-03-09', 'important': 'x'}
+        for mine, want in ((['kind', 'title'], ['why']), (['kind', 'title', *fields], ['approval', 'due', 'important', 'priority', 'why'])):
+            self.sets.clear()
+            with open(self.draft, 'w') as f:
+                json.dump({'item': {'kind': 'question', 'title': 't', 'why': '新しい本文', **{k: v + 'z' for k, v in fields.items()}}}, f, ensure_ascii=False)
+            cr.act(self.row(), {'todo': [{'id': 'legend-size', 'child': 'kid-l', 'kind': 'question', 'title': 't', 'status': 'open', 'draft_fields': mine, **fields}]}, self.replace_run())
+            self.assertEqual(sorted(set(self.sets[0]) - {'draft_fields'}), want)
+
+    def test_a_draft_stopped_before_the_list_keeps_its_name_when_asked_again(self):
+        """出す前のチェックで閉じた下書き (本人は見ていない) を出し直しても、名前に -2 を付けない。本人が見たチケットなら付ける"""
+        shut = {'id': 'legend-size', 'source': 'child_item', 'status': 'closed', 'child': 'kid-l', 'title': '前の見出し', 'from_child': self.draft}
+        self.assertEqual(cr.act(self.row(), {'questions': [shut]}, self.run_ok())['id'], 'legend-size')
+        self.assertEqual(cr.act(self.row(), {'questions': [{**shut, 'published_at': '2015-03-02 03:11:27'}]}, self.run_ok())['id'], 'legend-size-2')
+
+    def test_every_field_of_the_draft_is_replaced_at_once(self):
+        """下書きの欄は、名前を知らない欄も含めて 1 回で置き換え、下書きから消えた欄は外す。窓口が付けた欄と、本人とのやりとりは残す"""
+        old = {'id': 'legend-size', 'child': 'kid-l', 'kind': 'question', 'title': 't', 'plan_mark': '前の計画', 'measured': '前の数', 'priority': '高', 'status': 'open',
+               'reply': '窓口の返事', 'published_at': '2015-03-02 03:11:27', 'approval': 'design', 'open': [{'kind': 'url', 'url': 'x', 'worktree': '/w/a'}],
+               'draft_fields': ['approval', 'kind', 'measured', 'open', 'plan_mark', 'title']}
+
+        def ask(**draft):
+            self.calls.clear(), self.sets.clear()
+            with open(self.draft, 'w') as f:
+                json.dump({'item': {'kind': 'question', 'title': 't', 'open': [{'kind': 'url', 'url': 'x'}], **draft}}, f, ensure_ascii=False)
+            return cr.act(self.row(), {'todo': [dict(old)]}, self.replace_run())
+        out = ask(plan_mark='今の計画', approval='plan', reply='担当の返事', status='closed', published_at='z')
+        self.assertEqual(self.sets, [{'plan_mark': '今の計画', 'approval': 'plan', 'measured': None, 'draft_fields': ['approval', 'kind', 'open', 'plan_mark', 'title']}])
+        self.assertEqual(out['fields'], ['plan_mark', 'approval', 'measured'])
+        self.assertIn('返事の欄は変えていない', self.calls[-1][3])
+        old['draft_fields'].remove('approval')  # 何の承認かを窓口が決めた
+        ask(plan_mark='今の計画', approval='plan', measured='前の数')
+        self.assertEqual(self.sets, [{'plan_mark': '今の計画', 'draft_fields': ['kind', 'measured', 'open', 'plan_mark', 'title']}])
+
+    def test_a_refused_replacement_changes_nothing(self):
+        with open(self.draft, 'w') as f:
+            json.dump({'item': {'kind': 'question', 'title': 't', 'why': '新しい本文', 'how': '選ぶ'}}, f, ensure_ascii=False)
+        out = cr.act(self.row(), {'todo': [{'id': 'legend-size', 'child': 'kid-l', 'title': 't', 'status': 'open'}]}, self.run_ok(fail_on=['todo', 'edit']))
+        self.assertEqual((out['acted'], [c[:2] for c in self.calls]), ('back', [['todo', 'edit'], ['send', 'kid-l']]))
+        self.assertIn('チケットは前のまま', self.calls[1][3])
 
     def test_a_question_is_not_brought_back_with_the_template_reply(self):
         """本人のコメントが質問なら、返事の無い下書きでは差し替えも戻しもせず、担当に答えを書かせる"""
@@ -277,7 +353,7 @@ class Act(unittest.TestCase):
             self.assertIn('"reply"', self.calls[0][3])
         self.assertEqual(bring_back('線はどっちに引くの？', '凡例の幅を 2 倍にします'), 'replaced')
         self.assertEqual(bring_back('線が太い。直して'), 'replaced')  # 質問でないコメントは、今までの文で戻す
-        self.assertEqual(self.calls[1][6], '作り直した: t')
+        self.assertEqual(next(c for c in self.calls if '--field' in c)[6], '作り直した: t')
         self.assertEqual(bring_back('線はどっちに引くの？', at='2015-03-02 03:41:57'), 'replaced')  # もう返事をした質問
 
     def test_held_child_is_left_to_the_coordinator(self):

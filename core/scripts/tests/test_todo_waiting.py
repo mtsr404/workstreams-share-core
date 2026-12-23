@@ -139,6 +139,25 @@ class WaitingFlow(unittest.TestCase):
             self.edit('reply', '表のいちばん下に出ます')
         self.assertEqual([t['id'] for t in self.read()['todo']], ['item-w'])
 
+    def test_set_file_takes_a_field_off_and_remembers_whose_it_is(self):
+        """値が null の欄は外す。窓口が書き換えた欄は、担当の下書きから来た欄の記録から外す。スクリプトが下書きを当てた分は窓口の言い直しに数えない"""
+        with coord.StateEdit() as s:
+            s['todo'][0].update(source='child_item', draft_fields=['how', 'why', 'work_stage'])
+        path = os.path.join(os.path.dirname(self.state), 'set.json')
+
+        def put(**fields):
+            with open(path, 'w') as f:
+                json.dump(fields, f, ensure_ascii=False)
+            with contextlib.redirect_stdout(io.StringIO()):
+                coord.todo_edit(argparse.Namespace(id='item-w', field=None, value=None, json=False, show=False, set_file=path))
+            return self.read()['todo'][0]
+        with mock.patch.dict(os.environ, {'COORD_ROUTE_SEND': '1'}):
+            t = put(work_stage=None, why='合計は下', draft_fields=['how', 'why'])
+        self.assertEqual((t.get('work_stage'), t['why'], t['draft_fields'], t.get('edited_by_coord')), (None, '合計は下', ['how', 'why'], None))
+        self.assertNotIn('work_stage', t)
+        t = put(why='合計は表の下')
+        self.assertEqual((t['draft_fields'], t['edited_by_coord']), (['how'], ['why']))
+
     def test_progress_reply_hides_the_item_until_the_result(self):
         msg = self.edit('reply', '担当に合計の出し方を確認させています。結果が届いたら返します')
         s = self.read()

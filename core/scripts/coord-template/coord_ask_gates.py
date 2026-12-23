@@ -448,7 +448,7 @@ def turn_refusal(pr, dash=None, is_merged=None):
         return f'{pr_word(pr)} は窓口の決めた順番の表に無いので、まだ入れない。窓口が表に足し、順番が来たら監視が通知する'
     asking = asking_prs(rows, read('state.json', {}), read('answers.json', []))
     if pr in asking:
-        return f'{pr_word(pr)} は、入れてよいという本人の答えがまだ無い (答え待ち・差し戻し・条件つきの答え)。承認が届き、順番が来てから入れる。条件が済んだなら、窓口に coord.py merge-order --pr {pr} --state go を頼む'
+        return f'{pr_word(pr)} は、入れてよいという本人の選択がまだ無い (答え待ち・差し戻し・条件つきの答え)。コメントだけの答えでは入れられない。選択肢を付けた短いチケットを窓口が出し直す。選択が届き、順番が来てから入れる'
     if f'turn:{pr}' in read(TURN_TOLD, {}):
         return None  # 番が来たと通知した後に、答えを待っていた前の PR が順番に戻っても止めない
     before = ahead(pr, rows, is_merged or (lambda n: merged_now(n, dash)), asking)

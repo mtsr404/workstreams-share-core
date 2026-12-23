@@ -1914,6 +1914,30 @@ def latest_comment(item_id, answers):
     return max(mine, key=lambda a: str(a.get('at') or '')) if mine else None
 
 
+# 担当が下書きを出し直しても、チケットに残す欄: 窓口とスクリプトが付ける物 (本人とのやりとり・出した時刻・持ち主と結び付き・閉じ方)。
+# これ以外の欄は、下書きの物に全部置き換える。置き換える欄の方を並べると、後から足した欄が抜けて古いまま残り、
+# 計画の指紋が古いままだと、本人の承認が前の計画に結び付く
+KEPT_ITEM_FIELDS = frozenset((
+    'id', 'status', 'source', 'from_child', 'draft_fields', 'child', 'task', 'ledger_row', 'thread', 'models',
+    'drafted_at', 'draft_at', 'published_at', 'revised_at', 'revised_fields', 'quoted_comment_at', 'edited_by_coord', 'detail_moved',
+    'reply', 'reply_at', 'reply_to', 'answers', 'answered_in', 'history',
+    'waiting_since', 'waiting_reason', 'wait_reason', 'held', 'closed_note', 'reissue_of', 'reask_of', 'closes', 'keeps', 'keep_reason', 'keep_off_area'))
+
+
+# 窓口が決めたら残す欄 (何の承認か・優先の種類・期限・重要さ)。担当の下書きから来た値 (draft_fields にある) なら、新しい下書きに合わせる
+WINDOW_DECIDES = ('approval', 'priority', 'due', 'important')
+
+
+def draft_content(item):
+    """担当の下書きのうち、チケットの内容になる欄 (空の欄と、チケットの側に残す欄を除く)"""
+    return {k: v for k, v in layers.renamed_fields('item', item).items() if v not in (None, '', []) and k not in KEPT_ITEM_FIELDS}
+
+
+def never_shown(item):
+    """担当の下書きを一覧に出そうとして、出す前のチェックで閉じたチケットか (本人は 1 度も見ていない)"""
+    return item.get('source') == 'child_item' and item.get('status') == 'closed' and not item.get('published_at')
+
+
 REMADE = '作り直した: '  # コメントで作り直したチケットを一覧へ戻すとき、下書きに返事が無ければ入れる文の頭 (coord_route.replace_item)
 
 
@@ -1938,6 +1962,13 @@ def unanswered_question_errors(item, reply, answers, before=None):
     return [f"本人の {at[slice(5, 16)].replace('-', '/')} のコメントは質問なのに、返事の欄に答えが無い ("
             + ('前の返事のまま' if same and not template_reply(reply, item) else '「作り直した: <題>」のような定型の文では戻さない') + ')。'
             '返事の 1 文目に質問への答えそのものを書く (本文と図に答えがあっても、返事の欄だけで分かるように書く)']
+
+
+def closed_question_errors(item, closing, answers):
+    """置き換えて閉じるチケット closing に、まだ返していない本人の質問があるのに、新しいチケット item の返事に答えが無ければ止める理由。
+    閉じると質問ごと本人の一覧から消えるので、同じ名前で戻すときと同じく、答えを新しいチケットの返事に書かせる"""
+    reply = '' if is_progress_reply(item.get('reply')) else item.get('reply')
+    return [f"置き換える {o['id']}: {e}" for o in closing for e in unanswered_question_errors({**o, 'title': item.get('title')}, reply, answers, o)]
 
 
 # 出来事を待つタスクで、見直しの時刻が無く、状態が「変化なし」のもの。夜の整理が条件を確認せずに転記していないかを出す

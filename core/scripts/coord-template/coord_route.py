@@ -19,6 +19,7 @@ import coord_trials
 import layers
 import os
 import re
+import tempfile
 import time
 
 from coord_common import DASH, STATE, load_config, read_json, _epoch
@@ -222,27 +223,27 @@ def run_coord(args):
 
 
 TODO_WAITING_KEY = 'todo_waiting'
-REPLACE_FIELDS = ('title', 'decide', 'why', 'why_owner', 'reader_reply', 'checked', 'how', 'options', 'images', 'steps', 'acts', 'work_stage', 'evidence',
-                  'open', 'flows', 'sources_read', 'facts_table', 'cross_check', 'searched', 'priority', 'due', 'important', 'purpose', 'multi')
 
 
 def replace_target(draft, item, child, state):
-    """担当の下書きが差し替える先の開いたチケット (一覧か待ち)。同じ担当で、下書きのファイル名・closes・題のどれかが当たるもの。
+    """担当の下書きが差し替える先の開いたチケット (一覧か待ち)。同じ担当で、下書きのファイル名か題が当たるもの。
+    ファイル名が新しく、closes に前のチケットの id があれば、差し替えずに新しいチケットとして出し、前のチケットを閉じる (None を返す)。
+    前の id の内容を入れ替えると、名前を変えて出し直した担当の意図と違い、前のコメントと新しい内容が 1 枚に混ざる。
     担当の下書きの多くは、すでにあるチケットの差し替え。新しいチケットとして足そうとすると
     「同じ題」「確認したことが一字一句同じ」「置き換えるチケットが一覧に無い (待ちにある)」で返される"""
     import coord_common
     stem = draft_item_id(draft, set())
     title = str(item.get('title') or '').strip()
-    wanted = [stem] + [c for c in (item.get('closes') or []) if isinstance(c, str)]
     tasks = coord_common.child_open_task_ids(state, child)
     opened = [(k, t) for k in ('todo', TODO_WAITING_KEY) for t in state.get(k) or [] if t.get('status', 'open') == 'open']
     # 窓口が手で足したチケット (task にタスクの id だけ、担当の欄が空) も同じ担当のものとして見る。見ないと同じ下書きを -2 の付いた別のチケットで足していた
     mine = [(k, t) for k, t in opened if coord_common.belongs_to_child(t, child, tasks)]
-    for want in wanted:
-        hit = next(((k, t) for k, t in mine if t.get('id') == want), None) \
-            or next(((k, t) for k, t in opened if t.get('id') == want and not t.get('child') and t.get('task')), None)  # 同じ id で、担当の欄が空・task のある窓口が手で足したチケット
-        if hit:
-            return hit
+    hit = next(((k, t) for k, t in mine if t.get('id') == stem), None) \
+        or next(((k, t) for k, t in opened if t.get('id') == stem and not t.get('child') and t.get('task')), None)  # 同じ id で、担当の欄が空・task のある窓口が手で足したチケット
+    if hit:
+        return hit
+    if any(t.get('id') in (item.get('closes') or []) for _, t in mine):
+        return None
     return next(((k, t) for k, t in mine if title and str(t.get('title') or '').strip() == title), None)
 
 
@@ -255,34 +256,47 @@ def revises_own_item(draft, child, state):
                for k in ('todo', TODO_WAITING_KEY) for t in state.get(k) or [])
 
 
+def _same_field(name, new, old):
+    """欄の内容が同じか。open の worktree は取り込むときに窓口が絶対パスを補うので、比べない"""
+    if name == 'open' and isinstance(new, list) and isinstance(old, list):
+        bare = lambda rows: [{k: v for k, v in o.items() if k != 'worktree'} if isinstance(o, dict) else o for o in rows]  # noqa: E731
+        return bare(new) == bare(old)
+    return new == old
+
+
 def replace_item(target, item, row, run, reply, answered=lambda: None):
-    """差し替え: 内容が同じなら何もしない (a)。違えば欄を書き換え、待ちにあれば一覧へ戻す (b)。チェックは todo edit が今どおり掛ける"""
+    """差し替え: 内容が同じなら何もしない (a)。違えば下書きの欄を全部、1 回の todo edit で置き換え、待ちにあれば一覧へ戻す (b)。
+    残すのは coord_common.KEPT_ITEM_FIELDS と、窓口が足した欄だけ。チェックは todo edit が今どおり掛け、止まれば 1 つも変わらない"""
+    import coord_common
     where, old = target
     iid = old['id']
     # 差し替えの本文 (why) にも、一覧に出すときと同じ「■ 決めること: …」の行を頭に付ける (付けないと差し替えたチケットだけ頭の行が消える)
-    want = dict(item)
+    want = coord_common.draft_content(item)
     decide = item.get('decide', old.get('decide'))
-    if 'why' in item and decide:
-        import coord_common
+    if 'why' in want and decide:
         want['why'] = coord_common.why_with_decide({'kind': item.get('kind', old.get('kind', 'question')), 'decide': decide, 'why': item.get('why')})
-    changed = [f for f in REPLACE_FIELDS if f in want and want.get(f) != old.get(f)]
+    for f in coord_common.WINDOW_DECIDES:
+        if old.get(f) and f not in (old.get('draft_fields') or []):
+            want.pop(f, None)  # 窓口が決めた値。下書きの値で戻すと、答えの扱いと並び順が変わる
+    changed = [f for f in want if not _same_field(f, want[f], old.get(f))]
+    changed += [f for f in old.get('draft_fields') or [] if f in old and f not in want and f not in coord_common.KEPT_ITEM_FIELDS]  # 下書きから消えた欄
     waiting = where == TODO_WAITING_KEY
     if not changed and not waiting:
         told = reply(f'{iid} は同じ内容で一覧に出ている (窓口が差し替え済み)。出し直さなくてよい')
         return {'acted': 'same', 'id': iid, 'replied': told}
     back = str(item.get('reply') or '').strip()
     if waiting:  # 欄を書き換える前に見る (途中で止めると、本文だけ新しく返事の無いチケットが待ちに残る)
-        import coord_common
         errors = coord_common.unanswered_question_errors({**old, 'title': item.get('title') or old.get('title')}, back, read_json(coord_common.ANSWERS, []), old)
         if errors:
             told = reply(f'{iid} は差し替えず、一覧にも戻していない:\n{errors[0]}\n下書き {row["draft"]} の item に "reply": "<答え>" を書いて、coord-checkpoint ask で出し直す')
             return {'acted': 'back', 'id': iid, 'act_note': errors[0][:300], 'replied': told}
-    for f in changed:
-        v = want[f]
-        args = ['todo', 'edit', iid, '--field', f, '--value', v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)] + ([] if isinstance(v, str) else ['--json'])
-        code, out = run(args)
+    if changed:
+        with tempfile.NamedTemporaryFile('w', suffix='.json', encoding='utf-8') as f:
+            json.dump({**{x: want.get(x) for x in changed}, 'draft_fields': sorted(want)}, f, ensure_ascii=False)
+            f.flush()
+            code, out = run(['todo', 'edit', iid, '--set-file', f.name])
         if code != 0:
-            told = reply(f'{iid} を下書き {row["draft"]} で差し替えようとして、欄 {f} のチェックで止まった:\n{out[-1500:]}\n直して coord-checkpoint check → ask で出し直す')
+            told = reply(f'{iid} を下書き {row["draft"]} で差し替えようとして、チェックで止まった (チケットは前のまま):\n{out[-1500:]}\n直して coord-checkpoint check → ask で出し直す')
             return {'acted': 'back', 'id': iid, 'act_note': out[-300:], 'replied': told}
     if waiting:
         stop = answered()  # 差し替えの間に窓口が返事をしたら一覧へ戻さない
@@ -294,7 +308,8 @@ def replace_item(target, item, row, run, reply, answered=lambda: None):
         if code != 0 or '戻した' not in out:
             told = reply(f'{iid} の内容は差し替えたが、待ちから一覧へ戻せなかった:\n{out[-1500:]}\n直して出し直す (別の話なら下書きに keeps と keep_reason を書く)')
             return {'acted': 'back', 'id': iid, 'act_note': out[-300:], 'replied': told}
-    told = reply(f'{iid} を下書きのとおり差し替えた ({"・".join(changed) or "内容は同じ"})' + ('。待ちから一覧へ戻した' if waiting else '。一覧に出ている') + '。窓口は言い直していない')
+    told = reply(f'{iid} を下書きのとおり差し替えた ({"・".join(changed) or "内容は同じ"})' + ('。待ちから一覧へ戻した' if waiting else '。一覧に出ている') + '。窓口は言い直していない'
+                 + ('。返事の欄は変えていない (一覧に出ている間は窓口が書く)。変えたいなら窓口へ伝える' if back and not waiting and back != str(old.get('reply') or '').strip() else ''))
     return {'acted': 'replaced', 'id': iid, 'fields': changed, 'replied': told}
 
 
@@ -399,14 +414,24 @@ def act(row, state, run=None, replied=None):
                 item = (json.load(f) or {}).get('item') or {}
         except (OSError, ValueError, KeyError) as e:
             return {'acted': 'error', 'act_note': f'下書きが読めない: {e}'[:200]}
-        existing = {t.get('id') for k in ('todo', 'todo_drafts', 'questions', 'todo_waiting') for t in state.get(k) or []}
+        import coord_common
+        existing = {t.get('id') for k in ('todo', 'todo_drafts', 'questions', 'todo_waiting') for t in state.get(k) or []
+                    if not (coord_common.never_shown(t) and t.get('from_child') == os.path.abspath(row['draft']))}
         target = replace_target(row['draft'], item, child, state)
         if target:
             return replace_item(target, item, row, run, reply, answered)
+        # 閉じてよいのは、担当が自分で持つ開いたチケットだけ (一覧か待ち)。ほかの担当のチケットの id を書かれても閉じない
+        tasks = coord_common.child_open_task_ids(state, child)
+        opened = {t['id']: t for k in ('todo', TODO_WAITING_KEY) for t in state.get(k) or [] if t.get('id') and t.get('status', 'open') == 'open'}
+        named = [c for c in dict.fromkeys(item.get('closes') or []) if c in opened]
+        closes = [c for c in named if coord_common.belongs_to_child(opened[c], child, tasks)]
+        others = [c for c in named if c not in closes]
+        errors = coord_common.closed_question_errors(item, [opened[c] for c in closes], read_json(coord_common.ANSWERS, []))
+        if errors:
+            told = reply(f'一覧に出していない:\n{errors[0]}\n下書き {row["draft"]} の item に "reply": "<答え>" を書いて、coord-checkpoint ask で出し直す')
+            return {'acted': 'back', 'act_note': errors[0][:300], 'replied': told}
         # 同じ担当の開いたチケットに同じ題があれば出さない (窓口がコピーから出した後に、担当が同じ題で出し直すことがある。
         # コピーの道は下書きと違うので todo add の二重の確認では止まらない)。置き換えるなら下書きの closes に書く
-        import coord_common
-        tasks = coord_common.child_open_task_ids(state, child)
         same = [t['id'] for k in ('todo', 'todo_drafts', 'todo_waiting') for t in state.get(k) or []
                 if coord_common.belongs_to_child(t, child, tasks) and str(t.get('title') or '').strip() == str(item.get('title') or '').strip()
                 and t.get('id') not in (item.get('closes') or [])]
@@ -426,9 +451,7 @@ def act(row, state, run=None, replied=None):
             told = reply(f'チケットの下書き {row["draft"]} を一覧に出せなかった (取り込みで止まった):\n{out[-1500:]}\n直して coord-checkpoint check → ask で出し直す')
             return {'acted': 'back', 'id': iid, 'act_note': out[-300:], 'replied': told}
         pub = ['todo', 'publish', iid]
-        # 閉じた (本人が答えた) チケットは置き換えられないので外す。残すと「同じ担当の開いたチケットに無い id」で止まる
-        open_ids = {t.get('id') for t in state.get('todo') or [] if t.get('status', 'open') == 'open'}
-        closes = [c for c in item.get('closes') or [] if c in open_ids]
+        # 閉じた (本人が答えた) チケットは置き換えられないので、closes から外してある
         if closes:
             pub += ['--closes'] + closes
         if item.get('keeps'):
@@ -444,7 +467,8 @@ def act(row, state, run=None, replied=None):
                   '同じ担当の開いたチケットと重なるときは、下書きの JSON に closes (置き換えて閉じる id) か keeps と keep_reason を書く。直して coord-checkpoint check → ask で出し直す')
             return {'acted': 'back', 'id': iid, 'act_note': out[-300:], 'replied': told}
         # 返事が届かなければ担当は知らず、窓口の待ちにも質問が残る。記録に残して比べで数える
-        told = reply(f'一覧に出した ({iid})。あなたの言葉のまま出し、窓口は言い直していない。本人の答えは窓口の{layers.scripts_word()}がそのまま届ける')
+        told = reply(f'一覧に出した ({iid})。あなたの言葉のまま出し、窓口は言い直していない。本人の答えは窓口の{layers.scripts_word()}がそのまま届ける'
+                     + (f"。closes の {' '.join(others)} はほかの担当のチケットなので閉じていない" if others else ''))
         return {'acted': 'published', 'id': iid, 'replied': told}
     if row.get('route') == 'back':
         told = reply(f'チケットの下書き {row.get("draft")} は一覧に出すチェックで止まる: {row.get("why")}\n'

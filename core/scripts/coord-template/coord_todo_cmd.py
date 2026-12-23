@@ -182,7 +182,8 @@ def child_item_fields(path):
     if not child.get('kind'):
         _coord.die(f'{path} にチケットの欄が無い')
     out = {k: v for k, v in layers.renamed_fields('item', child).items() if v not in (None, '', [])}
-    out.update(source='child_item', from_child=os.path.abspath(path))
+    # どの欄が下書きから来たかを残す。出し直した下書きから消えた欄だけをチケットから外し、窓口が足した欄 (優先など) は残すため
+    out.update(source='child_item', from_child=os.path.abspath(path), draft_fields=sorted(coord_common.draft_content(child)))
     # 言い切りに根拠 (evidence・PR・URL・ログ) が無い下書きでも、本人に見える欄の頭に推定のラベルを付けない
     # (ラベルが何を指すか本人に分からず、確認したことの欄と食い違うこともあった)。
     # 代わりに止めない注意 unverified_claim_warnings が、根拠の無い言い切りを出して数える (evidence を足すか、言い切りを外す)
@@ -260,6 +261,9 @@ def todo_add(a):
         if early:
             _coord.die('取り込まなかった: ' + early)
     with _coord.StateEdit() as s:
+        if getattr(a, 'from_child', None):  # 出す前のチェックで閉じた同じ下書きは、同じ id で取り込み直す (id に -2 を付けない)
+            s['questions'] = [t for t in s.get('questions', []) if not (t.get('id') == a.id and coord_common.never_shown(t)
+                                                                       and t.get('from_child') == os.path.abspath(a.from_child))]
         ids = {t['id'] for k in ('todo', 'todo_drafts', 'questions', TODO_WAITING) for t in s.get(k, [])}
         if a.id in ids:
             _coord.die(f'{a.id} は todo か questions に既にある (別の id にする)')
@@ -278,6 +282,8 @@ def todo_add(a):
                      reply_choice=list(a.reply_choice.partition(':')[::2]) if g('reply_choice') else None, evidence=list(g('evidence') or []),
                      approval=approval[0] if len(approval) == 1 else approval)
         item.update({k: v for k, v in given.items() if v}, id=a.id)
+        if item.get('draft_fields'):  # 引数で書いた欄は窓口の物
+            item['draft_fields'] = [x for x in item['draft_fields'] if not given.get(x)]
         coord_common.split_reader_reply(item)  # 「当たらない」の返しは本人の画面に出ない欄へ (担当の下書きと同じ関数)
         # 担当を待たせるチケットと分かるようにする (付け忘れると、手の空いた担当の監視が再開させるかの判定を誤る)
         if not item.get('child'):
@@ -475,11 +481,17 @@ def todo_publish(a):
         if versions:
             a.closes = named + versions
             print(f"前の案を閉じる: {' '.join(versions)}")
+        closing = [t for k in ('todo', TODO_WAITING) for t in s.get(k) or [] if t.get('id') in (getattr(a, 'closes', None) or [])]
+        unanswered = coord_common.closed_question_errors(drafts[i], closing, _coord.read_json(_coord.ANSWERS, []))
+        if unanswered:
+            _coord.die('一覧に出さなかった:\n  ' + '\n  '.join(unanswered) + f'\n  このチケットの reply に答えを書いて出し直す (窓口なら todo edit {a.id} --field reply)')
         t = drafts.pop(i)
         coord_common.mark_outgoing_shown(t)  # 人に送る文: 本人に見せた版の指紋を残す (次の版で前の版の誤りを書かせる)
         t['why'] = why_with_decide(t)
         coord_common.wrap_item_text(t)
         t['published_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
+        if t.get('reply'):
+            t['reply_at'] = t['published_at']
         try:
             import coord_ask_gates
             coord_ask_gates.note_order(t, t['published_at'])
@@ -611,7 +623,7 @@ def resolved_opens(opens):
 
 
 def edit_updates(a):
-    """todo edit で書き換える {欄: 値}。--set-file は複数の欄をまとめて差し替える JSON
+    """todo edit で書き換える {欄: 値}。--set-file は複数の欄をまとめて差し替える JSON。値が null の欄はチケットから外す
     (1 欄ずつ替えると、まだ古い別の欄でチェックに止められる)"""
     if getattr(a, 'set_file', None):
         with open(a.set_file, encoding='utf-8') as fh:
@@ -642,7 +654,7 @@ def unfold_note(item_id, why):
 
 
 # 本人の一覧のチケットのカードに描かない欄 (確認したこと・チェックへの返し・担当とタスクの結び付け)。この欄だけを書き換えても、本人に見せ直さない
-QUIET_FIELDS = ('checked', 'reader_reply', 'child', 'task')
+QUIET_FIELDS = ('checked', 'reader_reply', 'child', 'task', 'draft_fields')
 
 
 def todo_edit(a):
@@ -659,8 +671,14 @@ def todo_edit(a):
         before_item = json.loads(json.dumps(t, ensure_ascii=False))  # 書き換える前のチケット (チェックの前からの欠けと比べる)
         known = set(_coord.item_errors(t))  # 前からの欠け (古いチケット) では止めず、この書き換えで増えた欠けだけで止める
         for x, v in updates.items():
-            if t.get('source') == 'child_item' and x != 'reply' and x not in t.get('edited_by_coord', []):
+            by_script = os.environ.get('COORD_ROUTE_SEND')  # 担当の下書きをスクリプトが当てる (窓口の言い直しに数えない)
+            if t.get('source') == 'child_item' and x != 'reply' and not by_script and x not in t.get('edited_by_coord', []):
                 t.setdefault('edited_by_coord', []).append(x)
+            if t.get('draft_fields') and not by_script:
+                t['draft_fields'] = [f for f in t['draft_fields'] if f != x]
+            if v is None:
+                t.pop(x, None)
+                continue
             t[x] = coord_common.break_sentences(v) if x in coord_common.WRAPPED_FIELDS else v
         if 'task' in fields and 'child' not in fields:
             # 担当を付け替えたら child も揃える。止まる前の検査と答えの届け先は child を先に見るので、
@@ -682,7 +700,7 @@ def todo_edit(a):
                 t.pop('child')
         if 'checked' in fields:
             coord_common.split_reader_reply(t)  # 書き換えた確認したことの「当たらない」の返しも、本人の画面に出ない欄へ
-        if 'open' in fields:
+        if t.get('open') and 'open' in fields:
             t['open'] = resolved_opens(t['open'])
         if hit('priority', 'due', 'important'):
             errors = priority_errors(t) if t.get('priority') or hit('priority', 'important') else []
@@ -825,6 +843,8 @@ def todo_priority(a):
             found[i]['priority'] = a.value
             if a.due:
                 found[i]['due'] = a.due
+            if found[i].get('draft_fields'):  # 窓口が決めた欄。担当が出し直しても残す
+                found[i]['draft_fields'] = [x for x in found[i]['draft_fields'] if x != 'priority' and not (a.due and x == 'due')]
             errors = priority_errors(found[i])
             if errors:
                 _coord.die(' / '.join(errors))

@@ -529,7 +529,7 @@ class DraftCheckedBeforeSending(WithRuntime):
                 with open(os.path.join(d, 'dashboard', name), 'w', encoding='utf-8') as f:
                     json.dump(data, f)
             put('merge-order.json', {'rows': [{'pr': '11', 'state': 'ask'}, {'pr': '12', 'state': 'wait'}]})
-            self.assertIn('答えがまだ無い', go('./bin/merge-turn.sh 11 abc'))
+            self.assertIn('選択がまだ無い', go('./bin/merge-turn.sh 11 abc'))
             self.assertIsNone(go('./bin/merge-turn.sh 12 abc'))
             put('merge-order.json', {'rows': [{'pr': '11', 'state': 'wait'}, {'pr': '12', 'state': 'wait'}]})
             self.assertIsNotNone(go('./bin/merge-turn.sh 12 abc'))
