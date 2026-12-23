@@ -48,6 +48,22 @@ class Route(unittest.TestCase):
         self.assertIn('kid-m', why)  # 開いたチケットを持つ kid-m の範囲 (凡例) に触れる
         self.assertEqual(self.r({'kind': 'child_ask', 'child': 'kid-l', 'body': '着手の順を聞きたい'})[0], 'coord')
 
+    def test_revising_own_item_skips_the_area_check(self):
+        """同じ id の自分のチケットの差し替えは、ほかの担当の範囲の語があっても一覧へ。ほかの下書きには今までどおり掛ける"""
+        ev = {'kind': 'child_ask', 'child': 'kid-l', 'body': f'チケット: {self.draft("地図の隅の箱", "凡例の直しが待っている")}'}  # 下書きの id は d
+        own = {'id': 'd', 'child': 'kid-l', 'kind': 'question', 'title': '前の題'}
+        entry = self.state['todo'][0]
+
+        def routed(todo=(), waiting=()):
+            self.state.update(todo=[entry, *todo], todo_waiting=list(waiting))
+            return self.r(ev)[0]
+        self.assertEqual(routed(), 'coord')  # 新しいチケット
+        self.assertEqual(routed([own]), 'list')
+        self.assertEqual(routed(waiting=[own]), 'list')
+        self.assertEqual(self.r(ev, check=lambda item: ['案の絵が無い'])[0], 'back')  # 出す前のチェックは差し替えにも掛かる
+        for other in ({**own, 'child': 'kid-n'}, {**own, 'status': 'done'}, {**own, 'id': 'd-2', 'title': '地図の隅の箱'}, {**own, 'child': '', 'task': 'T-9'}):
+            self.assertEqual(routed([other]), 'coord', other)
+
     def test_auditor_question_with_a_draft_is_routed_like_a_child_question(self):
         """監査役の下書き付きの question も、担当の質問と同じ道で振り分ける。status と下書きの無い question は外す"""
         ev = {'kind': 'auditor', 'msg_type': 'question', 'child': 'kid-l', 'body': f'チケット: {self.draft("週の表の注を足すか")}'}

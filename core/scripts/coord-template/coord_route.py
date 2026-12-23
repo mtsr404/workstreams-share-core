@@ -170,7 +170,8 @@ def route(ev, state=None, config=None, check=None):
         same = [t['id'] for t in state.get('todo') or [] if (t.get('child') or t.get('task')) == ev.get('child') and t.get('status', 'open') == 'open'
                 and t.get('kind') == 'question']
         text = _text(item.get('title'), item.get('decide'), item.get('why'))
-        over = overlapping_children(text, ev.get('child'), config.get('child_areas'), state)
+        # 自分のチケットの差し替えには掛けない (もう一覧に出した話で、理由の文にほかの担当の範囲の語があるだけで窓口に回っていた)
+        over = [] if revises_own_item(m.group(1), ev.get('child'), state) else overlapping_children(text, ev.get('child'), config.get('child_areas'), state)
         if over:
             return 'coord', 'ほかの担当の範囲にかかる: ' + ', '.join(over), {'draft': path}
         return 'list', 'チェックを通る。担当の言葉のまま一覧へ' + (f' (同じ担当の開いた質問 {len(same)} 件は担当が閉じるか置き換える)' if same else ''), {'draft': path, 'same_child_open': same}
@@ -243,6 +244,15 @@ def replace_target(draft, item, child, state):
         if hit:
             return hit
     return next(((k, t) for k, t in mine if title and str(t.get('title') or '').strip() == title), None)
+
+
+def revises_own_item(draft, child, state):
+    """下書きが、同じ id の自分の開いたチケット (一覧か待ち) の差し替えか。replace_target と違い、題か closes だけが当たる物は数えない
+    (別の id の下書きは、新しい話のことがある)"""
+    import coord_common
+    iid, tasks = draft_item_id(draft, set()), coord_common.child_open_task_ids(state, child)
+    return any(t.get('id') == iid and t.get('status', 'open') == 'open' and coord_common.belongs_to_child(t, child, tasks)
+               for k in ('todo', TODO_WAITING_KEY) for t in state.get(k) or [])
 
 
 def replace_item(target, item, row, run, reply, answered=lambda: None):

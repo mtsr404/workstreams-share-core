@@ -237,7 +237,7 @@ class StalledTwice(unittest.TestCase):
 
 
 class QueueWait(unittest.TestCase):
-    ANSWERS = [{'at': at(40)}, {'at': at(5)}, {'at': at(1)}]  # 番号 0・1・2 の答え
+    ANSWERS = [{'at': at(40 if i == 100 else 5 if i == 101 else 1)} for i in range(200)]  # 番号 100 は 40 時間前・101 は 5 時間前・ほかは 1 時間前
 
     def setUp(self):
         import tempfile
@@ -256,7 +256,7 @@ class QueueWait(unittest.TestCase):
         return r, out
 
     def test_approved_wait_is_counted_apart_with_the_approval_time(self):
-        r, out = self.split([{'pr': '123', 'state': 'wait', 'note': '承認済み (1、abc1234)'}])
+        r, out = self.split([{'pr': '123', 'state': 'wait', 'note': '承認済み (101、abc1234)'}])
         self.assertEqual((out['ids'], out['queue']), ([], [r['id']]))
         self.assertEqual(out['queue_wait'], {'n': 1, 'oldest_h': 5.0})  # 待ち始めは聞いた時刻でなく、承認の答えの時刻
 
@@ -268,21 +268,25 @@ class QueueWait(unittest.TestCase):
             self.assertEqual(out['ids'], [r['id']], rows)
             self.assertEqual(out['queue_wait']['n'], 0)
 
+    def test_a_number_inside_a_name_is_not_an_answer_number(self):
+        r, out = self.split([{'pr': '123', 'state': 'wait', 'note': '承認済み (merge-123、abc1234)'}])  # 「merge-123」の数は答えの番号でない
+        self.assertEqual(out['ids'], [r['id']])
+
     def test_re_ask_conflict_failure_or_not_in_the_table_stays_neglect(self):
-        for rows in ([{'pr': '123', 'state': 'ask', 'note': '承認済み (1)'}], [{'pr': '123', 'state': 'wait', 'note': '承認済み (1)。衝突を解いた後に聞き直す'}],
-                     [{'pr': '123', 'state': 'wait', 'note': '承認済み (1)。CI の失敗を直す'}], [{'pr': '999', 'state': 'wait', 'note': '承認済み (1)'}]):
+        for rows in ([{'pr': '123', 'state': 'ask', 'note': '承認済み (101)'}], [{'pr': '123', 'state': 'wait', 'note': '承認済み (101)。衝突を解いた後に聞き直す'}],
+                     [{'pr': '123', 'state': 'wait', 'note': '承認済み (101)。CI の失敗を直す'}], [{'pr': '999', 'state': 'wait', 'note': '承認済み (101)'}]):
             r, out = self.split(rows)
             self.assertEqual(out['ids'], [r['id']], rows)
 
     def test_wait_over_a_day_after_the_approval_returns_to_neglect(self):
-        r, out = self.split([{'pr': '123', 'state': 'wait', 'note': '承認済み (0)'}])  # 承認は 40 時間前
+        r, out = self.split([{'pr': '123', 'state': 'wait', 'note': '承認済み (100)'}])  # 承認は 40 時間前
         self.assertEqual(out['ids'], [r['id']])
         self.assertEqual(out['queue_wait'], {'n': 1, 'oldest_h': 40.0})  # 順番待ちの数と長さには残る
 
     def test_a_merged_pr_or_no_pr_is_not_a_queue_wait(self):
-        r, out = self.split([{'pr': '123', 'state': 'wait', 'note': '承認済み (1)'}], pr_state='merged')
+        r, out = self.split([{'pr': '123', 'state': 'wait', 'note': '承認済み (101)'}], pr_state='merged')
         self.assertEqual(out['ids'], [r['id']])
-        r, out = self.split([{'pr': '123', 'state': 'wait', 'note': '承認済み (1)'}], tasks=('child:x',))
+        r, out = self.split([{'pr': '123', 'state': 'wait', 'note': '承認済み (101)'}], tasks=('child:x',))
         self.assertEqual(out['ids'], [r['id']])
 
 

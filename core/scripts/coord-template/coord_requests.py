@@ -771,7 +771,7 @@ def queue_waits(now_s, answers=None):
             continue
         m = re.search(r'(\d+)\s*$', str(r.get('pr') or ''))
         paren = re.search(r'承認済み\s*[(（]([^)）]*)', str(r.get('note') or ''))
-        at = [_sec(answers[int(n)].get('at')) for n in re.findall(r'(?<![\w])\d{1,5}(?![\w])', paren.group(1) if paren else '')
+        at = [_sec(answers[int(n)].get('at')) for n in re.findall(r'(?<![\w-])\d{3,5}(?![\w-])', paren.group(1) if paren else '')
               if int(n) < len(answers) and isinstance(answers[int(n)], dict) and answers[int(n)].get('at')]
         if m and at:
             out[m.group(1)] = max(at)
