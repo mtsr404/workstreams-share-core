@@ -1,6 +1,7 @@
 """coord-checkpoint ask の 2 つの確認: 24 時間以内の本人の答えを見せる・窓口が決めた、PR を入れる順番を見せる (coord_ask_gates)"""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -243,6 +244,49 @@ class Order(Base):
             for fact, stops in (({'base': 'main'}, True), ({'base': 'other'}, False), (None, True)):
                 with mock.patch.object(coord_common, 'pr_state', return_value=fact):
                     self.assertEqual(bool(g.turn_refusal('12', self.dir)), stops, fact)
+
+    def batch(self, rows, merged=(), state=None, answers=None):
+        g.write_json_atomic(os.path.join(self.dir, g.ORDER), {'rows': rows})
+        items = [{'id': f"i{r['pr']}", 'pr': r['pr'], 'approval': 'print', 'child': 'child-a' if r['pr'] == '11' else 'child-b'} for r in rows]
+        answers = [{'question_id': i['id'], 'choices': ['刷る'], 'at': '2015-04-13 06:00:00'} for i in items] if answers is None else answers
+        with FakeLayers(project={'layer.json': {'ordered_approvals': ['print'], 'merge_batch': {'command': './press.sh', 'max': 3}}}):
+            return self.turn(state or {'questions': items}, answers, merged)
+
+    def test_waiting_prs_are_put_in_one_batch(self):
+        row = lambda pr, **kw: {'pr': pr, 'state': 'wait', 'sha': pr * 20, **kw}  # noqa: E731
+        self.batch([row('11'), row('12', after='11'), row('13'), row('14', sha=''), row('15'), row('16')])
+        told = [(s[0], s[1]) for s in self.sent]
+        self.assertEqual(told, [('child-a', '順番が来た: #11'), ('child-b', 'まとめて入れる組に入った: #13'), ('child-b', 'まとめて入れる組に入った: #15')])
+        pairs = ' '.join(f'{p}:{p * 20}' for p in ('11', '13', '15'))
+        self.assertIn(f'./press.sh {pairs}\n', self.sent[0][2])  # 上限の 3 本。先に入れる PR が残る 12 と、承認されたコミットの分からない 14 は入れない
+        not_in = lambda n: False  # noqa: E731
+        self.assertIsNone(g.turn_refusal(pairs, self.dir, not_in))
+        self.assertIsNone(g.turn_refusal(' '.join(pairs.split()[:2]), self.dir, not_in))
+        for bad in (f"{pairs} 16:{'16' * 20}", pairs.replace('13' * 20, '99' * 20), ' '.join(reversed(pairs.split()))):
+            self.assertIn('組と合わない', g.turn_refusal(bad, self.dir, not_in))
+        self.batch([row('11'), row('12'), row('13'), row('15')], merged=['11', '13'])
+        self.assertEqual([s[1] for s in self.sent], ['順番が来た: #12', 'まとめて入れる組に入った: #15'])  # 外れた PR は、次の番で改めて組む
+
+    def test_one_pr_is_not_kept_waiting_for_a_batch(self):
+        row = lambda pr, **kw: {'pr': pr, 'state': 'wait', 'sha': pr * 20, **kw}  # noqa: E731
+        for rows in ([row('11')], [row('11'), row('12', sha='')], [row('11', sha=''), row('12')]):
+            g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {})
+            self.batch(rows)
+            self.assertEqual([s[1] for s in self.sent], ['順番が来た: #11'])
+            self.assertNotIn('press.sh', self.sent[0][2])
+
+    def test_the_command_takes_only_a_full_commit(self):
+        run = lambda *a: subprocess.run([sys.executable, os.path.join(os.path.dirname(g.__file__), 'coord.py'), 'merge-order', *a], capture_output=True, text=True)  # noqa: E731
+        self.assertEqual(run('--help').returncode, 0)
+        r = run('--pr', '11', '--sha', 'abc123')
+        self.assertEqual((r.returncode, '40 桁' in r.stderr), (2, True))
+
+    def test_approved_commit_is_dropped_when_asked_again(self):
+        g.set_order(['11'])
+        g.set_order(pr='11', sha='a' * 40)
+        self.assertEqual(g.order_rows()[0]['sha'], 'a' * 40)
+        g.set_order(pr='11', state='ask')
+        self.assertNotIn('sha', g.order_rows()[0])
 
     def test_approval_before_its_turn_still_goes_to_the_list(self):
         draft = os.path.join(self.dir, 'legend-900b.json')

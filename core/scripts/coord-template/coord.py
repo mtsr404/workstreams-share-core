@@ -1978,6 +1978,12 @@ def ignored(x, *flags, store_true=()):
         x.add_argument(f, action='store_true', help=argparse.SUPPRESS)
 
 
+def full_sha(text):
+    if not re.fullmatch(r'[0-9a-f]{40}', text):
+        raise argparse.ArgumentTypeError('コミットは 40 桁で書く')
+    return text
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='cmd', required=True)
@@ -2235,7 +2241,10 @@ def main():
     x.add_argument('--no-relay', help=f'{layers.child_word()}へ渡さずに処理済みにするときの一言 (記録に残る)'); x.set_defaults(fn=answers_done)
 
     x = sub.add_parser('merge-order', help='PR を入れる順番の表 (dashboard/merge-order.json)。PR を並べると置き換え、--pr と --state で 1 行を直す。引数が無ければ出す')
-    x.add_argument('prs', nargs='*'); x.add_argument('--pr'); x.add_argument('--state', choices=('wait', 'ask', 'go', 'done')); x.add_argument('--note'); x.add_argument('--json', action='store_true')
+    x.add_argument('prs', nargs='*'); x.add_argument('--pr'); x.add_argument('--state', choices=('wait', 'ask', 'go', 'done')); x.add_argument('--note')
+    x.add_argument('--sha', type=full_sha, help='--pr のとき: 本人が承認したコミット (40 桁)。書いた PR だけを、まとめて入れる組に入れる')
+    x.add_argument('--after', help='--pr のとき: 先に入れる PR。入るまで組に入れない')
+    x.add_argument('--json', action='store_true')
     x.set_defaults(fn=lambda a: __import__('coord_ask_gates').order_command(a))
     chk = sub.add_parser('check').add_subparsers(dest='sub', required=True)
     x = chk.add_parser('list'); x.add_argument('--open', action='store_true', help='済んでいない点検だけを出す'); x.set_defaults(fn=check_list)

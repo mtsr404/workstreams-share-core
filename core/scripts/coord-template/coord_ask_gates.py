@@ -18,8 +18,9 @@ from coord_common import DASH, STATE, ANSWERS, file_lock, load_config, read_json
 
 RECENT_S = 24 * 3600
 SHOWN = 'ask-answers-shown.json'  # 担当に見せた答え {担当: [答えの id]}
-ORDER = 'merge-order.json'  # {"rows": [{"pr": "123", "state": "wait|ask|go|done", "note": …}], "updated_at": …}。上から順
+ORDER = 'merge-order.json'  # {"rows": [{"pr": "123", "state": "wait|ask|go|done", "note": …, "sha": 承認されたコミット, "after": 先に入れる PR}], "updated_at": …}。上から順
 TURN_TOLD = 'turn-told.json'  # 順番が来たと通知したもの {チケットの id か pr:<番号>: 時刻}。turn:<番号> は番が来た PR
+BATCH = 'merge-batch.json'  # 今まとめて入れてよい組 {prs: [{pr, sha}], at}。まとめるコマンドは、この組とコミットに合うときだけ通す
 STATES = ('wait', 'ask', 'go', 'done')  # ask は承認を取り直す PR。答えが出るまで後ろを止めない
 FAMILY_TAIL = re.compile(r'(?<=\d)[a-z]$|-\d$')  # 効果の集計 (effect.py) と同じ数え方
 COMMENT = 'コメント'  # 選択肢を選ばずに返したときに choices に入る言葉
@@ -231,6 +232,44 @@ def turn_notice(pr, state, answers, children):
     return item['id'], child, f"チケット {item['id']} への本人の選択は「{picked}」。承認の答えなら、{word} を入れてよい。承認でなければ何もしない"
 
 
+def batch_group(pr, rows, is_merged, asking, state, children):
+    """順番の来た PR pr から始めて、一緒に入れてよい行 [(行, 担当)]。値 merge_batch (command と max) が無い・pr をまとめられない・相手がいなければ空。
+    まとめられるのは、窓口が承認されたコミット (sha) を書いた行だけ。上限までそろうのは待たない。変えたファイルや衝突で外すのは、まとめるコマンドがする"""
+    batch = layers.value('merge_batch') or {}
+    live = [r for r in rows if r.get('state') != 'done' and pr_number(r['pr']) not in asking and not is_merged(pr_number(r['pr']))]
+    left = {pr_number(r['pr']) for r in rows if r.get('state') != 'done' and not is_merged(pr_number(r['pr']))}
+    items, out = {t.get('id'): t for k in ('questions', 'todo_waiting', 'todo_drafts', 'todo') for t in state.get(k) or [] if isinstance(t, dict)}, []
+    for r in live[next((i for i, r in enumerate(live) if pr_number(r['pr']) == pr), len(live)):] if batch.get('command') else []:
+        n = pr_number(r['pr'])
+        child = ledger_child(n, state, children) or next((t.get('child') for t in items.values() if pr_number(t.get('pr')) == n and t.get('child') in children), None)
+        if r.get('sha') and child and pr_number(r.get('after')) not in left:
+            out.append((r, child))
+        elif n == pr:
+            return []
+        if len(out) >= int(batch.get('max') or 2):
+            break
+    return out if len(out) > 1 else []
+
+
+def _open_batch(group):
+    prs = [{'pr': pr_number(r['pr']), 'sha': r['sha']} for r, _ in group]
+    write_json_atomic(_path(BATCH), {'prs': prs, 'at': time.strftime('%Y-%m-%d %H:%M:%S')})
+    return f"{layers.value('merge_batch')['command']} {' '.join(p['pr'] + ':' + p['sha'] for p in prs)}"
+
+
+def batch_refusal(pairs, dash, is_merged=None):
+    """まとめて入れるコマンドの並び "<PR>:<sha> …" を今流してはいけない理由の文。監視の決めた組に合い、先頭の PR の番なら None"""
+    want = [tuple(p.split(':', 1)) for p in pairs.split()]
+    allowed = [(p.get('pr'), p.get('sha')) for p in read_json(os.path.join(dash, BATCH), {}).get('prs') or []]
+    if not allowed or want[0] != allowed[0] or not set(want) <= set(allowed):
+        return 'まとめて入れる組が、監視の通知した組と合わない。通知にあるコマンドをそのまま流す'
+    asking = asking_prs(order_rows(dash), read_json(os.path.join(dash, 'state.json'), {}), read_json(os.path.join(dash, 'answers.json'), []))
+    back = [pr_word(n) for n, _ in want if n in asking]
+    if back:
+        return f"{'・'.join(back)} は、組を決めた後に承認を取り直すことになった。まとめずに、先頭の PR だけを 1 本で入れる"
+    return turn_refusal(want[0][0], dash, is_merged)
+
+
 def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=None):
     """順番の来た PR の担当へ 1 回だけ通知する。通知した名前 (turn_notice) の並び。送れなければ次の回にもう一度送る。
     順番の表・タスク・答えから毎回引くので、表を書く前に答えたチケットも、窓口が手で出したチケットも漏れない。
@@ -250,10 +289,17 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
             continue
         name, child, text = found
         subject = f'順番が来た: {pr_word(pr)}'
+        group = batch_group(pr, rows, is_merged, asking, state, children) if child else []
+        if group:
+            names = '・'.join(pr_word(r['pr']) for r, _ in group)
+            text += f"。{names} をまとめて 1 回で入れる。流すコマンド: {_open_batch(group)}\n外れた PR (OUT) は 1 本ずつ入れる。自分の PR が外れたら、続けて 1 本で入れる"
         if send(child, subject, text + '。入れる先が締められている間は、外れるまで待つ') if child else tell(subject, text + '。どの担当の PR か記録から決められないので、窓口が担当へ渡す'):
             told[name] = time.strftime('%Y-%m-%d %H:%M:%S')
             sent.append(name)
             turns[f'turn:{pr}'] = told[name]
+            for r, other in group[1:]:
+                send(other, f"まとめて入れる組に入った: {pr_word(r['pr'])}", f"{pr_word(r['pr'])} は {pr_word(pr)} の担当がまとめて入れるので、自分では入れずに待つ。"
+                     '入ったら、変えた画面を確認する。外れたら、順番が来たときに改めて通知する')
     if sent:
         with file_lock(path):
             write_json_atomic(path, {**read_json(path, {}), **{n: told[n] for n in sent}, **turns})  # 今回送った分だけ書く (間に --state ask が消した物を戻さない)
@@ -288,7 +334,7 @@ def _lowered(old, new):
     return [p for p, ahead_now in before(new).items() if p in was and ahead_now - was[p]]
 
 
-def set_order(prs=(), pr=None, state=None, note=None):
+def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None):
     """順番の表を書く (窓口の coord.py merge-order)。prs があれば並びを置き換え (前からある PR の状態は残す)、pr があればその行の状態と一言を直す。書いた後の行"""
     path = _path(ORDER)
     with file_lock(path):
@@ -306,8 +352,9 @@ def set_order(prs=(), pr=None, state=None, note=None):
             row = next((r for r in rows if pr_number(r['pr']) == pr_number(pr)), None)
             if not row:
                 raise ValueError(f'{pr_word(pr)} は順番の表に無い')
-            row.update({k: v for k, v in (('state', state), ('note', note), ('asked_at', time.strftime('%Y-%m-%d %H:%M:%S') if state == 'ask' else None)) if v is not None})
+            row.update({k: v for k, v in (('state', state), ('note', note), ('sha', sha), ('after', after), ('asked_at', time.strftime('%Y-%m-%d %H:%M:%S') if state == 'ask' else None)) if v is not None})
             if state == 'ask':
+                row.pop('sha', None)  # 承認を取り直す PR に、前に承認されたコミットを残さない
                 _forget_turn(pr_number(pr))
         write_json_atomic(path, {'rows': rows, 'updated_at': time.strftime('%Y-%m-%d %H:%M:%S')})
     return rows
@@ -331,6 +378,8 @@ def turn_refusal(pr, dash=None, is_merged=None):
     """PR pr を今入れてはいけない理由の文。自分の番なら None。窓口と同じ PC の担当はフック (coord_send_guard.merge_order_refusal) が、
     別の PC の担当は coord-checkpoint order --check が呼ぶ"""
     dash = dash or DASH
+    if ':' in str(pr) and '/' not in str(pr):
+        return batch_refusal(str(pr), dash, is_merged)
     read = lambda name, default: read_json(os.path.join(dash, name), default)  # noqa: E731
     pr, rows = pr_number(pr), order_rows(dash)
     if not in_table(pr, rows):
@@ -363,7 +412,7 @@ def order_command(a):
     """coord.py merge-order [<PR>...] / --pr <PR> --state wait|go|done [--note …]。引数が無ければ表を出す"""
     if a.prs or a.pr:
         try:
-            rows = set_order(a.prs, a.pr, a.state, a.note)
+            rows = set_order(a.prs, a.pr, a.state, a.note, a.sha, a.after)
         except ValueError as e:
             raise SystemExit(str(e))
     else:
