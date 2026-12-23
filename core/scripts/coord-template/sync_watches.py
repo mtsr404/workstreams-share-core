@@ -447,7 +447,7 @@ def watch_folded(now_s=None, notify=None, seen_path=None, state=None, answers=No
             seen[t['id']] = now_s
         (notify or _sync_live.notify_coordinator)(f'FOLDED-WAITING 本人の答え待ちなのに畳まれて 6 時間を超えたチケット {len(due)} 件', '\n'.join(lines)
             + '\n本人には一覧の下に畳まれて見えていない。窓口が「一覧に戻した」と言っても本人には見えない。止まっている作業があれば、'
-              '本人に 1 行で「下げた X で Y が止まっている」と通知するか、待たずに進められる形に直す。本人がコメントするか、窓口が作り直して todo edit で戻すと' + layers.scripts_word() + 'が畳みを外す')
+              '本人に 1 行で「下げた X で Y が止まっている」と通知するか、待たずに進められる形に直す。畳みは、本人がコメントすると' + layers.scripts_word() + 'が外す。窓口が todo edit で書き直しただけでは外れない (外すなら --unfold を付ける)')
         _sync_live.write_json_atomic(path, {k: v for k, v in seen.items() if any(t.get('id') == k for t in state.get('todo') or [])})
     return unfolded, [t['id'] for t, _ in due]
 

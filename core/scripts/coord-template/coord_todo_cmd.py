@@ -645,8 +645,20 @@ def todo_edit_with_facts(a):
             print(facts.replace('\n', ' / '))
 
 
+def reshown_fold_note(item_id, why):
+    """書き直して見せ直したチケットが下げられていたとき。下げた後に本人が答え・コメントしていれば畳みを外し、していなければ下げたまま残す。出す 1 行
+    (担当の文の差し替えで外すと、本人が下げたチケットが、本人が何もしていないのに一覧の上へ戻る)"""
+    if item_id not in lowered_now_ids():
+        return ''
+    marks = coord_common.marks_by_item(_coord.read_json(_coord.LOWERED, {}) or {}, _coord.read_json(_coord.STATE, {}))
+    if item_id in coord_common.answered_after_lowered(marks, _coord.read_json(_coord.ANSWERS, [])):
+        return unfold_note(item_id, why)
+    return (f"{item_id} は本人が {str(marks[item_id].get('at') or '')[_MD_HM]} に下げ、その後に答えもコメントもしていないので、下げたままにした "
+            '(一覧の下に畳まれている。本人が見たいと言ったときは todo edit に --unfold を付けて外す)')
+
+
 def unfold_note(item_id, why):
-    """本人が下げて畳んだチケットを、窓口が一覧へ戻す・作り直して見せるときに畳みを外す。出す 1 行"""
+    """本人が下げて畳んだチケットの畳みを外す。出す 1 行"""
     row = coord_common.unfold_lowered(item_id, why, path=_coord.LOWERED, state=_coord.read_json(_coord.STATE, {}))
     if row:
         return f"{item_id} は本人が {str(row.get('at') or '')[_MD_HM]} に下げて畳まれていたので、畳みを外した (本人の一覧の上に見える)"
@@ -814,9 +826,13 @@ def todo_edit(a):
         print(stay)
         if hit('reply'):
             print(stay, file=sys.stderr)
-    # 一覧へ戻した・作り直して見せ直したチケットが畳まれたままだと、本人には見えない
-    if moved == 'listed' or (listed and reshow):
-        note = unfold_note(a.id, f"窓口が todo edit で{'一覧へ戻した' if moved == 'listed' else '作り直して見せ直した'}")
+    # 畳みを外すのは、下げた後に本人が触ったときだけ (直した結果を見せるため)。触っていなければ下げたまま残す
+    if listed and getattr(a, 'unfold', False):
+        note = unfold_note(a.id, '窓口が todo edit --unfold で見せ直した')
+        if note:
+            print(note)
+    elif moved == 'listed' or (listed and reshow):
+        note = reshown_fold_note(a.id, f"下げた後に本人が答え・コメントしたチケットを、窓口が todo edit で{'一覧へ戻した' if moved == 'listed' else '作り直して見せ直した'}")
         if note:
             print(note)
     elif listed and a.id in lowered_now_ids():

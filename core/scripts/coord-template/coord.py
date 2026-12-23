@@ -2022,6 +2022,7 @@ def main():
     x.add_argument('--set-file', help='複数の欄をまとめて差し替える {"欄": 値, ...} の JSON。チェックは差し替えた後のチケットに 1 回掛ける')
     x.add_argument('--value'); x.add_argument('--json', action='store_true')
     x.add_argument('--show', action='store_true', help='返事が作業中の通知の形でも、答えなので一覧に出し直す')
+    x.add_argument('--unfold', action='store_true', help='本人が下げたチケットの畳みを外して、一覧の上に見せ直す (付けなければ、下げた後に本人が答え・コメントしたときだけ外れる)')
     x.add_argument('--keep-reason', help='待ちから戻すとき、同じ担当の開いた質問と別の話なら「別の話: <何が別か>」'); x.set_defaults(fn=todo_edit_with_facts)
     x = todo.add_parser('priority', help='優先の種類と期限をまとめて書き、一覧を並べ直す'); x.add_argument('value', nargs='?')
     x.add_argument('ids', nargs='*'); x.add_argument('--due'); x.add_argument('--missing', action='store_true')

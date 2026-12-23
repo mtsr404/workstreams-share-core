@@ -186,7 +186,7 @@ def lowered_in_effect(row, now_str):
 
 def unfold_lowered(item_id, why, path=None, log_path=None, state=None):
     """本人が下げて畳んだチケットの下げた記録を外す (タスクに付いたフラグなら、同じタスクのチケット全部の分)。外した記録 (下げた時の内容) を返し、
-    記録が無ければ None。下げて畳まれたチケットを窓口が作り直して一覧へ戻しても、畳まれたままでは本人に見えない。本人の注意力に頼らないために外す"""
+    記録が無ければ None。呼ぶのは、下げた後に本人が答え・コメントしたとき (answered_after_lowered) と、窓口が todo edit --unfold か todo move で明示したときだけ"""
     path = path or LOWERED
     st = read_json(STATE, {}) if state is None else state
     row = marks_by_item(read_json(path, {}) or {}, st).get(item_id)

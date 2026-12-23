@@ -1,5 +1,5 @@
 """本人が優先を下げて畳んだチケットの畳みを外す場面と、畳まれたまま残ったチケットの監視。
-畳みを外すのは、本人がそのチケットにコメントしたときと、窓口がチケットを書き直して一覧へ戻したとき。
+畳みを外すのは、下げた後に本人がそのチケットに答え・コメントしたとき。本人が触っていなければ、窓口や担当が書き直しても下げたまま残す (窓口が明示したときは外す)。
 畳まれたチケットは本人の目に入らないので、本人の答えを待つチケットが畳まれたままだと、それを待つ担当の作業も進まない。
 そこで監視は、畳まれたまま答えを待つチケットと、それで止まっている作業を窓口へ通知する (通知するだけで止めはしない)"""
 import argparse
@@ -31,7 +31,7 @@ class EditUnfolds(unittest.TestCase):
     def setUp(self):
         self.base_setup()
         self.lowered = os.path.join(os.path.dirname(self.state), 'lowered.json')
-        self.write_lowered({'q1': {'at': '2015-04-18 08:00:01'}})
+        self.write_lowered({'q1': {'at': '2015-03-29 08:00:01'}})  # 本人のコメント (03-30) より前に下げた
         p = mock.patch.object(coord, 'LOWERED', self.lowered)
         p.start()
         self.addCleanup(p.stop)
@@ -49,20 +49,76 @@ class EditUnfolds(unittest.TestCase):
         code, out = self.edit('reply', '直した')
         self.assertEqual(code, 0)
         self.assertIn('q1 を待ちから一覧へ戻した', out)
-        self.assertIn('q1 は本人が 04-18 08:00 に下げて畳まれていたので、畳みを外した', out)
+        self.assertIn('q1 は本人が 03-29 08:00 に下げて畳まれていたので、畳みを外した', out)
         self.assertEqual(self.low(), {})
         with open(os.path.join(os.path.dirname(self.state), 'lowered-unfolded.jsonl')) as f:
             row = json.loads(f.readline())
-        self.assertEqual((row['id'], row['lowered']['at']), ('q1', '2015-04-18 08:00:01'))
+        self.assertEqual((row['id'], row['lowered']['at']), ('q1', '2015-03-29 08:00:01'))
 
-    def test_rewriting_a_listed_item_unfolds(self):
+    def listed_then_lowered(self, mark):
+        """コメントに答えて一覧へ戻した後に、本人が下げたチケット"""
+        self.write_lowered({})
         self.assertEqual(self.edit('why', FIXED)[0], 0)
-        self.edit('reply', '直した')
-        self.write_lowered({'q1': {'at': '2015-04-18 09:00:01'}})
+        self.assertEqual(self.edit('reply', '直した')[0], 0)
+        self.write_lowered(mark)
+
+    # 下げ方の 2 つ。until があるものは「朝まで下げる」(戻る時刻はまだ来ていない)
+    AFTER_COMMENT = ({'at': '2030-04-18 09:00:01'}, {'at': '2030-04-18 09:00:01', 'until': '2099-04-19 09:00:00'})
+    BEFORE_COMMENT = ({'at': '2015-03-29 08:00:01'}, {'at': '2015-03-29 08:00:01', 'until': '2099-04-19 09:00:00'})
+
+    def test_rewriting_keeps_the_item_lowered_when_the_owner_did_nothing(self):
+        self.listed_then_lowered({})
+        n = 0
+        for row in self.AFTER_COMMENT:
+            for env in ({}, {'COORD_ROUTE_SEND': '1'}):  # 窓口の書き直しと、担当の下書きをスクリプトが当てる書き直し
+                n += 1
+                with self.subTest(row=row, env=env), mock.patch.dict(os.environ, env):
+                    self.write_lowered({'q1': row})
+                    code, out = self.edit('why', FIXED + f'。図を {n} 枚足した')
+                    self.assertEqual(code, 0, out)
+                    self.assertIn('q1 は本人が 04-18 09:00 に下げ、その後に答えもコメントもしていないので、下げたままにした', out)
+                    self.assertEqual(self.low(), {'q1': row})
+                    with open(self.state) as f:  # 文は替わっている
+                        self.assertIn(f'図を {n} 枚足した', json.load(f)['todo'][0]['why'])
+        self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.state), 'lowered-unfolded.jsonl')))
+
+    def test_coordinator_can_ask_to_unfold(self):
+        self.listed_then_lowered({})
+        for n, (field, row) in enumerate((f, r) for f in ('why', 'checked') for r in self.AFTER_COMMENT):  # checked は本人に見せ直さない欄
+            with self.subTest(field=field, row=row):
+                self.write_lowered({'q1': row})
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    coord.todo_edit(argparse.Namespace(id='q1', field=field, value=FIXED + f'。図を {n} 枚足した', json=False, show=False, unfold=True))
+                self.assertIn('畳みを外した', out.getvalue())
+                self.assertEqual(self.low(), {})
+
+    def test_reply_to_a_comment_older_than_the_lowering_keeps_it_lowered(self):
+        mark = {'q1': {'at': '2030-04-18 09:00:01'}}
+        self.write_lowered(mark)
+        self.assertEqual(self.edit('why', FIXED)[0], 0)
+        code, out = self.edit('reply', '直した')
+        self.assertEqual(code, 0, out)
+        self.assertIn('q1 を待ちから一覧へ戻した', out)
+        self.assertIn('下げたままにした', out)
+        self.assertEqual(self.low(), mark)
+
+    def test_rewriting_unfolds_when_the_owner_commented_after_lowering(self):
+        self.listed_then_lowered({})
+        for n, row in enumerate(self.BEFORE_COMMENT):
+            with self.subTest(row=row):
+                self.write_lowered({'q1': row})
+                code, out = self.edit('why', FIXED + f'。図を {n} 枚足した')
+                self.assertEqual(code, 0, out)
+                self.assertIn('畳みを外した', out)
+                self.assertEqual(self.low(), {})
+
+    def test_mark_past_its_morning_says_nothing(self):
+        self.listed_then_lowered({'q1': {'at': '2015-04-18 21:00:01', 'until': '2015-04-19 09:00:00'}})
         code, out = self.edit('why', FIXED + '。色見本の図も足した')
-        self.assertEqual(code, 0)
-        self.assertIn('畳みを外した', out)
-        self.assertEqual(self.low(), {})
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('下げたまま', out)
+        self.assertNotIn('畳みを外した', out)
 
     def test_edit_that_does_not_reshow_says_owner_cannot_see_it(self):
         self.assertEqual(self.edit('why', FIXED)[0], 0)
