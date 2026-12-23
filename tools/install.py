@@ -35,6 +35,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -408,6 +409,15 @@ def cmd_rollback(a):
     return 1 if warns else 0
 
 
+def daily_script(argv):
+    """crontab の行が呼ぶスクリプトを書いて場所を返す。cron は短い PATH で動くので、今の PATH を書いておく
+    (書かないと、node などを自分のフォルダに入れた人の毎日の更新が「node を動かせない」で止まる)"""
+    path = os.path.join(home(), 'daily.sh')
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(f'#!/bin/sh\n# tools/install.py schedule が書いた。node などの場所を変えたら schedule を流し直す\nexport PATH={shlex.quote(os.environ.get("PATH", ""))}\nexec {" ".join(shlex.quote(x) for x in argv)}\n')
+    return path
+
+
 def cmd_schedule(a):
     cfg, st = config(), state()
     if not st.get('current'):
@@ -422,7 +432,7 @@ def cmd_schedule(a):
     if where:
         print(f'毎日 {hh:02d}:{mm:02d} に update --apply を流すよう載せた ({where}。記録 {log})')
     else:
-        line = f'{mm} {hh} * * * ' + ' '.join(f"'{x}'" for x in argv) + f" >> '{log}' 2>&1"
+        line = f'{mm} {hh} * * * sh {shlex.quote(daily_script(argv))} >> {shlex.quote(log)} 2>&1'
         print(f'この PC のアダプターは毎日の実行を持たない。crontab -e で次の 1 行を足す:\n{line}')
     _ = cfg
     return 0

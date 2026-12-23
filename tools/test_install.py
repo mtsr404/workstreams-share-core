@@ -183,6 +183,21 @@ class Install(unittest.TestCase):
         self.assertNotIn('machine', adapters)
         self.assertEqual(adapters.get('runtime'), 'orca')
 
+    def test_daily_script_finds_tools_under_the_short_path_of_cron(self):
+        # cron は短い PATH で動く。schedule を流したときの PATH が書かれていなければ、自分のフォルダに入れた node が見つからない
+        import importlib.util
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location('ws_install', os.path.join(HERE, 'install.py'))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        place = tempfile.mkdtemp(dir=self.tmp)
+        odd = os.path.join(place, "it's a (bin)")  # 空白・引用符・括弧のあるフォルダ
+        shutil.copytree(self.bin, odd)
+        with mock.patch.dict(os.environ, {'WORKSTREAMS_INSTALL_HOME': place, 'PATH': odd + ':/usr/bin:/bin'}):
+            script = mod.daily_script(['/bin/sh', '-c', 'node; echo "$0"', 'a b'])
+        out = subprocess.run(['/bin/sh', script], env={'HOME': self.home, 'PATH': '/usr/bin:/bin'}, capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout.split('\n')[:2]), (0, ['v24.0.0', 'a b']), out.stderr)
+
     def test_init_refuses_folder_inside_bigger_repository(self):
         inner = os.path.join(self.tmp, 'big')
         os.makedirs(os.path.join(inner, 'sub'))
