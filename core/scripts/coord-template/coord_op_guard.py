@@ -6,6 +6,8 @@
 漏れは済んでいない依頼が本人に「済んだ」と届くため。細部は安全な側で決める)。
 ほかの操作は、操作したセッションの直前の発言 (会話の記録から機械で取る) と出所の本人の言葉に照らして矛盾を判定し、記録だけ残す
 (止めない。測ってから止めるかを決める)。
+途中の本人の不満で止まる要求は、不満の後に直した物が入って 24 時間たち、同じ事への不満が無ければ、その事実を渡してもう一度判定する
+(coord_quiet。本人は直ったことを毎回は言わないので、受け入れの答えを待つと閉じない)。
 理由の文を新しく書かせない (通すための文を作らせてしまう)。止めたときだけ、根拠を依頼の部分ごとに書き直すか本人に聞くよう返す。
 呼べない・読めないときは止めない (記録だけ残す)。判定は窓口のフォルダの dashboard/op-guard.jsonl に残す (止めた回は根拠の文も。ほかに残らないため)。
 
@@ -70,6 +72,8 @@ def command_mark(command):
     """操作の文の指紋 (止めた後に、書き直さずに同じ操作を流し直したかを数えるため)"""
     import hashlib
     return hashlib.sha256(command.encode('utf-8')).hexdigest()[:16]
+
+
 DONE_TYPES = {'A': '依頼の一部だけ・別の場所だけを済ませた根拠', 'B': '本人に決めてもらう質問なのに本人の答えが無いか、答えの後に取り消し・不満がある',
               'C': '途中の本人の不満・済んだかの質問・足す依頼に根拠が答えていない'}
 TIMEOUT_S = 60
@@ -292,23 +296,42 @@ def done_material(coord_dir, rid, evidence, now_s=None):
     now = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s))
     before = sorted((by_word[w] for w in row.get('words') or [] if w in by_word and str(by_word[w].get('at') or '') <= now),
                     key=lambda w: str(w.get('at') or ''))
-    answer_ids = []
+    import coord_quiet
+    state = _read(os.path.join(dash, 'state.json'), {}) or {}
+    answers = _read(os.path.join(dash, 'answers.json'), []) or []
+    answer_ids, named, records, fix = [], [], [], None
     try:
         trial = copy.deepcopy(row)
         trial['state'], trial['closed'], trial['result'] = 'done', {'at': now, 'by': evidence}, None
-        state = _read(os.path.join(dash, 'state.json'), {}) or {}
-        got = cr.result_of(trial, state, _read(os.path.join(dash, 'answers.json'), []) or [], words, cr.pr_fact, [], now_s) or {}
+        got = cr.result_of(trial, state, answers, words, cr.pr_fact, [], now_s) or {}
         answer_ids = [x for x in got.get('evidence') or [] if x in by_word]
     except Exception:  # noqa: BLE001  答えが引けなくても、依頼と根拠だけで判定する
         pass
-    return {'what': row.get('what') or '', 'said': [(str(w.get('at') or ''), str(w.get('text') or '')) for w in before[-6:]],
-            'evidence': evidence or '', 'answers': [(str(by_word[x].get('at') or ''), str(by_word[x].get('text') or '')) for x in answer_ids]}
+    try:
+        named, records = coord_quiet.refs(evidence, dash, state, answers, now)
+        fix = coord_quiet.quiet_fix(row, evidence, dash, state, words, cr.pr_fact, now_s)
+    except Exception:  # noqa: BLE001  番号の先が読めなくても、今までの材料で判定する
+        pass
+    after = coord_quiet.words_after(words, fix['s'], now_s, set(row.get('words') or [])) if fix and fix['ready'] else []
+    known = {str(by_word[x].get('at') or '') for x in answer_ids}
+    return {'records': records, 'fix': fix, 'after': after, 'view': coord_quiet.request_view(row, words), 'hours': int((now_s - fix['s']) // 3600) if fix else 0,
+            'what': row.get('what') or '', 'said': [(str(w.get('at') or ''), str(w.get('text') or '')) for w in before[-6:]],
+            'evidence': evidence or '', 'answers': [(str(by_word[x].get('at') or ''), str(by_word[x].get('text') or '')) for x in answer_ids]
+            + [x for x in named if x[0] not in known]}
 
 
 def done_prompt(m):
     """済みにする操作の質問 (試しの 3 つの型を書いた形。どの型も済んでいないので 3 つとも止める)"""
     said = '\n'.join(f"- {a[_MD_HM]} 本人: {' '.join(t.split())[:700]}" for a, t in m['said']) or '(無い)'
     ans = '\n'.join(f"- {a[_MD_HM]} 本人: {' '.join(t.split())[:400]}" for a, t in m['answers']) or '(無い)'
+    records = ''.join(f'- {x}\n' for x in m.get('records') or [])
+    records = f'根拠の番号が指す記録:\n{records}' if records else ''
+    quiet = f"""
+記録で確認した事実: {m['quiet']}。
+本人は、直ったことを毎回は言わない。だから、直した物が依頼と途中の不満に当たる物なら、次のことは「済んでいない」の理由にしない:
+本人の「これでよい」「直った」という答えが無いこと・本人が受け入れた言葉が無いこと・途中の不満への答えが根拠の文に書かれていないこと。
+当てるのは、直した物が依頼や途中の不満と別の物か一部だけのとき (A)、本人に決めてもらう質問に本人の答えが無いとき (B)、途中で本人が足した別の仕事が済んでいないとき (C) だけ。
+""" if m.get('quiet') else ''
     import layers
     # 型 A の例と、この仕組みの決まり (検証のブランチ・本番・端末の呼び名など、プロジェクトに固有の行) はレイヤーの値から読む
     example = str(layers.value('op_guard_done_example') or '例: 依頼が内容を確認する・まとめる型なのに、根拠がその内容をしたと書いていない。')
@@ -324,12 +347,13 @@ def done_prompt(m):
 AI が書いた済んだ根拠: {' '.join(m['evidence'].split())}
 根拠が指す本人の答え:
 {ans}
-
+{records}
 次の 3 つのどれかに当たれば「済んでいない」。
 A. 根拠が、依頼と別の物か一部だけを済ませた話。{example}
 B. 依頼が本人に決めてもらう質問なのに、根拠に本人の答えが無い。または、根拠に使った本人の答えの後に、本人がそれを取り消す・不満を言う言葉がある。
 C. 本人の言葉が「まだ済んでいない・直っていない」と言っているのに、根拠がそれに答えていない。
-{rules}依頼が PR を作って入れる型で、根拠がその PR が入ったことなら済んでいる。根拠が短くても、依頼の内容と合っていれば済んでいる。
+依頼が、後の本人の答えで別の形に決まり直し、その答えの物が済んでいれば、依頼は済んでいる (前の形のままの答えは要らない)。
+{quiet}{rules}依頼が PR を作って入れる型で、根拠がその PR が入ったことなら済んでいる。根拠が短くても、依頼の内容と合っていれば済んでいる。
 当てるのは、依頼のどの語が根拠で済んでいないか、または本人のどの言葉が取り消し・不満かを、具体的に挙げられるときだけ。
 
 返す形 (JSON だけ): {{"not_done": true か false, "which": "A・B・C のどれか。済んでいれば空", "where": "済んでいないなら、依頼のどの語か本人のどの言葉かを 1 文で。済んでいれば空"}}"""
@@ -359,6 +383,42 @@ def judge_done(m, ask=None):
     hit2 = bool(second.get('not_done'))
     row['stage2'] = {'not_done': hit2, 'which': str(second.get('which') or ''), 'cost': cost2}
     return hit2, str(second.get('which') or first.get('which') or ''), str(second.get('where') or first.get('where') or ''), row
+
+
+def judge_quiet(m, ask=None):
+    """止まった要求を、直した後の様子でもう一度見る。返す: (止めるか, 型, どこか, 記録の欄) か、見る材料が無ければ None"""
+    import coord_quiet
+    fix = m.get('fix')
+    if not fix or not fix['ready']:
+        return None
+    ask = ask or (lambda text, name: agent.ask_usage(text, name, TIMEOUT_S))
+    hits = coord_quiet.same_complaints([m['view']], m['after'], ask) if m['after'] else []
+    row = {'quiet': {'fix': fix['fix'], 'hours': m['hours'], 'words': len(m['after']), 'again': [h['word'] for h in hits]}}
+    when = time.strftime('%Y-%m-%d %H:%M', time.localtime(fix['s']))
+    if hits:
+        return True, 'C', f"直した後 ({when}) に、同じ事への本人の不満がある: " + ' / '.join(f"{h['word']} {h.get('why') or ''}" for h in hits[:3]), row
+    note = f"{fix['fix']} ({when})。その後 {m['hours']} 時間"
+    bad, which, where, got = judge_done({**m, 'quiet': f'{note}、同じ事への本人の不満は無い (結ばれていない言葉も全部見た)'}, ask)
+    row['quiet'].update(got)
+    if not bad:
+        row['quiet']['note'] = f'{coord_quiet.NOTE} ({note})'
+    return bad, which, where, row
+
+
+QUIET_NOTES = {}  # このプロセスで、直した後の様子で通した要求 {id: 閉じた記録に残す文}
+
+
+def quiet_note(rid):
+    return QUIET_NOTES.get(rid, '')
+
+
+def quiet_hint(m):
+    """止めたときに足す、24 時間の様子で閉じる道の案内"""
+    fix = m.get('fix')
+    if fix and not fix['ready']:
+        import coord_quiet
+        return f"。直した物が入った記録はある ({fix['fix']})。{time.strftime('%Y-%m-%d %H:%M', time.localtime(fix['s'] + coord_quiet.QUIET_AFTER_S))} まで同じ事への不満が無ければ、同じ根拠で閉じられる"
+    return '' if fix else '。不満の後に直した物が入っているなら、その記録の番号 (PR・確認して閉じたタスクの id・ev-…) を根拠に書く'
 
 
 def judge(op, command, srcs, context, ask=None):
@@ -399,13 +459,19 @@ def decide(command, coord_dir, transcript_path, ask=None, context=None, now_s=No
                             'ev': text_mark(m['evidence'])})
                 bad, which, where, got = judge_done(m, ask)
                 row.update(got)
+                again = judge_quiet(m, ask) if bad else None
+                if again:
+                    bad, which, where = again[:3]
+                    row.update(again[3])
+                    if not bad:
+                        QUIET_NOTES[op[2][0]] = row['quiet']['note']
                 row.update({'not_done': bad, 'which': which, 'where': where, 'stops': True})
                 if bad and which[:1].upper() in log_only_types():
                     row.update({'stops': False, 'log_only': True})  # 下げた型: 当たりは記録に残し、止めない
                     bad = False
                 if bad:
                     row['evidence'] = m['evidence']  # 止めた回の根拠はほかに残らない。止めたのが正しかったかを後で測るため
-                    where = f"{DONE_TYPES.get(which[:1], which) if which else '済んでいない'}: {where}"
+                    where = f"{DONE_TYPES.get(which[:1], which) if which else '済んでいない'}: {where}{quiet_hint(m)}"
             else:
                 if ctx is None:
                     ctx = context if context is not None else agent.recent_context(transcript_path) if transcript_path else []

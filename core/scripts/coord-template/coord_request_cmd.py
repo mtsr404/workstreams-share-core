@@ -205,7 +205,9 @@ def request_cmd(a):
             error = cr.finish_error(row, a.evidence, _coord.read_json(_coord.STATE, {}), cr.pr_fact)
             if error:
                 _coord.die(f'済みにしなかった: {error}')
-            row['state'], row['closed'] = 'done', {'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'by': a.evidence}
+            import coord_op_guard
+            note = coord_op_guard.quiet_note(row['id'])  # 直した後の様子で通した回だけ
+            row['state'], row['closed'] = 'done', {'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'by': a.evidence + (f' / {note}' if note else '')}
         else:
             if not cr.owner_said(a.owner_said):
                 _coord.die('--owner-said に、本人が保留・止めると言った原文をそのまま書く (発言の記録に無い文では変えない)')

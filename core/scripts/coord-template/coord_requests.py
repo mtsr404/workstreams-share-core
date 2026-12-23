@@ -310,6 +310,19 @@ def open_tasks(row, state, pr):
     return out + [f'pr:{p}' for p in pr_refs(row, state) if (pr(p) or {}).get('state') not in ('merged', 'closed')]
 
 
+def effect_only(r, now_s):
+    """タスク r の残りが、もう入れた物の効果を後の日に見ることだけか。見る日が来ていれば、今の仕事なので数えない"""
+    needs = str(r.get('needs') or '')
+    return _sec(r.get('revisit_at')) > now_s and bool(_pattern('effect_look').search(needs)) and not _pattern('effect_work').search(needs) \
+        and bool(_pattern('effect_task').search(f"{r.get('what') or ''} {needs}"))
+
+
+def blocking_tasks(row, state, pr, now_s=None):
+    """済みにするのを止める開いたタスク。効果を後で見るだけのタスクは止めない (タスクは開いたまま残る)"""
+    led, now_s = _rows(state), now_s or time.time()
+    return [t for t in open_tasks(row, state, pr) if not (t.startswith('ledger:') and effect_only(led[t[7:]], now_s))]
+
+
 def child_moved(child, config=None):
     """担当の最後の報告か commit の時刻 (秒)"""
     reports = coord_common.read_reports(child)
@@ -692,9 +705,9 @@ def owner_said(text, words=None):
 
 def finish_error(row, evidence, state, pr):
     """済みにできない理由。ローカルのコードや決定の記録だけでは済みにしない"""
-    left = open_tasks(row, state, pr)
+    left = blocking_tasks(row, state, pr)
     if left:
-        return f"開いたタスクが残っている: {' '.join(left)}"
+        return f"開いたタスクが残っている: {' '.join(left)} (別の話のタスクなら request unlink で結びを外す)"
     ev = str(evidence or '').strip()
     if len(ev) < 4:
         return '--evidence に、入った PR・配ったバージョン・渡した物 (URL・チケット)・答えた時刻を書く'
@@ -738,7 +751,14 @@ def refresh(now_s=None, pr=None):
     except Exception as e:  # noqa: BLE001  チャットが読めなくても、結果の残りは埋める
         print('chat error', e, flush=True)
         pairs = []
+    import coord_quiet
+    try:  # モデルを呼ぶので、キーの外で先に見る
+        again = coord_quiet.new_complaints(data, words, now_s, DASH)
+    except Exception as e:  # noqa: BLE001  見られなくても監視は止めない (見た記録を残さないので、次の回にもう一度見る)
+        print('quiet request error', e, flush=True)
+        again = []
     with Edit() as data:
+        coord_quiet.reopen(data, again, now_s)
         sort_answers(data, words, answers, state, now_s)
         link_shown_items(data, state, now_s)
         close_merged(data, state, facts.get, words_at, now_s)
@@ -891,7 +911,8 @@ def result_of(row, state, answers, words, pr, pairs, now_s=None):
     if row.get('state') not in CLOSED_STATES:
         return None
     prev = row.get('result') or {}
-    closed_at = str((row.get('closed') or {}).get('at') or '')
+    import coord_quiet
+    closed_at, by = (str((row.get('closed') or {}).get(k) or '') for k in ('at', 'by'))
     kind, evidence, ev_s, told = STATE_RESULT.get(row['state'], ''), [], 0.0, None
     items = _linked_items(row, state)
     keys = [row['id']] + [t.partition(':')[2] for t in row['tasks'] if not t.startswith('child:')] + result_pr_refs(row, state)
@@ -916,6 +937,10 @@ def result_of(row, state, answers, words, pr, pairs, now_s=None):
                 kind = '出した'
                 evidence = [f"ledger:{r.get('id')} ({r.get('closed_how')}: {' '.join(str(r.get('evidence') or '').split())[:80]})" for r in closed_rows]
                 ev_s = max(_sec(r.get('closed_at')) for r in closed_rows)
+        if not evidence and coord_quiet.NOTE in by:
+            # 不満の後に直した物が入り、その後に同じ事への不満が無い: 直した物が入った記録 (本人の答えで決まったのではない)
+            evidence = list(dict.fromkeys(coord_quiet.EVENT_REF.findall(by)))
+            kind = '出した' if evidence else ''
         if not evidence:
             # 本人がチケットに答えて決まった: 要求の言葉のうちチケットへの答えか、要求のチケットへの答え (閉じるより前の最後)
             item_words = [w for w in words if w.get('item') and (w['id'] in row['words'] or w.get('item') in items)
