@@ -116,6 +116,15 @@ class ServerOpensInBrowser(Base):
             self.assertEqual(fl.module('machine').OPENED, [])
         self.assertEqual((self.sent['view'], self.sent['wt'].rstrip('/')), (CODE_PR, self.root))
 
+    def test_browser_item_stays_in_the_browser_when_outside_sites_open_directly(self):
+        # 使える回数が 1 回のログインのリンクなど。外のサイトを直に開く設定 (値 login_urls) があっても、kind browser は本人のブラウザで 1 回だけ開く
+        server, h = self.handler([{'id': 'login', 'open': [{'kind': 'browser', 'url': LOGIN}]}])
+        with FakeLayers(machine={'impl': FAKE_MACHINE}, project={'layer.json': {'login_urls': r'^https://app\.example/'}}) as fl, \
+                mock.patch.object(server, 'load_config', return_value=self.config), mock.patch.object(server, 'listed_items', return_value=self.items):
+            h._open_view({'path': LOGIN, 'kind': 'browser'})
+            self.assertEqual([o[0] for o in fl.module('machine').OPENED], [LOGIN])
+        self.assertNotIn('view', self.sent)
+
     def test_view_site_is_given_to_the_page_as_url_kind(self):
         # 画面のボタンに本人のブラウザの名前を添えない (押した時の開き方と同じにする)。ほかの kind browser はそのまま
         server, _ = self.handler([])

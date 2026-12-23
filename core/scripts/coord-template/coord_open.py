@@ -36,6 +36,16 @@ def open_key(path, worktree):
     return f'{worktree or ""}::{path}'
 
 
+def lost_streak(rows):
+    """同じ開く先の記録 (古い順) の終わりに、開いた後にタブが無くなった回 (lost) が何回続いているか"""
+    n = 0
+    for r in reversed(rows):
+        if not r.get('lost'):
+            break
+        n += 1
+    return n
+
+
 # 動画を本人の画面で流せなかった記録の種類 (how) と、窓口への通知の頭の文。ダッシュボードの /api/media-error が残し、チケットの動画のチェックが読む
 VIDEO_FAILURE_KINDS = {'phone-video': '本人のスマホのアプリで一覧の動画を流せなかった',
                        'relay-video': 'スマホへの中継に動画を置けなかった (スマホには GIF だけが出る)'}

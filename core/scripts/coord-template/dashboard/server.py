@@ -307,11 +307,15 @@ class Handler(SimpleHTTPRequestHandler):
         except (OSError, ValueError):
             wt = str(req.get('worktree') or '')
         key = coord_open.open_key(target, wt)
-        before = [r for r in coord_open.read_open_log(DASH, 64 * 1024) if not r.get('ok') and r.get('code') not in coord_open.REFUSED_CODES
-                  and coord_open.open_key(r['path'], r.get('worktree')) == key and now - r['t'] < 3600
+        same = [r for r in coord_open.read_open_log(DASH, 64 * 1024) if r.get('code') not in coord_open.REFUSED_CODES
+                and coord_open.open_key(r['path'], r.get('worktree')) == key]
+        before = [r for r in same if not r.get('ok') and not r.get('lost') and now - r['t'] < 3600
                   and r.get('file') == obj.get('file')]  # 作り直した動画 (指紋が違う) の失敗は、別の失敗として通知する
         row = {'t': now, 'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'id': req.get('id'), 'path': target, 'worktree': wt,
                'ok': ok, 'how': obj.get('how'), 'code': code, 'error': None if ok else str(obj.get('error') or '')[-400:]}
+        lost = not ok and bool(obj.get('lost'))
+        if lost:
+            row['lost'] = True  # 開いた後にタブが無くなった。本人が見て閉じただけの回と見分けられないので、開けなかった失敗と分ける
         if obj.get('file'):
             row['file'] = obj['file']  # 動画の指紋 (チェックが「作り直したか」を見る)
         started = getattr(self, '_open_started', None)
@@ -323,7 +327,13 @@ class Handler(SimpleHTTPRequestHandler):
             coord_open.record_open(DASH, row)
         except OSError:
             pass
-        if not ok and not before and code not in coord_open.REFUSED_CODES:
+        if lost:
+            # 1 回だけなら窓口に送らない。同じ開く先で 2 回続いたときに 1 度だけ送る (3 回目からは送らない)
+            if coord_open.lost_streak(same) == 1:
+                text = (f"本人が一覧の開くボタンで開いたページのタブが、同じ開く先で 2 回続けて無くなった。チケット {req.get('id')} の {target}。\n"
+                        f"本人が見て閉じただけのこともある。記録は dashboard/{coord_open.OPEN_LOG} の lost の行")
+                threading.Thread(target=notify_coordinator, daemon=True, args=(f"OPEN-PAGE-CLOSED {req.get('id') or ''}".strip(), text)).start()
+        elif not ok and not before and code not in coord_open.REFUSED_CODES:
             # 返事を止めない (通知は実行環境を呼ぶので、遅いと本人のボタンが「開いています…」のまま待つ)
             if obj.get('how') in coord_open.VIDEO_FAILURE_KINDS:
                 subject = f"VIDEO-FAILED {req.get('id') or ''}".strip()
@@ -795,7 +805,7 @@ class Handler(SimpleHTTPRequestHandler):
                              f"{runtime.word('handed_place')} {path[:120]} は開いたが、本人の画面がその worktree へ移っていないかもしれない。server.log の「開く:」の行を見る")).start()
         if res.get('reload_error'):
             log_line(f"開き直せなかった {path[:80]} ({res.get('how')}): {str(res.get('reload_error'))[:120]}")
-        return self._json(200 if res['ok'] else 500, {'ok': res['ok'], 'how': res['how'], 'url': res['url'], 'error': res['error'], 'timing': res.get('timing')})
+        return self._json(200 if res['ok'] else 500, {'ok': res['ok'], 'how': res['how'], 'url': res['url'], 'error': res['error'], 'lost': bool(res.get('lost')), 'timing': res.get('timing')})
 
     def _thread_say(self, data):
         """質問もトピックも開いていないスレッドに本人が書く。残して窓口に THREAD-SAY で送る"""

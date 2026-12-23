@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -72,6 +73,27 @@ class ServerRecordsResults(unittest.TestCase):
         self.assertEqual([(r['id'], r['ok'], r['error']) for r in rows], [('item-a', False, 'open_failed')] * 2)
         self.assertEqual(len(self.notices), 1)
         self.assertIn('OPEN-FAILED item-a', self.notices[0][0])
+
+    def press(self, *results, path='https://docs.example/a'):
+        before = set(threading.enumerate())
+        for r in results:
+            h = self.handler()
+            h._open_req = {'id': 'item-t', 'path': path, 'worktree': '/w'}
+            h._json(200 if r == 'ok' else 500, {'ok': r == 'ok', 'lost': r == 'lost', 'error': None if r == 'ok' else r})
+        self.join_new_threads(before)
+        return [s.split()[0] for s, _ in self.notices]
+
+    def test_a_page_closed_once_is_recorded_apart_and_not_told(self):
+        self.assertEqual(self.press('lost', 'ok', 'lost'), [])
+        self.assertEqual([(r['ok'], r.get('lost')) for r in self.log()], [(False, True), (True, None), (False, True)])
+
+    def test_a_page_closed_twice_in_a_row_is_told_once(self):
+        self.press('lost')
+        self.assertEqual(self.press('lost', path='https://docs.example/b'), [])  # 別の開く先は数えない
+        self.assertEqual(self.press('lost', 'lost', 'lost'), ['OPEN-PAGE-CLOSED'])
+
+    def test_a_closed_page_does_not_swallow_a_real_failure_notice(self):
+        self.assertEqual(self.press('lost', 'open_failed'), ['OPEN-FAILED'])
 
     def test_seconds_from_press_and_stages_are_recorded(self):
         # 本人の「開くボタンが開くまで遅い」を記録で測れるよう、押してから返すまでの秒と段階ごとの秒を残す
@@ -159,6 +181,31 @@ class ServerRecordsResults(unittest.TestCase):
         h = self.handler()
         h._json(200, {'ok': True})
         self.assertEqual(self.log(), [])
+
+
+class ButtonText(unittest.TestCase):
+    """開くボタンの文。index.html の bindOpen をそのまま動かす"""
+    def press(self, *answers):
+        import layers
+        with open(os.path.join(TEMPLATE, 'dashboard', 'index.html'), encoding='utf-8') as f:
+            html = f.read()
+        fn = html[html.index('function bindOpen(root) {'):html.index('function openTitle(o) {')]
+        js = ('const b = {textContent: "資料 A を開く", dataset: {path: "/a"}, closest: () => null}, out = [], coordExt = () => ({});\n'
+              'const document = {querySelectorAll: () => [b]}; let alerts = 0; const alert = () => { alerts++; };\n'
+              f'const answers = {json.dumps(answers)}; const fetch = async () => ({{json: async () => answers.shift()}});\n{fn}\n'
+              'bindOpen("#x"); (async () => { while (answers.length) { await b.onclick(); out.push([b.textContent, b.disabled, alerts]); }'
+              ' console.log(JSON.stringify(out)); })();')
+        r = subprocess.run([os.environ.get('COORD_TOOL_NODE') or layers.tool('node'), '-'], input=js, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_a_closed_page_changes_only_the_text_and_the_name_comes_back(self):
+        self.assertEqual(self.press({'ok': False, 'lost': True, 'error': 'タブは閉じています'}, {'ok': True}),
+                         [['タブは閉じています', False, 0], ['資料 A を開く', False, 0]])
+
+    def test_a_real_failure_is_still_shown_as_a_failure(self):
+        self.assertEqual(self.press({'ok': False, 'lost': False, 'error': 'x'}, {'ok': True}),
+                         [['開けませんでした', False, 1], ['資料 A を開く', False, 1]])
 
 
 if __name__ == '__main__':

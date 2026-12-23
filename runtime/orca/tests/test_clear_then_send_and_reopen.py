@@ -186,6 +186,62 @@ class Reopen(unittest.TestCase):
             res = impl.open_url_view({}, '/data-a', '/data-a/summary-a.html', True, url=url)
         self.assertEqual((res['ok'], res['front']), (True, True), res.get('error'))
 
+    def press_that_loses_the_tab(self, when, orca=FakeOrca, **listing):
+        """直に開く押下の途中で、開いたタブを消す。when(args, 画面を読んだ回数) が真になった時から、作り直したタブも消える"""
+        class Closes(orca):
+            reads, lost = 0, False
+
+            def screen(self, cfg=None):
+                self.reads += 1
+                return orca.screen(self, cfg)
+
+            def __call__(self, cfg, *args, timeout=60):
+                self.lost = self.lost or when(args, self.reads)
+                if self.lost:
+                    self.tabs = {k: v for k, v in self.tabs.items() if k == 'page-b'}
+                    self.active = 'page-b'
+                    if listing and args[:2] == ('tab', 'list'):
+                        return listing['answer']
+                return orca.__call__(self, cfg, *args, timeout=timeout)
+        self.orca = Closes([{'browserPageId': 'page-b', 'url': 'file:///other', 'active': True}])
+        with mock.patch.object(impl, 'json_call', side_effect=self.orca), mock.patch.object(impl.time, 'sleep'), \
+                mock.patch.object(impl, 'screen_url', side_effect=self.orca.screen):
+            return impl.open_url_view({}, '/data-a', 'https://docs.example/a', True, url='https://docs.example/a')
+
+    def test_tab_closed_after_its_contents_were_read_is_returned_as_lost(self):
+        # 前に出て内容も読めた後、終わりの確認の前にタブが消えた。前に読んだ内容で「開けた」と返さない
+        evals = []
+
+        def second_read(args, reads):
+            if args[0] == 'eval' and reads:
+                evals.append(args)
+            return len(evals) == 2
+        res = self.press_that_loses_the_tab(second_read)
+        self.assertEqual((res['ok'], res['lost'], res['error'], res['front']), (False, True, impl.LOST_TAB, False))
+        self.assertIn('gone', res['timing'])
+        self.assertIn('moved', res)  # server.py はこの欄で、開く処理が最後まで進んだ返事と見分ける
+
+    def test_tab_that_keeps_disappearing_is_returned_as_lost(self):
+        res = self.press_that_loses_the_tab(lambda args, reads: args[:2] == ('tab', 'switch'))
+        self.assertEqual((res['ok'], res['error']), (False, impl.LOST_TAB))
+        self.assertLessEqual(len(self.orca.opened('create')), 2)
+
+    def test_unreadable_tab_list_does_not_say_the_tab_is_gone(self):
+        res = self.press_that_loses_the_tab(lambda args, reads: args[:2] == ('tab', 'switch'), answer={'ok': False, 'error': 'timeout'})
+        self.assertFalse(res['ok'])
+        self.assertFalse(res.get('lost'))
+
+    def test_a_newer_press_still_reports_a_lost_tab(self):
+        def newer(args, reads):
+            if args[:2] == ('tab', 'current'):
+                impl.PRESSES[0] += 1
+                return True
+            return False
+        res = self.press_that_loses_the_tab(newer)
+        self.assertEqual((res['ok'], res['error']), (False, impl.LOST_TAB))
+        self.assertTrue(res['lost'])
+        self.assertIn('newer', res['timing'])
+
     def test_new_tab_has_the_given_url_and_is_not_reopened(self):
         res = self.run_open([])
         self.assertEqual(self.orca.opened('create')[0][self.orca.opened('create')[0].index('--url') + 1], self.URL)

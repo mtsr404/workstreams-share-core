@@ -281,7 +281,7 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
     handoff: 引き渡しのスクリプトの場所。省けばアダプターが決める。
     url: 開く URL (ローカルのファイルなら更新時刻を付けたもの)。新しく作る開く先はこの URL で開き、前から開いていたページ (how が switch) は
     前のバージョンのまま残らないよう、この URL で開き直してから前に出す。省けば path から作り、開き直さない。
-    返す: {ok, how, url, error, moved, sel, reload_error, timing}。timing: 段階ごとの秒 {段階の名前: 秒, total: 全体} (省いてよい。ダッシュボードが開く記録に残す)。how: direct (作った)・handoff (引き渡しで作った)・switch (前から開いていたページ)・
+    返す: {ok, how, url, error, moved, sel, reload_error, timing, lost}。lost: 開いた後にタブが無くなった (本人が閉じた回も含む。省いてよい。error はボタンにそのまま出す文)。timing: 段階ごとの秒 {段階の名前: 秒, total: 全体} (省いてよい。ダッシュボードが開く記録に残す)。how: direct (作った)・handoff (引き渡しで作った)・switch (前から開いていたページ)・
     reload (前から開いていたページを開き直した)・switch-stale (開き直せず前のバージョンのまま前に出した。理由は reload_error)。アダプターが無ければ {ok: False, error}"""
     fn = _fn('open_url_view')
     return fn(cfg, wt, path, direct, handoff, url=url) if fn else {'ok': False, 'error': '実行環境のアダプターが無いので本人の画面に開けない'}

@@ -599,11 +599,13 @@ document.addEventListener('click', e => {
 function bindOpen(root) {
   if (coordExt().bindOpen) { coordExt().bindOpen(root); return; }  // 埋め込み先が開く先を自分で開く (アダプターのインターフェース bindOpen)
   document.querySelectorAll(`${root} button.open:not(.reveal)`).forEach(b => b.onclick = async () => {
-    b.disabled = true; const old = b.textContent; b.textContent = '開いています…';
+    b.disabled = true; const old = b.dataset.name || (b.dataset.name = b.textContent); b.textContent = '開いています…';
     let j;
     try { const r = await fetch('/api/open', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id: b.closest('li[data-id]')?.dataset.id, worktree: b.dataset.wt, path: b.dataset.path, kind: b.dataset.kind || undefined }) }); j = await r.json(); }
     catch (e) { j = { ok: false, error: 'ダッシュボードにつながりませんでした (' + e + ')' }; }
-    b.textContent = j.ok ? old : '開けませんでした'; b.disabled = false; if (!j.ok) alert('開けませんでした: ' + (j.error || j.out || j.stderr || ''));
+    b.disabled = false;
+    if (j.lost) { b.textContent = j.error; return; }  // 開いた後にタブが無くなった (本人が閉じた回もある)。失敗とは言わず、ボタンの文だけ替える
+    b.textContent = j.ok ? old : '開けませんでした'; if (!j.ok) alert('開けませんでした: ' + (j.error || j.out || j.stderr || ''));
   });
 }
 function openTitle(o) {

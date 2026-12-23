@@ -297,6 +297,7 @@ def view_problems(st, key):
     return out
 
 
+LOST_TAB = 'タブは閉じています。もう一度押すと開きます'  # 本人が見て閉じただけの回にも出るので、失敗と読まれない文にする
 PRESSES = [0]  # 開くボタンの押下の通し番号。後から別の押下が来たら、前の押下は画面を取り合わない
 
 
@@ -311,7 +312,8 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
     - 本人を確認の間待たせないよう、内容の確認の前に前へ出す (引き渡しのスクリプトも確認の前に前へ出すので、worktree はその前に移す)。
       内容が正しくないと分かったら、この押下で作ったタブを閉じて前のタブへ戻し、何が出なかったかを error で返す
     - 一度前に出した後にタブが無くなった (閉じられた) 回と、後から別の開くボタンが押された回は、そこで終える。前に出し直し続けると、
-      見終えたページを「開かなかった」と返し、後の押下と画面を取り合う (timing の gone・newer に残す)"""
+      見終えたページを「開かなかった」と返し、後の押下と画面を取り合う (timing の gone・newer に残す)
+    - 直に開いた回 (direct) は、終わりにタブが無ければ、先に内容を読めていても ok にせず、lost (タブが無くなった) を付けて返す"""
     PRESSES[0] += 1
     press = PRESSES[0]
     timing, t0 = {}, time.time()  # 段階ごとの秒 (開くボタンの記録に残し、遅い段階を後から分ける)
@@ -332,6 +334,17 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
         # 同じ URL のタブのうち、 worktree で選ばれているタブを先に、内容が読めるタブ (一覧にだけ残るタブは読めない)
         same = sorted((t for t in ts if key in (t.get('url') or '')), key=lambda t: not t.get('active'))
         return next((t for t in same if probe_view(call, t['browserPageId'], sel_of(t)) is not None), None)
+
+    def lost_tab():
+        """直に開いたタブが、もう一覧に無いか。一覧を読めないときは無いと決めない"""
+        if handed:
+            return False
+        d = call('tab', 'list', '--worktree', f'path:{wt}')
+        ts = (d.get('result') or {}).get('tabs')
+        if not d.get('ok') or ts is None or any(t.get('browserPageId') == page or same_page(t.get('url'), href) for t in ts):
+            return False
+        return readable_same(ts) is None
+
     def run_handoff():
         """引き渡しのスクリプトを通す。通らなければ返す結果、通れば None"""
         t = time.time()
@@ -453,12 +466,19 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
     if ended:
         # 引き渡しの回は内容をスクリプトが見ている。直に開いた回は、読めていた内容で決める
         timing[ended] = timing['total'] = round(time.time() - t0, 1)
-        problems = view_problems(st, key) if st else []
-        return {'ok': not problems, 'how': how, 'url': (st or {}).get('href') or hit.get('url'), 'error': ' / '.join(problems) or None,
+        lost = lost_tab()
+        problems = [LOST_TAB] if lost else view_problems(st, key) if st else []
+        return {'ok': not problems, 'lost': lost, 'how': how, 'url': (st or {}).get('href') or hit.get('url'), 'error': ' / '.join(problems) or None,
                 'moved': moved, 'sel': sel, 'reload_error': reload_error, 'closed_empty': closed, 'front': False, 'front_seen': seen,
                 'title': (st or {}).get('title'), 'refound': refound, 'timing': timing}
-    st = probe_view(call, page, sel) or st
+    last = probe_view(call, page, sel)
+    st = last or st
     timing['total'] = round(time.time() - t0, 1)
+    if last is None and lost_tab():
+        timing['gone'] = timing['total']
+        return {'ok': False, 'lost': True, 'how': how, 'url': (st or {}).get('href') or hit.get('url'), 'error': LOST_TAB,
+                'moved': moved, 'sel': sel, 'reload_error': reload_error, 'closed_empty': closed, 'front': False, 'front_seen': seen,
+                'title': (st or {}).get('title'), 'refound': refound, 'timing': timing}
     problems = ([] if r.get('ok') else [f"前に出せない ({r.get('error')})"])
     if r.get('ok') and not front:
         problems.append('タブが前に出ていない' + (f' (画面に出ているのは {seen})' if seen else ''))

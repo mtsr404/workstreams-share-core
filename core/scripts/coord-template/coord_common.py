@@ -1638,13 +1638,27 @@ def opens_in_view(url):
     return bool(pat) and bool(re.search(str(pat), str(url or '').split('|', 1)[0].strip()))
 
 
+def is_outside_site(url):
+    """この PC の外のサイトの URL か (http・https で、localhost でない)"""
+    u = str(url or '').split('|', 1)[0].strip()
+    try:
+        return u.startswith(('http://', 'https://')) and urlparse(u).hostname not in (None, 'localhost', '127.0.0.1', '::1', '0.0.0.0')
+    except ValueError:  # URL として読めない
+        return False
+
+
 def opens_without_login(url, timeout=2):
     """ログインも Basic 認証も要らないページか。ローカルの HTML と、localhost で同じパスのまま 200 を返すページ (モックや文書のビューア)と、
     実行環境の画面で読むと決めた外のサイト (値 view_urls。PR のページなど) のうちログインの引き渡し (handoff_urls) の要らないもの。
     外のサイトのログインは実行環境の画面が持っていて引き渡しはしないので、引き渡しのスクリプトを通すと起動と読み込みの待ち (5〜30 秒) だけが増える。
+    プロジェクトのレイヤーの値 login_urls (正規表現。引き渡しでログインするサイト) があれば、それに当たらない外のサイトは全部、引き渡しを通さない
+    (公開のページが引き渡しを通り、20 秒待って開かなかった)。無ければ、外のサイトは view_urls のほか引き渡しを通す。
     ログインが切れていれば、開いた後の確認 (パスワード欄のある別のパス) が開けなかったと返す"""
     if not needs_handoff(url) and layers.value('view_urls') and opens_in_view(url):
         return True
+    if is_outside_site(url) and not needs_handoff(url):
+        pat = layers.value('login_urls')
+        return bool(pat) and not re.search(str(pat), url.split('|', 1)[0].strip())
     if url.startswith('/'):
         return url.lower().endswith(('.html', '.htm')) and os.path.isfile(url)
     if not url.startswith(('http://localhost:', 'http://127.0.0.1:')):
