@@ -1162,7 +1162,7 @@ ITEM_ERRORS = ('how_overload_errors',)
 PUBLISH_ERRORS = ('missing_file_errors', 'mechanism_how_errors', 'speculation_errors', 'origin_missing_errors', 'behavior_without_video_errors',
                   'missing_basis_errors', 'unchanged_scope_errors', 'wide_images_unchecked_errors', 'local_url_unchecked_errors', 'outgoing_text_errors',
                   'stalled_decider_errors', 'scenario_list_errors', 'video_playable_errors', 'owner_endorsement_errors', 'reading_errors',
-                  'open_target_missing_errors')
+                  'open_target_missing_errors', 'option_field_errors')
 
 
 # 止めた文の頭の文字列と、止めた回数を数えるときの理由の名前
@@ -1170,7 +1170,8 @@ CHECK_MARKS = (('SPECULATION_MARK', 'speculation'), ('NO_VIDEO_MARK', 'no-video'
                ('WIDE_IMAGE_MARK', 'wide-image'), ('READING_MARK', 'reading'), ('LOCAL_URL_MARK', 'local-url'), ('REMAKE_MARK', 'no-remake'),
                ('OUTGOING_MARK', 'outgoing'), ('STALLED_DECIDER_MARK', 'stalled-decider'),
                ('SCENARIO_LIST_MARK', 'scenario-list'), ('ENDORSE_MARK', 'endorse'), ('VIDEO_CHECK_MARK', 'video'),
-               ('OPEN_TARGET_MARK', 'open-target'), ('HOW_OVERLOAD_MARK', 'how-overload'), ('OPTION_DESC_MARK', 'option-desc-overload'))
+               ('OPEN_TARGET_MARK', 'open-target'), ('HOW_OVERLOAD_MARK', 'how-overload'), ('OPTION_DESC_MARK', 'option-desc-overload'),
+               ('OPTION_FIELD_MARK', 'option-field'))
 
 
 # 書き換え (todo edit) のときの掛け方: {チェックの名前: (関わる欄, 前からの欠けでも返す欄)}。
@@ -1183,6 +1184,7 @@ EDIT_RULES = {
     # 前から URL を載せたチケットは、ほかの文を直すだけなら止めない
     'local_url_unchecked_errors': (('why', 'how', 'options', 'open', 'steps'), ()),
     'open_target_missing_errors': (('title', 'decide', 'how', 'open', 'acts'), ('open', 'acts')),
+    'option_field_errors': (('options',),) * 2,
     'scenario_list_errors': (('title', 'decide', 'why', 'open'),) * 2,
     'owner_endorsement_errors': (('title', 'decide', 'why', 'checked', 'owner_basis'),) * 2,
     'video_playable_errors': (('open', 'options'),) * 2,
@@ -1336,6 +1338,35 @@ def open_target_missing_errors(item):
         return []
     return [f'{OPEN_TARGET_MARK}: 本人が開く {found[0]} が文にあるのに、押して開くボタンが無い (確認した物 evidence は本人の画面に出ない)。'
             'open に {"kind": "url", "label": "<何を開くか>", "url": "<URL>"} を足す']
+
+
+# 選択肢の欄。画面と、答えを担当へ渡す文が読むのはこの 3 つだけで、ほかの名前で書いた内容は本人にも担当にも届かない
+OPTION_FIELDS = {'label': '選択肢の名前', 'description': '説明', 'video': 'その案の動画のパス'}
+OPTION_FIELD_FIXES = {'recommended': 'おすすめは label の終わりに「(おすすめ)」と書く', 'key': '消す (選択肢は label で見分ける)'}
+OPTION_FIELD_MARK = '選択肢の欄が違う'
+
+
+def option_field_errors(item):
+    """選択肢に知らない欄があるか、説明 (description) が無ければ止める文。欄の名前を間違えた説明は、画面で空のまま出る"""
+    options, out = item.get('options') or [], []
+    if not isinstance(options, list):
+        options = [options]
+    for n, o in enumerate(options, 1):
+        if not isinstance(o, dict):
+            out.append(f'{n} 番目が {{"label": …, "description": …}} の形でない')
+            continue
+        name = f"「{o['label']}」" if str(o.get('label') or '').strip() else f'{n} 番目 '
+        empty = not str(o.get('description') or '').strip()
+        unknown = [k for k in o if k not in OPTION_FIELDS]
+        for k in unknown:
+            fix = OPTION_FIELD_FIXES.get(k) or ('説明なら description に書く' if empty else '要る内容は description に書いて、この欄は消す')
+            out.append(f'{name}の {k} は知らない欄で、画面に出ない。{fix}')
+        if empty and not [k for k in unknown if k not in OPTION_FIELD_FIXES]:
+            out.append(f'{name}に説明 (description) が無い')
+    if not out:
+        return []
+    fields = '・'.join(f'{k} ({v})' for k, v in OPTION_FIELDS.items())
+    return [f"{OPTION_FIELD_MARK}: {' / '.join(out)}。書ける欄は {fields} だけ"]
 
 
 def page_url_without_open_warnings(item):

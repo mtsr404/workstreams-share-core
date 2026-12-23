@@ -22,7 +22,9 @@ CHECK_LEVELS = {'item_shape_errors': 'block', 'missing_basis_errors': 'block', '
                 # 灰色の小さい字の欄 (how・選択肢の説明) に説明を詰め込んだチケット
                 'how_overload_errors': 'block',
                 # 本人に開かせる物へのボタンの無いチケット
-                'open_target_missing_errors': 'block'}
+                'open_target_missing_errors': 'block',
+                # 選択肢の説明が画面で空になるチケット
+                'option_field_errors': 'block'}
 
 
 class Finding(str):

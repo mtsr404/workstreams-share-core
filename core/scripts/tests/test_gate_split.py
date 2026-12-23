@@ -12,7 +12,7 @@ import coord_route  # noqa: E402
 from fakes import FakeLayers  # noqa: E402
 
 SECRET = 'gh' + 'p_' + 'A1b2C3d4' * 5
-ITEM = {'id': 'q', 'kind': 'question', 'task': 't', 'title': '色を決める', 'decide': '何色か', 'why': '棚のラベル', 'why_owner': 'x', 'checked': 'y', 'options': [{'label': '赤'}, {'label': '青'}]}
+ITEM = {'id': 'q', 'kind': 'question', 'task': 't', 'title': '色を決める', 'decide': '何色か', 'why': '棚のラベル', 'why_owner': 'x', 'checked': 'y', 'options': [{'label': '赤', 'description': '遠くから見える'}, {'label': '青', 'description': '棚の色になじむ'}]}
 LAYER = """
 def in_english(item):
     return ['secret value found', 'Anything at all']

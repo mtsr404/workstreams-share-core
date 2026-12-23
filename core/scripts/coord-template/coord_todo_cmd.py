@@ -562,7 +562,7 @@ REASON_LABEL = {'scope': '同じ担当のチケットの振り分け', 'similar'
                 'stalled-decider': '止まった件で前の結論を探していない・回す道が無い', 'scenario-list': '試した場面の内容が無い', 'endorse': '本人の評価を切り取った',
                 'video': '本人が見られない動画', 'wide-image': '広い図の確認が無い', 'reading': '読みの指摘',
                 'local-url': 'ローカルの URL の確認が無い', 'no-remake': '本人のコメントへの作り直しが無い',
-                'open-target': '開く PR・ページへのボタンが無い', 'how-overload': '灰色の欄 (how) に詰め込んだ', 'option-desc-overload': '選択肢の説明に詰め込んだ'}
+                'open-target': '開く PR・ページへのボタンが無い', 'option-field': '選択肢の欄の間違い', 'how-overload': '灰色の欄 (how) に詰め込んだ', 'option-desc-overload': '選択肢の説明に詰め込んだ'}
 
 
 def reason_labels():
