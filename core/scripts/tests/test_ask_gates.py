@@ -245,11 +245,11 @@ class Order(Base):
                 with mock.patch.object(coord_common, 'pr_state', return_value=fact):
                     self.assertEqual(bool(g.turn_refusal('12', self.dir)), stops, fact)
 
-    def batch(self, rows, merged=(), state=None, answers=None):
+    def batch(self, rows, merged=(), state=None, answers=None, **more):
         g.write_json_atomic(os.path.join(self.dir, g.ORDER), {'rows': rows})
         items = [{'id': f"i{r['pr']}", 'pr': r['pr'], 'approval': 'print', 'child': 'child-a' if r['pr'] == '11' else 'child-b'} for r in rows]
         answers = [{'question_id': i['id'], 'choices': ['刷る'], 'at': '2015-04-13 06:00:00'} for i in items] if answers is None else answers
-        with FakeLayers(project={'layer.json': {'ordered_approvals': ['print'], 'merge_batch': {'command': './press.sh', 'max': 3}}}):
+        with FakeLayers(project={'layer.json': {'ordered_approvals': ['print'], 'merge_batch': {'command': './press.sh', 'max': 3, **more}}}):
             return self.turn(state or {'questions': items}, answers, merged)
 
     def test_waiting_prs_are_put_in_one_batch(self):
@@ -266,6 +266,46 @@ class Order(Base):
             self.assertIn('組と合わない', g.turn_refusal(bad, self.dir, not_in))
         self.batch([row('11'), row('12'), row('13'), row('15')], merged=['11', '13'])
         self.assertEqual([s[1] for s in self.sent], ['順番が来た: #12', 'まとめて入れる組に入った: #15'])  # 外れた PR は、次の番で改めて組む
+
+    def test_a_running_batch_is_not_told_or_started_twice(self):
+        """組が流れている間に順番の表を並べ直すと前の通知を忘れ、同じ組をもう一度通知していた"""
+        import coord_common
+        row = lambda pr, **kw: {'pr': pr, 'state': 'wait', 'sha': pr * 20, **kw}  # noqa: E731
+        rows, pairs = [row('11'), row('12')], f"11:{'11' * 20} 12:{'12' * 20}"
+        prs = [{'number': 90, 'head': 'press/1', 'body': f"- #11 ({'11' * 20})\n- #12 ({'12' * 20})"}, {'number': 91, 'head': 'fix', 'body': f"#13 ({'13' * 20})"}]
+        with mock.patch.object(coord_common, 'pr_repo_num', side_effect=lambda ref: ('x/y', ref)), mock.patch.object(g.codehost, 'pr_list', return_value=[]) as listed:
+            self.batch(rows, branch='press/')
+            self.assertEqual(len(self.sent), 2)
+            with FakeLayers(project={'layer.json': {'merge_batch': {'command': './press.sh', 'branch': 'press/'}}}):
+                self.assertIsNone(g.turn_refusal(pairs, self.dir, lambda n: False))
+                listed.return_value = prs
+                self.assertIn('2 本目は流さず', g.turn_refusal(pairs, self.dir, lambda n: False))
+            g._forget_turn('11'); g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {})
+            self.sent.clear()
+            self.assertEqual((self.batch(rows, branch='press/'), self.sent), ([], []))
+            listed.return_value = prs[1:]  # まとめの PR が閉じた
+            self.batch(rows, branch='press/')
+            self.assertEqual([x[1] for x in self.sent], ['順番が来た: #11', 'まとめて入れる組に入った: #12'])
+            listed.return_value = None  # 読めない時は今までどおり通知する
+            g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {})
+            self.sent.clear(); self.batch(rows, branch='press/')
+            self.assertEqual(len(self.sent), 2)
+
+    def test_pr_that_goes_in_alone_is_not_put_in_a_batch(self):
+        import coord_common
+        row = lambda pr, **kw: {'pr': pr, 'state': 'wait', 'sha': pr * 20, **kw}  # noqa: E731
+        path = os.path.join(self.dir, 'alone.txt')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('# 刷り直しに許可の要る物\n! plates/*\nmap (old)/a.txt  # 古い地図\n')
+        files = {'11': ['b.txt'], '12': ['plates/1.txt'], '13': ['map (old)/a.txt'], '14': ['c.txt']}
+        with mock.patch.object(coord_common, 'pr_repo_num', side_effect=lambda ref: ('x/y', ref)), \
+                mock.patch.object(g.codehost, 'pr_view', side_effect=lambda n, **kw: {'files': files[n]}):
+            self.batch([row('11'), row('12'), row('13'), row('14')], alone_file=path)
+            self.assertEqual([x[1] for x in self.sent], ['順番が来た: #11', 'まとめて入れる組に入った: #14'])
+            self.sent.clear()
+            self.batch([row('12'), row('14')], alone_file=path)
+            self.assertEqual([x[1] for x in self.sent], ['順番が来た: #12'])
+            self.assertNotIn('press.sh', self.sent[0][2])
 
     def test_one_pr_is_not_kept_waiting_for_a_batch(self):
         row = lambda pr, **kw: {'pr': pr, 'state': 'wait', 'sha': pr * 20, **kw}  # noqa: E731

@@ -6,6 +6,7 @@
 2. 入れる順番: 窓口が決めた順番の表 (dashboard/merge-order.json) を見せる。承認は順番の前でも聞いてよく、チケットは止めない。
    本人の答えが済んだ PR の順番が来たら、監視が担当へ通知する (turns_come)
 """
+import fnmatch
 import json
 import os
 import re
@@ -232,9 +233,31 @@ def turn_notice(pr, state, answers, children):
     return item['id'], child, f"チケット {item['id']} への本人の選択は「{picked}」。承認の答えなら、{word} を入れてよい。承認でなければ何もしない"
 
 
+def batch_running(pr):
+    """PR pr のリポジトリで、開いているまとめの PR (値 merge_batch の branch で始まるブランチ) に入っている PR の番号。branch が無い・読めなければ空"""
+    import coord_common
+    branch, repo = (layers.value('merge_batch') or {}).get('branch'), coord_common.pr_repo_num(pr)[0]
+    found = codehost.pr_list(repo=repo, state='open', limit=100, fields='number,head,body') if branch and repo else None
+    return {n for p in found or [] if str(p.get('head') or '').startswith(branch) for n in re.findall(r'#(\d+) \([0-9a-f]{40}\)', p.get('body') or '')}
+
+
+def batch_alone(pr):
+    """まとめずに 1 本で入れる PR か: 変えたファイルが、値 merge_batch の alone_file (1 行 1 つの glob。頭の ! と # から後は読まない) に当たる。
+    読めなければ違うと数える (まとめるコマンドも外す)"""
+    import coord_common
+    path, repo = (layers.value('merge_batch') or {}).get('alone_file'), coord_common.pr_repo_num(pr)[0]
+    try:
+        with open(os.path.expanduser(path or ''), encoding='utf-8') as f:
+            globs = [g for g in (line.split('#', 1)[0].strip().lstrip('!').strip() for line in f) if g]
+    except (OSError, UnicodeDecodeError):
+        return False
+    files = (codehost.pr_view(pr, repo=repo, fields='files') or {}).get('files') or [] if repo else []
+    return any(fnmatch.fnmatchcase(str(name), g) for name in files for g in globs)
+
+
 def batch_group(pr, rows, is_merged, asking, state, children):
     """順番の来た PR pr から始めて、一緒に入れてよい行 [(行, 担当)]。値 merge_batch (command と max) が無い・pr をまとめられない・相手がいなければ空。
-    まとめられるのは、窓口が承認されたコミット (sha) を書いた行だけ。上限までそろうのは待たない。変えたファイルや衝突で外すのは、まとめるコマンドがする"""
+    まとめられるのは、窓口が承認されたコミット (sha) を書いた行で、1 本で入れる PR (batch_alone) でないものだけ。上限までそろうのは待たない。衝突で外すのは、まとめるコマンドがする"""
     batch = layers.value('merge_batch') or {}
     live = [r for r in rows if r.get('state') != 'done' and pr_number(r['pr']) not in asking and not is_merged(pr_number(r['pr']))]
     left = {pr_number(r['pr']) for r in rows if r.get('state') != 'done' and not is_merged(pr_number(r['pr']))}
@@ -242,7 +265,7 @@ def batch_group(pr, rows, is_merged, asking, state, children):
     for r in live[next((i for i, r in enumerate(live) if pr_number(r['pr']) == pr), len(live)):] if batch.get('command') else []:
         n = pr_number(r['pr'])
         child = ledger_child(n, state, children) or next((t.get('child') for t in items.values() if pr_number(t.get('pr')) == n and t.get('child') in children), None)
-        if r.get('sha') and child and pr_number(r.get('after')) not in left:
+        if r.get('sha') and child and pr_number(r.get('after')) not in left and not batch_alone(n):
             out.append((r, child))
         elif n == pr:
             return []
@@ -263,6 +286,9 @@ def batch_refusal(pairs, dash, is_merged=None):
     allowed = [(p.get('pr'), p.get('sha')) for p in read_json(os.path.join(dash, BATCH), {}).get('prs') or []]
     if not allowed or want[0] != allowed[0] or not set(want) <= set(allowed):
         return 'まとめて入れる組が、監視の通知した組と合わない。通知にあるコマンドをそのまま流す'
+    twice = [pr_word(n) for n, _ in want if n in batch_running(want[0][0])]
+    if twice:
+        return f"{'・'.join(twice)} は、開いているまとめの PR でもう流れている。2 本目は流さず、その結果を待つ"
     asking = asking_prs(order_rows(dash), read_json(os.path.join(dash, 'state.json'), {}), read_json(os.path.join(dash, 'answers.json'), []))
     back = [pr_word(n) for n, _ in want if n in asking]
     if back:
@@ -286,6 +312,8 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
         pr = pr_number(r.get('pr'))
         found = turn_notice(pr, state, answers, children) if r.get('state') != 'done' and pr not in asking else None
         if not found or found[0] in told or is_merged(pr) or ahead(pr, rows, is_merged, asking):
+            continue
+        if pr in batch_running(pr):  # 並べ直しで前の通知を忘れても、流れている組はもう一度通知しない (まとめの PR が閉じたら通知する)
             continue
         name, child, text = found
         subject = f'順番が来た: {pr_word(pr)}'
