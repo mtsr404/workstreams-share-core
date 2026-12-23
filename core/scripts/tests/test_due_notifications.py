@@ -52,6 +52,16 @@ class DueNotifications(unittest.TestCase):
         self.assertEqual([s for s, _ in out], ['CHECK chk-a'])
         self.assertEqual(sync_live.due_notifications(state, notified, NOW_S + 60, NOW), [])
 
+    def test_rows_the_child_said_are_done_are_not_sent_to_the_child_again(self):
+        """担当が「<id> 済み」と返したタスクは担当へ送り直さない。続けると書き直した・持たせ直した・報告を転記していないタスクは送る"""
+        def child_row(rid, status, reported='2015-03-09 12:00', handed='2015-03-08 09:00'):
+            return {**row(rid), 'status': status, 'mover': {'kind': 'child', 'name': 'child-a', 'handed_at': handed, **({'reported_at': reported} if reported else {})}}
+        rows = [child_row('item-a', '03-09 12:00 child-a: item-a 済み: 凡例を刷った'), child_row('item-b', '03-09 12:00 child-a: item-b 続ける: item-a は済んだ'),
+                child_row('item-c', '03-09 12:00 child-a: item-c 済み: 刷った', handed='2015-03-09 12:30'), child_row('item-d', 'item-d 済み', reported=None)]
+        out = sync_live.due_notifications({'ledger': {'found': rows}}, {}, NOW_S, NOW)
+        self.assertEqual([s for s, _ in out], ['CHILD-LEDGER-DUE child-a 3 件'])
+        self.assertNotIn('item-a (', out[0][1])
+
     def test_long_list_is_cut(self):
         rows = [row(f'row-{i}') for i in range(sync_live.LEDGER_NOTIFY_ROWS + 3)]
         _, body = sync_live.due_notifications({'ledger': {'found': rows}}, {}, NOW_S, NOW)[0]

@@ -857,6 +857,9 @@ def run_watch_steps(steps, impls=None):
 
 if __name__ == '__main__':
     os.environ['COORD_AUTO_SEND'] = '1'  # この処理から呼ぶ coord.py send は自動の送り (窓口の返事に数えない)
+    import faulthandler
+    import signal
+    faulthandler.register(signal.SIGUSR1, file=sys.stderr, all_threads=True)  # 書かなくなったとき、server.py (note_sync_stack) が止める前にスタックを残す
     with open(os.path.join(DASH, 'sync_live.pid'), 'w') as f:
         f.write(str(os.getpid()))
     import threading

@@ -209,6 +209,15 @@ class MoverNotice(unittest.TestCase):
             self.assertNotIn('side-a', body)
             self.assertIsNone(sync_live.mover_notification(state, notified, time.time() + 60, remind=lambda: None))
 
+    def test_every_row_said_done_is_named(self):
+        """担当が済んだと返したタスクは、多くても id を全部出す (担当へは送り直さないので、ここに出なければ誰も閉じない)"""
+        rows = [{'id': f'row-{i:02d}', 'what': '段階の数', 'mover': {'kind': 'child', 'name': 'child-a', 'handed_at': '2015-03-08 09:00'}} for i in range(18)]
+        said = [('2015-03-09 09:00', f"{r['id']} 済み: 数えた") for r in rows]
+        with FakeLayers(), mock.patch.object(cm, 'child_said', return_value=said):
+            subject, body = sync_live.mover_notification({'ledger': {'found': rows}}, {}, time.time(), remind=lambda: None)
+        self.assertIn('済んだと返した 18 件', subject)
+        self.assertTrue(all(r['id'] in body for r in rows), body)
+
     def test_without_the_project_value_only_on_hold_is_skipped(self):
         state = {'ledger': {'unassigned': [{'id': 'row-a', 'what': '段階の数'}], 'on_hold': [{'id': 'hold-a'}], 'outside': [{'id': 'side-a'}]}}
         with FakeLayers():

@@ -1067,8 +1067,26 @@ def live_age_s(now_s=None):
         return None
 
 
+def note_sync_stack(wait_s=1.0):
+    """書かなくなった監視が、どの処理で待っているか (全部のスレッドのスタック) を sync_live.log に残す。止める前に呼ぶ。残せなくても起動し直しは続ける"""
+    try:
+        with open(os.path.join(coord_common.DASH, 'sync_live.pid'), encoding='utf-8') as f:
+            pid = int(f.read().strip())
+        cmd = subprocess.run(['ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True, timeout=10).stdout
+        if 'sync_live.py' not in cmd:
+            return False
+        with open(os.path.join(coord_common.DASH, 'sync_live.log'), 'a', encoding='utf-8') as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} 監視 (pid {pid}) が {live_age_s()} 秒書いていない。起動し直す前のスタック:\n")
+        os.kill(pid, signal.SIGUSR1)
+        time.sleep(wait_s)  # 書き終わるのを待ってから止める
+        return True
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
 def restart_sync(timeout=SYNC_RESTART_TIMEOUT_S):
     """restart.sh sync を流す。時間切れは例外で落とさず、終わらなかったと返す"""
+    note_sync_stack()
     try:
         r = subprocess.run([os.path.join(os.path.dirname(HERE), 'restart.sh'), 'sync'], capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:

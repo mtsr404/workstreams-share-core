@@ -63,6 +63,55 @@ class BusyMachine(WatchSync):
             self.assertEqual(server.restart_sync(timeout=120), (False, 'restart.sh sync が 120 秒で終わらなかった'))
 
 
+class StackBeforeRestart(unittest.TestCase):
+    """書かなくなった監視を止める前に、どの処理で待っているかを sync_live.log に残す"""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dash = tmp.name
+        p = mock.patch.object(server.coord_common, 'DASH', tmp.name)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def start(self, name):
+        path = os.path.join(self.dash, name)
+        with open(path, 'w') as f:
+            f.write('import faulthandler, signal, sys, time\nfaulthandler.register(signal.SIGUSR1, file=sys.stderr, all_threads=True)\n'
+                    'def counting_the_shelves():\n    print("ready", flush=True)\n    time.sleep(60)\ncounting_the_shelves()\n')
+        with open(os.path.join(self.dash, 'sync_live.log'), 'a') as log:
+            p = subprocess.Popen([sys.executable, path], stdout=subprocess.PIPE, stderr=log, text=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        self.assertEqual(p.stdout.readline().strip(), 'ready')
+        with open(os.path.join(self.dash, 'sync_live.pid'), 'w') as f:
+            f.write(f'{p.pid}\n')
+        return p
+
+    def log(self):
+        with open(os.path.join(self.dash, 'sync_live.log'), encoding='utf-8') as f:
+            return f.read()
+
+    def test_the_waiting_function_is_in_the_log(self):
+        p = self.start('sync_live.py')
+        self.assertTrue(server.note_sync_stack())
+        self.assertIn('起動し直す前のスタック', self.log())
+        self.assertIn('in counting_the_shelves', self.log())
+        self.assertIsNone(p.poll())
+
+    def test_another_process_with_the_old_pid_is_left_alone(self):
+        self.start('other.py')
+        self.assertFalse(server.note_sync_stack())
+        self.assertEqual(self.log(), '')
+
+    def test_no_pid_file(self):
+        self.assertFalse(server.note_sync_stack())
+
+    def test_watch_turns_the_handler_on(self):
+        with open(os.path.join(TEMPLATE, 'sync_live.py'), encoding='utf-8') as f:
+            self.assertIn('faulthandler.register(signal.SIGUSR1', f.read().split("if __name__ == '__main__':")[-1])
+
+
 class AnswersWhileRestartingSync(unittest.TestCase):
     """restart.sh sync が終わるのを待つ役は監視のスレッドが持つ。要求に応えるスレッドは待たないので、その間も /api/state に答えられる"""
 

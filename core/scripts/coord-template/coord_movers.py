@@ -189,6 +189,14 @@ def said_done(row, said):
     return any(re.search(re.escape(row['id']) + r'\S{0,4}\s*済', text) and at[:16] >= since for at, text in said)
 
 
+def status_says_done(row):
+    """担当のタスクの今の文が「<タスクの id> 済み」の報告か (報告はスクリプトが今の文へ転記する)。
+    後から「続ける」と書いたとき・窓口が今の文を書き直したときは、今の文が替わるので当たらない。報告の後に持たせ直したタスクにも当てない"""
+    mover = row.get('mover') or {}
+    return mover.get('kind') == 'child' and str(mover.get('reported_at') or '')[:16] >= (str(mover.get('handed_at') or '')[:16] or '0') and bool(
+        re.search(re.escape(str(row.get('id'))) + r'\S{0,4}\s*済', str(row.get('status') or '')))
+
+
 def waiting_on_child(state, child, now_s, said):
     """見直しの時刻を過ぎ、持たせた後に担当が返していないタスク"""
     return [r for r in overdue(rows_of_child(state, child), now_s) if not answered(r, said)]

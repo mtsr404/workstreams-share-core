@@ -183,6 +183,8 @@ def due_notifications(state, notified, now_s, now_str, pr=None):
     pr_now = {}
     kept = []
     for sec, r in rows:
+        if coord_movers.status_says_done(r):
+            continue  # 担当は済んだと返した。担当へ送り直さず、窓口の側の MOVER-DUE の「済んだと返した」で、確認して閉じる
         prs = row_pr_states(state, r, pr)
         if child_row_waits_on_open_item(state, r, open_ids, prs):
             continue
@@ -485,6 +487,8 @@ def mover_notification(state, notified, now_s, remind=None):
     notified['mover_s'] = now_s
     lines = [f"動かない: {r['id']} (担当 {r['mover'].get('name')} に 2 回送り直した) {str(r.get('what'))[:50]}" for r in stuck[:15]]
     lines += [f"済んだと返した: {r['id']} ({r['mover'].get('name')}) → 確認して ledger done {r['id']} --note \"<何で済んだか>\" --verified \"<何で確認したか>\"" for r in done[:15]]
+    if len(done) > 15:  # 担当へは送り直さないので、残りも id を全部出す
+        lines.append(f'済んだと返した残り {len(done) - 15} 件: ' + ' '.join(r['id'] for r in done[15:]))
     if miss:
         lines.append(f"動かす人の無いタスク {len(miss)} 件: " + ' '.join(r['id'] for _, r in miss[:40]))
     return (f'MOVER-DUE 無し {len(miss)} 件・動かない {len(stuck)} 件・済んだと返した {len(done)} 件', '\n'.join(lines) + '\n'
