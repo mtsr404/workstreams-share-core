@@ -193,11 +193,15 @@ def told_in_chat(dash, topic, since, now, limit=3):
     直前の発言は 1 件の頭だけを渡すので、長い返事の終わりに書いた報告が見えず、伝えたのに「送った記録が無い」と判定した"""
     import coord_chat
     want, hits = _runs(topic), []
+    if not want:  # 記録に無い id などで文が引けなければ、重なる行は無い (足した日も無いので、全部の返事を読むことになる)
+        return []
     for at, text in coord_chat.replies(_read(os.path.join(dash, 'chat.json'), {}) or {}):
         if str(since or '') <= at <= now:
             hits += [(len(want & _runs(x)), at, x) for x in text.splitlines()]
-    # いちばん重なる行の半分に届かない行は、言い回しがたまたま同じだけの別の話
-    hits = sorted((h for h in hits if h[0] >= max(SAME_RUNS_MIN, max(x[0] for x in hits) / 2)), reverse=True)[:limit]
+    # いちばん重なる行の半分に届かない行は、言い回しがたまたま同じだけの別の話。
+    # 線は先に 1 回だけ出す (行ごとに出し直すと行の数の 2 乗の時間がかかり、返事が何万行もあると 1 件閉じるのに何十秒もかかる)
+    least = max(SAME_RUNS_MIN, max((h[0] for h in hits), default=0) / 2)
+    hits = sorted((h for h in hits if h[0] >= least), reverse=True)[:limit]
     return [f"{at[_MD_HM]} 窓口: {' '.join(x.split())[:300]}" for _, at, x in hits]
 
 

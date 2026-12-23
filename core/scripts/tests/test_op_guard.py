@@ -248,6 +248,24 @@ class Entry(unittest.TestCase):
             f.write('壊れた記録')
         self.assertFalse([x for x in coord_op_guard.sources(('ledger', 'done', ['F-1'], ''), self.coord_dir, now_s) if 'チャットで本人へ返した文' in x])
 
+    def test_the_line_for_chat_matches_is_worked_out_once_however_long_the_chat_is(self):
+        """重なりの線は返事の行の数によらず 1 回だけ出す (行ごとに出し直すと、返事が増えるほど閉じる操作が 2 乗で遅くなる)。返事が 1 つも無くても落ちない"""
+        dash = os.path.join(self.coord_dir, 'dashboard')
+        line = '棚は、小さい箱 2 つ・大きい箱 1 つの順をくり返します'
+        for replies in ([], ['床の色は変えていません\n' * 300 + line]):
+            with open(os.path.join(dash, 'chat.json'), 'w') as f:
+                json.dump({'events': [['2030-01-03 04:17:41', 'reply', x] for x in replies]}, f, ensure_ascii=False)
+            with mock.patch.object(coord_op_guard, 'max', create=True, side_effect=max) as counted:
+                got = coord_op_guard.told_in_chat(dash, '小さい箱 2 つ・大きい箱 1 つの順', '2030-01-01', '2030-01-04')
+            self.assertEqual(got, [f'01-03 04:17 窓口: {line}'] if replies else [])
+            self.assertLessEqual(counted.call_count, 2)
+
+    def test_a_task_that_is_not_in_the_ledger_does_not_read_the_chat(self):
+        """記録に無い id は、タスクの文も足した日も無い。全部の返事と比べずに返す"""
+        with mock.patch('coord_chat.replies') as read:
+            self.assertEqual(coord_op_guard.told_in_chat(os.path.join(self.coord_dir, 'dashboard'), '', None, '2030-01-04'), [])
+        read.assert_not_called()
+
     def test_ops_named_in_the_layer_are_stopped_on_a_clash(self):
         """レイヤーの値 op_guard_stop_ops に書いた操作は、食い違うと判定したら止め、食い違いと通し方の 1 行を返す"""
         coord_op_guard.remember(self.coord_dir, 'sess-a', self.transcript)
