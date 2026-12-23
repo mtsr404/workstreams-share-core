@@ -362,7 +362,10 @@
   #th-open .tbtns button { margin:4px 6px 0 0; }
   #th-open .ctx { font-size:13px; color:var(--sub); margin:4px 0; } #th-open .ctx b { color:var(--ink); font-weight:600; }
   #th-open .ctx-miss { display:inline-block; margin-left:6px; font-size:12px; color:var(--red); border:1px solid var(--red); border-radius:4px; padding:0 6px; }
-  /* 選択肢ごとの動画: 1 本ずつカードの幅いっぱい (狭い幅でも見えるように)。2 列・3 列にしない */
+  /* 動画の付いた選択肢: ほかの選択肢と同じ行の下に、カードの幅いっぱいで置く。大きさが分かるまでは 16:9 の場所を取る */
+  .optv { margin:0 0 14px; }
+  .optv video { display:block; width:100%; height:auto; max-height:80vh; aspect-ratio:auto 16 / 9; background:#111; border-radius:4px; margin-top:4px; }
+  /* 選択肢ごとの動画 (案が多い質問だけ): 1 本ずつカードの幅いっぱい (狭い幅でも見えるように)。2 列・3 列にしない */
   .vcar { margin:8px 0; border:1px solid var(--line); border-radius:8px; padding:8px; background:#fff; }
   .vcar .vstage video { display:block; width:100%; height:auto; background:#111; border-radius:4px; }
   .vcar .vcap { margin-top:6px; font-size:15px; } .vcar .d { font-size:13px; color:var(--sub); margin-top:2px; }
@@ -547,25 +550,31 @@ const linkify = s => esc(s).replace(/https?:\/\/(?:(?!&(?:lt|gt|quot|#39);)[A-Za
   while (/[).,;:!?\]]$/.test(u) && !(u.endsWith(')') && (u.match(/\(/g) || []).length >= (u.match(/\)/g) || []).length)) { tail = u.slice(-1) + tail; u = u.slice(0, -1); }
   return `<a href="${u}" target="_blank" rel="noopener">${u}</a>${tail}`;
 });
+// 1 本ずつ送る画面 (.vcar) を使う、動画のある案の数。過去の質問では、残す・外すを決めた物は動画が 10〜30 本、案を見比べた物は 6 本までで、間の数は無かった
+const VCAR_MIN = 10;
 function answerBox(item, done) {
   if (done) return '';
   // やること (kind action) でも選択肢があれば描く。種類だけを見て選択肢を捨てていたので、「送った / 直してから送る」や
   // 次へ進めるかの 2 択が本人に見えず、「済んだ」だけが出る
   if (item.kind === 'question' || (item.options || []).length) {
     const type = item.multi ? 'checkbox' : 'radio';
-    // 選択肢ごとの動画は、その案のカードの中で流し、横のボタンでその場で選ぶ (別の画面に行かない)。
-    // 案が多いときに、1 本ずつ別の画面で開いて比べる手間を本人に掛けない
-    const withVideo = (item.options || []).filter(o => o.video);
-    const plain = (item.options || []).filter(o => !o.video);
+    // 選択肢は、動画があっても無くても同じ見た目と押し方で上から順に並べ、動画はその案の下に置く (動画のある案だけ別の画面に分けると、
+    // 全部の案を見渡せず、動画の無い案と押し方が変わる)。1 本ずつ送る画面は、案が多くて残す・外すを決める質問だけ (VCAR_MIN)
+    const videoSrc = o => `/api/media?path=${encodeURIComponent(o.video)}`;
+    const oneByOne = !!item.multi && (item.options || []).filter(o => o.video).length >= VCAR_MIN;
+    const withVideo = oneByOne ? item.options.filter(o => o.video) : [];
+    const plain = (item.options || []).filter(o => !withVideo.includes(o));
     // 1 本ずつカードの幅いっぱいに流し、下のボタンで外す・残す (選ぶ・選ばない) を決めると次の案へ進む。最後に結果の一覧を出す。
     // (2 列・3 列にしない。横に並べると小さすぎて見えない)
     const hidden = withVideo.map(o => `<input type="${type}" name="${esc(item.id)}" value="${esc(o.label)}" hidden>`).join('');
-    const vdata = withVideo.map(o => ({ label: o.label, description: o.description || '', src: `/api/media?path=${encodeURIComponent(o.video)}` }));
+    const vdata = withVideo.map(o => ({ label: o.label, description: o.description || '', src: videoSrc(o) }));
     const grid = withVideo.length ? `<div class="vcar${item.exclude ? ' exclude' : ''}" data-i="0" data-v="${esc(JSON.stringify(vdata))}">${hidden}`
       + `<div class="vstage"></div><div class="vnav"><button type="button" class="vprev">← 前へ</button><span class="vcount"></span><button type="button" class="vnext">次へ →</button></div>`
       + `<div class="vpick"><button type="button" class="vyes">${item.exclude ? '外す' : '選ぶ'}</button><button type="button" class="vno">${item.exclude ? '残す' : '選ばない'}</button></div>`
       + `<div class="vsum"></div></div>` : '';
-    const opts = grid + plain.map(o => `<label class="opt"><input type="${type}" name="${esc(item.id)}" value="${esc(o.label)}"><span><b>${esc(o.label)}</b><br><span class="d">${esc(o.description)}</span></span></label>`).join('');
+    const row = o => `<label class="opt"><input type="${type}" name="${esc(item.id)}" value="${esc(o.label)}"><span><b>${esc(o.label)}</b><br><span class="d">${esc(o.description)}</span></span></label>`;
+    // 動画は label の外に置く (動画を押しても選んだことにしない)
+    const opts = grid + plain.map(o => o.video ? `<div class="optv">${row(o)}${IN_APP ? appGif(videoSrc(o)).replace('<img ', '<img loading="lazy" ') : `<video src="${videoSrc(o)}#t=0.5" controls muted loop playsinline preload="metadata"></video>`}</div>` : row(o)).join('');
     // 選んだ選択肢は下書きに残るので、読み直しでは外れない。間違えたときに外す手段を置く
     const doneBtn = item.kind === 'question' ? '' : ` <button data-mode="done" class="secondary">済んだ</button>`;
     return `${opts}<button type="button" class="clear">選択を外す</button><textarea placeholder="補足や、選択肢以外の答え (任意)"></textarea><button data-mode="answer">回答する</button>${doneBtn}${rejectBox()}`;
@@ -720,6 +729,29 @@ function videoGrid(t) {
 // 見えている動画だけ自動で流し、画面から外れたら止める (押すまで黒い枠のままにしない)
 const vidObserver = new IntersectionObserver(es => es.forEach(e => { const v = e.target; if (e.isIntersecting) v.play().catch(() => {}); else v.pause(); }), { threshold: 0.5 });
 new MutationObserver(() => document.querySelectorAll('video[data-autoview]:not([data-observed])').forEach(v => { v.dataset.observed = '1'; vidObserver.observe(v); })).observe(document.body, { childList: true, subtree: true });
+// 選択肢の動画は、見えている物のうち画面の中ほどに一番近い 1 本だけを流し、ほかは止める。本人が流した・止めた物は、画面から外れるまでそのまま
+let optVideo = null, optVideoByHand = false, optVideoAsked = false;
+function pickOptVideo() {
+  optVideoAsked = false;
+  const mid = innerHeight / 2;
+  const seen = [...document.querySelectorAll('.optv video')].map(v => ({ v, r: v.getBoundingClientRect() }))
+    .filter(({ r }) => r.height && Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) >= Math.min(r.height, innerHeight) / 2)
+    .sort((a, b) => Math.abs((a.r.top + a.r.bottom) / 2 - mid) - Math.abs((b.r.top + b.r.bottom) / 2 - mid)).map(x => x.v);
+  if (optVideoByHand && seen.includes(optVideo)) return;
+  const next = seen[0] || null;
+  if (next === optVideo) return;
+  optVideo = next; optVideoByHand = false;
+  stopOtherOptVideos(next);
+  if (next) next.play().catch(() => {});
+}
+function stopOtherOptVideos(keep) { document.querySelectorAll('.optv video').forEach(v => { if (v !== keep) v.pause(); }); }
+const askOptVideo = () => { if (!optVideoAsked) { optVideoAsked = true; requestAnimationFrame(pickOptVideo); } };
+window.addEventListener('scroll', askOptVideo, { passive: true });
+window.addEventListener('resize', askOptVideo);
+const optVidObserver = new IntersectionObserver(askOptVideo, { threshold: [0, 0.5] });  // 描き直しとタブの切り替えはスクロールでは分からない
+new MutationObserver(() => document.querySelectorAll('.optv video:not([data-observed])').forEach(v => { v.dataset.observed = '1'; optVidObserver.observe(v); })).observe(document.body, { childList: true, subtree: true });
+document.addEventListener('play', e => { const v = e.target; if (!v.closest || !v.closest('.optv') || v === optVideo) return; optVideo = v; optVideoByHand = true; stopOtherOptVideos(v); }, true);
+document.addEventListener('pause', e => { if (e.target === optVideo) optVideoByHand = true; }, true);
 document.addEventListener('click', e => {
   const b = e.target.closest('button.playall'); if (!b) return;
   const vs = [...b.closest('.vids').querySelectorAll('video')];
@@ -732,6 +764,7 @@ document.addEventListener('click', e => {
 const VDEC_KEY = 'coord-vdecided';
 const vDecided = (() => { try { return JSON.parse(localStorage.getItem(VDEC_KEY) || '{}'); } catch { return {}; } })();
 const saveVDecided = () => { try { localStorage.setItem(VDEC_KEY, JSON.stringify(vDecided)); } catch {} };
+const dropVDecided = id => { delete vPos[id]; if (vDecided[id]) { delete vDecided[id]; saveVDecided(); } };
 const vcarOf = car => { const id = car.closest('li[data-id]')?.dataset.id || ''; return { id, data: JSON.parse(car.dataset.v || '[]'), dec: (vDecided[id] = vDecided[id] || {}) }; };
 function vcarRender(car) {
   const { data, dec } = vcarOf(car);
@@ -1220,11 +1253,15 @@ function saveDraft(li) {
   if ((ta && ta.value) || checked.length) d[id] = { note: ta ? ta.value : '', checked }; else delete d[id];
   localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
 }
-function clearDraft(id) { const d = readDrafts(); delete d[id]; localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); }
+// 1 本ずつ送る画面の選びかけも消す (残すと、同じチケットを出し直したときに前の案が選ばれた状態で出る)
+function clearDraft(id) { const d = readDrafts(); delete d[id]; localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); dropVDecided(id); }
 function restoreDrafts() {
   const d = readDrafts();
   for (const li of document.querySelectorAll('li[data-id]')) {
-    const x = d[li.dataset.id]; if (!x || li.classList.contains('sent')) continue;
+    const x = d[li.dataset.id];
+    // 前は 1 本ずつ送る画面だったチケットの選びかけは引き継がない (前の画面では、押した案と違う案が残ることがあった)。書きかけの文は残す
+    if (vDecided[li.dataset.id] && !li.querySelector('.vcar')) { dropVDecided(li.dataset.id); if (x) { x.checked = []; localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } }
+    if (!x || li.classList.contains('sent')) continue;
     const ta = li.querySelector('textarea'); if (ta && !ta.value) ta.value = x.note || '';
     for (const i of li.querySelectorAll('input')) if ((x.checked || []).includes(i.value)) i.checked = true;
   }
@@ -1589,7 +1626,7 @@ function zoomFrames(card) {
   const out = []; const seen = new Set();
   const add = (el, src, caption) => { if (!src) return; src = zoomKey(src); if (seen.has(src)) return; seen.add(src); out.push({ el, src, caption: String(caption || '').trim() }); };  // 同じ絵 (img の絶対の src とボタンの相対の道) は 1 枚に数える
   card.querySelectorAll('img, button.open:not(.reveal), a[href]').forEach(el => {
-    if (el.closest('.vcar, .vids, .shot-zoom')) return;  // 動画の並びの中の絵 (アプリでの動画の代わり) は動画の再生の側で扱う
+    if (el.closest('.vcar, .optv, .vids, .shot-zoom')) return;  // 動画の並びの中の絵 (アプリでの動画の代わり) は動画の再生の側で扱う
     if (el.tagName === 'IMG') {
       const flow = el.closest('.flow');
       const filePath = el.closest('.file')?.querySelector('button.open[data-path]')?.dataset.path || '';
@@ -1693,7 +1730,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('click', e => {
   if (e.target.closest('.shot-zoom')) return;
   const el = e.target.closest('img, button.open, a[href]');
-  if (!el || el.closest('.vcar, .vids') || !el.closest('li, .box')) return;
+  if (!el || el.closest('.vcar, .optv, .vids') || !el.closest('li, .box')) return;
   if (el.tagName === 'IMG' || isImageOpen(el) || isImageLink(el)) {
     e.preventDefault(); e.stopPropagation();
     const card = zoomCard(el);
