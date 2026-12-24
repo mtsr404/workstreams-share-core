@@ -2147,6 +2147,9 @@ def main():
     x.add_argument('--source', help='本人の発言の出典: w-… / answers[n] / URL / 本人のチケットの id')
     x.add_argument('--with-children', action='store_true', help='開いた子・孫もまとめて同じ出典で取り下げる (付けないと、開いた子があるタスクは取り下げない)')
     x.set_defaults(fn=ledger_drop)
+    for y in (led.choices['done'], led.choices['drop']):
+        y.add_argument('--request-done', action='append', metavar='r-…=<証拠>', help='これが最後の開いたタスクの依頼を、済みにする証拠。"r-1,r-2=<証拠>" とまとめて書ける。重ねられる')
+        y.add_argument('--request-next', action='append', metavar='r-…=<次のタスク>', help='これが最後の開いたタスクの依頼の、次にやること 1 行 (タスクを作って結ぶ) か、開いたタスクの id。重ねられる')
     x = led.add_parser('history', help='タスクの出来事 (足した・変えた・渡した・閉じた・取り下げた を誰が何時に)'); x.add_argument('row_id'); x.set_defaults(fn=ledger_history)
     x = led.add_parser('fixes', help='本人の答えの修正を 1 件ずつのタスクにする (全部を選んだ答えは渡すと自動でタスクにする)'); x.add_argument('idx', type=int)
     x.add_argument('--file', help='直しの並び (1 行 1 件)'); x.add_argument('--to', help='持たせる担当 (既定はチケットの担当)'); x.set_defaults(fn=ledger_fixes)
@@ -2305,6 +2308,8 @@ def main():
     if getattr(a, 'fn', None) is ledger_set and not any((a.status, a.needs, a.what, a.to_section, a.revisit, a.show_at, a.pr, a.parent is not None, a.minutes)):
         die('--status / --needs / --what / --to-section / --revisit / --show-at / --pr / --parent / --minutes のどれかを付ける')
     # 閉じる・済みにする・取り下げる・待たせる・担当を閉じる操作は、流したセッションの直前の発言と本人の言葉に照らす (coord_op_guard)
+    if getattr(a, 'fn', None) in (ledger_done, ledger_drop):  # 依頼が残るかを先に見る (足りないのに、操作の確認でモデルを呼ばない)
+        coord_ledger_cmd.close_plan(a, 'done' if a.fn is ledger_done else 'drop')
     import coord_op_guard
     stop = coord_op_guard.entry('coord', sys.argv[1:], os.path.dirname(DASH))
     if stop:
@@ -2313,6 +2318,7 @@ def main():
 
 
 # 窓口のコマンドの共通のエントリーポイント: 作業の記録のコマンド (coord_ledger_cmd) の名前も coord.<名前> で引ける
+import coord_ledger_cmd  # noqa: E402
 from coord_ledger_cmd import (  # noqa: E402,F401
     add_fix_rows,
     archive_open_prs,

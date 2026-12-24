@@ -231,7 +231,7 @@ def link_shown_items(data, state, now_s=None):
     for t in state.get('todo') or []:
         row = for_item(data, t)
         if row and row['state'] in ('open', 'hold'):
-            link(data, row, (), [x for x in item_tasks(t) if x.startswith(('item:', 'pr:'))], now_s)
+            link(data, row, (), [x for x in item_tasks(t) if x.startswith(('item:', 'pr:'))] + item_row(t, state), now_s)
 
 
 def items_by_id(state):
@@ -245,6 +245,12 @@ def item_tasks(item):
     if item.get('child'):
         out.append(f"child:{item['child']}")
     return out + [f'pr:{p}' for p in coord_common.pr_field_refs(item.get('pr'))]
+
+
+def item_row(item, state):
+    """チケットが結ぶ開いたタスク (task)。答えた後もこのタスクが残るので、要求が開いたタスクの無いまま残らない"""
+    task = str(item.get('task') or '')
+    return [f'ledger:{task}'] if task in _rows(state) else []
 
 
 def is_go(choices):
@@ -267,9 +273,9 @@ def sort_answers(data, words, answers, state, now_s=None):
         if not note and choices and all(_pattern('request_said_done').match(c) for c in choices):
             data['none'][w['id']] = '本人が済ませた・見たという選択'
         elif row:
-            link(data, row, [w['id']], [t for t in item_tasks(item) if t.startswith(('item:', 'pr:'))], now_s)
+            link(data, row, [w['id']], [t for t in item_tasks(item) if t.startswith(('item:', 'pr:'))] + item_row(item, state), now_s)
         elif note or is_go(choices):  # 作ると決めた選択か、チケットへのコメント。決めただけの選択は窓口が分ける
-            new(data, str(item.get('title') or a.get('question_id'))[:80], '依頼', [w['id']], item_tasks(item), _sec(a.get('at')) or now_s)
+            new(data, str(item.get('title') or a.get('question_id'))[:80], '依頼', [w['id']], item_tasks(item) + item_row(item, state), _sec(a.get('at')) or now_s)
         else:
             continue
         out.append(w['id'])
@@ -570,7 +576,7 @@ def finish_from(now_s=None):
     return got
 
 
-def close_finished(data, state, answers, pr, now_s):
+def close_finished(data, state, answers, pr, now_s, words=()):
     """依頼のタスクが全部閉じ、最後のタスクに済んだ証拠があるときだけ、最後のタスクと一緒に済みにする。閉じた要求を返す。
     証拠が無い (unknown)・作る前 (remaining) は閉じない。今ある分には当てない: finish_from (FINISH_FROM_FILE) より後に証拠が出た依頼だけ。
     旧い呼び名 (頼み) の依頼も拾う。質問は答えで閉じるので対象外"""
@@ -580,6 +586,9 @@ def close_finished(data, state, answers, pr, now_s):
         x = by.get(r['id'])
         if not x or x['class'] != 'evidence' or x['last_s'] < start or now_s - _sec(r.get('touched_at') or r['opened_at']) < FINISH_WAIT_S:
             continue
+        late = late_word(r, words)
+        if late and x['last_s'] < _sec(late['at']):
+            continue  # 証拠の後に本人の言葉が付いた
         r['state'], r['closed'] = 'done', {'at': _fmt(now_s), 'by': '最後のタスクに済んだ証拠: ' + ' / '.join(x['basis'])[:200]}
         done.append(r)
     return done
@@ -617,6 +626,39 @@ def add_remaining_tasks(data, report, now_s, run=None):
         if (run or _run_coord)(remaining_args(r, task_id)):
             r['tasks'].append(f'ledger:{task_id}')  # coord.py ledger add --request が結ぶ物と同じ (記録は requests.json の tasks に残る)
             made.append(task_id)
+    return made
+
+
+FOLLOW_FROM_FILE = os.path.join(DASH, 'requests-follow-from.json')  # follow_merged を始めた時刻 (今ある分には当てない)
+
+
+def follow_merged(data, state, pr, now_s, run=None):
+    """PR が入って監視が閉じたタスクが、依頼の最後の開いたタスクだったとき、「済みにするか、次のタスクを作る」タスクを 1 つ作る。作ったタスクの id を返す。
+    監視が閉じるときは決める人がいないので、閉じた後に作る。自動で済みになる依頼が先に閉じるように、FINISH_WAIT_S 待つ"""
+    start, last = (read_json(FOLLOW_FROM_FILE, {}) or {}).get('at'), {}
+    if not start:
+        start = _fmt(now_s)
+        write_json_atomic(FOLLOW_FROM_FILE, {'at': start})
+    done = {str(r.get('id')): r for r in state.get('ledger_done') or [] if isinstance(r, dict)}
+    for r in data['rows']:
+        if r['state'] != 'open' or any(isinstance(w, dict) and w.get('state') == 'waiting' for w in r.get('waits') or []) or open_tasks(r, state, pr):
+            continue
+        rows = [done[t[7:]] for t in r['tasks'] if t.startswith('ledger:') and t[7:] in done]
+        d = max(rows, key=lambda x: _sec(x.get('closed_at')), default=None)
+        if d and d.get('closed_how') == 'pr_merged' and _sec(start) <= _sec(d.get('closed_at')) <= now_s - FINISH_WAIT_S:
+            last.setdefault(str(d['id']), []).append(r)
+    steward, made = str((load_config() or {}).get('ledger_steward') or ''), []
+    for closed, rows in last.items():
+        new = f'close-{closed}'
+        if new in done or f'ledger:{new}' in {t for r in rows for t in r['tasks']}:
+            continue
+        ids = ' '.join(r['id'] for r in rows)
+        if (run or _run_coord)(['ledger', 'add', '--section', 'unassigned', '--status', '未着手', '--id', new, '--request', rows[0]['id'],
+                                '--to', f'child:{steward}' if steward else 'coord', '--what', f"PR が入って閉じた {closed} の依頼 ({ids}) を、済みにするか、次のタスクを作る",
+                                '--from', f"タスク {closed} が閉じて、依頼 {ids} に開いたタスクが無くなった", '--needs', '依頼の原文を読み、このタスクを ledger done で閉じる (依頼ごとの済み・次のタスクを聞かれる)']):
+            made.append(new)
+            for r in rows[1:]:
+                (run or _run_coord)(['request', 'add', r['id'], '--task', f'ledger:{new}'])
     return made
 
 
@@ -703,8 +745,32 @@ def owner_said(text, words=None):
     return found(coord_owner_words.read_rows())
 
 
-def finish_error(row, evidence, state, pr):
-    """済みにできない理由。ローカルのコードや決定の記録だけでは済みにしない"""
+def late_word(row, words):
+    """要求が開いた後に付いた、本人の最後の言葉 (選択肢を選んだだけの答えは除く)。無ければ None"""
+    late = [w for w in words if w['id'] in row['words'] and not w.get('choice_only') and str(w.get('at') or '') > str(row['opened_at'])]
+    return max(late, key=lambda w: str(w['at'])) if late else None
+
+
+EVIDENCE_AT = re.compile(r'(?<![\d/-])(?:(\d{4})[-/])?(\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?!\d)')
+
+
+def evidence_s(evidence, pr, now_s=None):
+    """証拠の文が指す一番遅い時刻 (書いてある日時と、入った PR の時刻)。まだ来ていない日時は数えない。無ければ 0"""
+    now_s, out = now_s or time.time(), [0.0]
+    for y, mo, d, h, mi in EVIDENCE_AT.findall(evidence):
+        try:
+            t = time.mktime(time.strptime(f'{y or time.localtime(now_s).tm_year}-{mo}-{d} {h}:{mi}', '%Y-%m-%d %H:%M'))
+        except ValueError:
+            continue
+        out.append(t if t <= now_s else 0.0)
+    for ref in re.findall(r'(?:PR)?([A-Za-z0-9_./-]*#\d+)', evidence):
+        f = pr(ref) or {}
+        out.append(float(f.get('merged_s') or 0) if f.get('state') == 'merged' else 0.0)
+    return max(out)
+
+
+def finish_error(row, evidence, state, pr, words=()):
+    """済みにできない理由。ローカルのコードや決定の記録だけでは済みにしない。本人の言葉が後から付いた要求は、それより前の証拠でも済みにしない"""
     left = blocking_tasks(row, state, pr)
     if left:
         return f"開いたタスクが残っている: {' '.join(left)} (別の話のタスクなら request unlink で結びを外す)"
@@ -716,6 +782,10 @@ def finish_error(row, evidence, state, pr):
     m = re.fullmatch(r'(?:PR\s*)?([^\s#]*#\d+)', ev)
     if m and (pr(m.group(1)) or {}).get('state') != 'merged':
         return f'{m.group(1)} はまだ入っていない'
+    late = late_word(row, words)
+    if late and evidence_s(ev, pr) < _sec(late['at']) // 60 * 60:  # 証拠の時刻は分までしか書かない
+        return (f"本人が {late['at'][:16]} に「{' '.join(str(late.get('text') or '').split())[:80]}」と書いている。それより前の証拠では済みにできない。"
+                'この言葉に何をしたかを、その日時 (M/D HH:MM) か入った PR の番号を付けて書く')
     return None
 
 
@@ -762,7 +832,7 @@ def refresh(now_s=None, pr=None):
         sort_answers(data, words, answers, state, now_s)
         link_shown_items(data, state, now_s)
         close_merged(data, state, facts.get, words_at, now_s)
-        close_finished(data, state, answers, facts.get, now_s)
+        close_finished(data, state, answers, facts.get, now_s, words)
         fill_results(data, state, answers, words, facts.get, pairs, now_s)
         data = {**data}
     quiet = stalled(Watch(data, state, answers, words_at, facts.get, set((load_config() or {}).get('children') or {})), now_s)
@@ -772,6 +842,7 @@ def refresh(now_s=None, pr=None):
     write_json_atomic(FINISH_FILE, {'at': _fmt(now_s), 'rows': report})
     record_quiet_history(split['ids'], sum(r['state'] == 'open' for r in data['rows']), now_s, split.get('queue_wait'))
     made = add_remaining_tasks(load(), report, now_s)  # coord.py ledger add が要求を書くので、Edit のロックの外で流す
+    follow_merged(load(), read_json(STATE, {}), facts.get, now_s)
     return data, unsorted(data, words, read_json(coord_owner_words.TRACE, {}), now_s), quiet
 
 

@@ -202,7 +202,7 @@ def request_cmd(a):
             elif row['state'] == 'open':
                 print(f"{row['id']} に言葉かタスクを足したので、誰の番かと次の手を見直す: {NEXT_USAGE.replace('r-…', row['id'])}")
         elif a.sub == 'done':
-            error = cr.finish_error(row, a.evidence, _coord.read_json(_coord.STATE, {}), cr.pr_fact)
+            error = cr.finish_error(row, a.evidence, _coord.read_json(_coord.STATE, {}), cr.pr_fact, ow.read_rows())
             if error:
                 _coord.die(f'済みにしなかった: {error}')
             import coord_op_guard
@@ -214,16 +214,22 @@ def request_cmd(a):
             row['state'] = 'hold' if a.sub == 'hold' else 'stopped'
             row['closed'] = {'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'by': '本人' + f'「{a.owner_said}」'}
         if a.sub in ('done', 'hold', 'stop'):
-            # 結果の種類・証拠・伝わった時刻を、記録からすぐ埋める (埋まらなくても閉じるのは止めない。抜けとして数える)
-            try:
-                pairs = cr.chat_pairs()
-            except Exception:  # noqa: BLE001
-                pairs = []
-            cr.fill_results({'rows': [row]}, _coord.read_json(_coord.STATE, {}), _coord.read_json(_coord.ANSWERS, []), ow.read_rows(), cr.pr_fact, pairs)
+            fill_closed(row)
         print(f"{row['id']} {row['what']}: {row['state']}")
         res = row.get('result') or {}
         if row['state'] in cr.CLOSED_STATES and not res.get('evidence'):
             print(f"{row['id']} の結果に証拠が無い (抜けに数える。request thread {row['id']} で見る)")
+
+
+def fill_closed(row):
+    """閉じた要求の結果の種類・証拠・伝わった時刻を、記録からすぐ埋める (埋まらなくても閉じるのは止めない。抜けとして数える)"""
+    import coord_owner_words as ow
+    import coord_requests as cr
+    try:
+        pairs = cr.chat_pairs()
+    except Exception:  # noqa: BLE001
+        pairs = []
+    cr.fill_results({'rows': [row]}, _coord.read_json(_coord.STATE, {}), _coord.read_json(_coord.ANSWERS, []), ow.read_rows(), cr.pr_fact, pairs)
 
 
 def tie_request(a, task):

@@ -334,9 +334,34 @@ def ledger_link(a):
     print(f'{a.row_id} は {a.on} を待つ ({a.what.strip()})')
 
 
+def close_plan(a, verb):
+    """閉じると開いたタスクが無くなる依頼の決め方 (coord_request_close.plan)。そろっていなければ止める。coord.py が操作の確認の前に 1 回見て、ここではその結果を使う"""
+    import coord_request_close
+    got = getattr(a, 'close_plan', None)
+    if got is None:
+        got, stop = coord_request_close.plan(a, verb)
+        if stop:
+            _coord.die(stop)
+        a.close_plan = got
+    return got
+
+
+def next_rows(a, s, sec, r):
+    """閉じるタスクの後を継ぐ「次のタスク」を足す"""
+    import coord_request_close
+    return coord_request_close.add_next_rows(s, r, sec, a.close_plan['next'], time.strftime('%Y-%m-%d %H:%M'), _coord.next_morning())
+
+
+def close_requests(a, linked):
+    import coord_request_close
+    coord_request_close.apply(a.close_plan, linked, str(a.row_id))
+
+
 def ledger_done(a):
     """タスクを閉じる。何で確認したか (--verified) が無いと閉じない。本人が外してよいと答えた直しのタスク (--owner-ok) は取り下げとして閉じる"""
     verified = (getattr(a, 'verified', None) or '').strip()
+    close_plan(a, 'done')
+    linked = []
     with _coord.StateEdit() as s:
         led = s.get('ledger', {})
         hits = [(sec, r) for sec in _coord.LEDGER_SECTIONS for r in led.get(sec, []) if str(r['id']) == a.row_id]
@@ -353,9 +378,8 @@ def ledger_done(a):
             if errs:
                 _coord.die(f'{a.row_id} を閉じなかった: ' + ' / '.join(errs))
             close_row(led, s, sec, r, a.note, 'dropped', source)
-            print(f'作業の記録の {a.row_id} を取り下げた (出典 {source}): {a.note}')
-            return
-        if not verified:
+            linked = next_rows(a, s, sec, r)
+        elif not verified:
             if r.get('kind') == 'fix':
                 # 直ったのを確認した結果が無いうちは閉じない。タスクは「確認待ち」で残す
                 r['status'] = '確認待ち: ' + str(a.note or '')[:200]
@@ -366,9 +390,12 @@ def ledger_done(a):
                 f'  済んだのを確認した → ledger done {a.row_id} --note "<何が済んだか>" --verified "<何で確認したか (PR・画面・ログ・本人の答えなど)>"\n'
                 f'  PR が入れば済む → ledger set {a.row_id} --pr <番号> (入ったら監視が閉じる)\n'
                 f'  やめる → ledger drop {a.row_id} --why "<理由>" --source "<本人の発言の出典: w-… / answers[n] / URL / 本人のチケットの id>"')
-        refuse_open_children(s, r)
-        close_row(led, s, sec, r, a.note, 'verified', verified)
-    print(f'作業の記録の {a.row_id} を閉じた: {a.note}')
+        else:
+            refuse_open_children(s, r)
+            close_row(led, s, sec, r, a.note, 'verified', verified)
+            linked = next_rows(a, s, sec, r)
+    print(f'作業の記録の {a.row_id} を取り下げた (出典 {source}): {a.note}' if getattr(a, 'owner_ok', None) else f'作業の記録の {a.row_id} を閉じた: {a.note}')
+    close_requests(a, linked)
 
 
 def refuse_open_children(s, r):
@@ -532,10 +559,12 @@ def ledger_drop(a):
     出典が無いとき: 本人の要求に結ばれていないタスクは、窓口の理由 (--why) で取り下げて閉じる。
     結ばれたタスクは閉じない (修正のタスクは本人に聞くチケットの下書きにする)"""
     source = (getattr(a, 'source', None) or '').strip()
+    close_plan(a, 'drop')
     if not source:
         import coord_requests
         coord_requests.push_central()  # 中央も、どのタスクが要求に結ばれているかを今の requests.json で確認する
     with _coord.StateEdit() as s:
+        linked = None
         r = ledger_row(s, a.row_id)
         below = coord_common.ledger_descendants(s, r['id'])
         if not source and not ({r['id'], *below} & requested_rows(s)):
@@ -562,11 +591,14 @@ def ledger_drop(a):
                 close_row(s['ledger'], s, csec, c, f'親 {a.row_id} と一緒に取り下げた: {a.why}', 'dropped', source)
             sec = next(sec for sec, rows in s['ledger'].items() for x in rows or [] if x is r)
             close_row(s['ledger'], s, sec, r, a.why, 'dropped', source)
+            linked = next_rows(a, s, sec, r)
             print(f'作業の記録の {a.row_id} を取り下げた (出典 {source}): {a.why}' + (f' (子もまとめて: {" ".join(below)})' if below else ''))
-            return
-        if r.get('kind') != 'fix':
+        elif r.get('kind') != 'fix':
             _coord.die(f'{a.row_id} を取り下げなかった (本人の要求に結ばれたタスク): ' + ' / '.join(drop_source_errors('', s)))
-        drop_to_owner(s, r, a.why)
+        else:
+            drop_to_owner(s, r, a.why)
+    if linked is not None:
+        close_requests(a, linked)
 
 
 def ledger_history(a):

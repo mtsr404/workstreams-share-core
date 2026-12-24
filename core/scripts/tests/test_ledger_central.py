@@ -267,13 +267,19 @@ class Closing(FreshCentral, Base):
         p.start()
         self.addCleanup(p.stop)
         with cr.Edit() as data:
-            cr.new(data, '甲を作る', '依頼', ['w-0000000001'], ['ledger:R-1'])
+            rid = cr.new(data, '甲を作る', '依頼', ['w-0000000001'], ['ledger:R-1'])['id']
         with self.assertRaises(SystemExit) as e:
             self.run_cmd(coord.ledger_drop, row_id='R-1', why='要らない', source=None)
         self.assertIn('出典', str(e.exception.code))
         with self.assertRaises(SystemExit):
             self.run_cmd(coord.ledger_drop, row_id='R-1', why='要らない', source='窓口の読み')
-        self.run_cmd(coord.ledger_drop, row_id='R-1', why='要らない', source='w-0000000001')
+        import coord_request_close
+        with mock.patch.object(coord_request_close, 'CLOSE_LOG', os.path.join(self.dir, 'request-close.jsonl')):
+            with self.assertRaises(SystemExit) as e:  # 出典があっても、依頼が開いたまま残るなら、済みか次のタスクかを聞く
+                self.run_cmd(coord.ledger_drop, row_id='R-1', why='要らない', source='w-0000000001')
+            self.assertIn(rid, str(e.exception.code))
+            self.run_cmd(coord.ledger_drop, row_id='R-1', why='要らない', source='w-0000000001', request_done=[f'{rid}=本人が要らないと答えた'])
+        self.assertEqual(cr.load()['rows'][0]['state'], 'done')
         d = self.read()['ledger_done'][-1]
         self.assertEqual((d['id'], d['closed_how'], d['evidence']), ('R-1', 'dropped', 'w-0000000001'))
 

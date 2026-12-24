@@ -138,7 +138,19 @@ def parse(command):
             if kind == 'ledger' and verb in ('set', 'hand') and not DEFER.search(rest):
                 continue
             out.append((kind, verb, ids, rest.strip()[:400]))
+            if kind == 'ledger' and verb in ('done', 'drop'):  # タスクと一緒に済みにする依頼も、request done と同じに見る
+                out += [('request', 'done', [rid], ev) for rid, ev in requests_done_of(command)]
     return out
+
+
+def requests_done_of(command):
+    """ledger done・drop の --request-done の [(依頼の id, 証拠)]"""
+    try:
+        words = shlex.split(str(command or ''))
+    except ValueError:
+        return []
+    values = [words[i + 1] for i, w in enumerate(words[:-1]) if w == '--request-done'] + [w.split('=', 1)[1] for w in words if w.startswith('--request-done=')]
+    return [(rid, v.partition('=')[2]) for v in values for rid in re.split(r'[,\s]+', v.partition('=')[0].strip()) if rid]
 
 
 def _read(path, default):
@@ -539,7 +551,7 @@ def decide(command, coord_dir, transcript_path, ask=None, context=None, now_s=No
         bad, where = False, ''
         try:
             if (op[0], op[1]) in STOPS:
-                m = done_material(coord_dir, op[2][0], evidence_of(command), now_s)
+                m = done_material(coord_dir, op[2][0], dict(requests_done_of(command)).get(op[2][0]) or evidence_of(command), now_s)
                 if m is None:
                     raise LookupError(f'要求 {op[2][0]} が記録に無い')
                 row.update({'said': len(m['said']), 'answers': len(m['answers']), 'evidence_chars': len(m['evidence']),
