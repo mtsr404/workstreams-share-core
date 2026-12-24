@@ -484,6 +484,7 @@ ENDORSE_CAVEAT = re.compile(r'[^。\n？?]*(けど|けれど|ただ|しかし|�
 
 
 def owner_endorsement_errors(item, owner_notes):
+    """「本人が良しとした」と書いたのに、本人の原文を引いていない"""
     text = ' '.join(str((item or {}).get(k) or '') for k in ('title', 'decide', 'why', 'checked', 'owner_basis'))
     if not ENDORSE_CLAIM.search(text):
         return []
@@ -512,6 +513,7 @@ VERIFY_COUNT = re.compile(r'(\d+)\s*(通り|場面|パターン|ケース)[^。\
 
 
 def scenario_list_errors(item):
+    """試した場面の数だけを書き、場面ごとの結果の表を開けるようにしていない"""
     text = ' '.join(str((item or {}).get(k) or '') for k in ('title', 'decide', 'why'))
     m = VERIFY_COUNT.search(text)
     if not m or any(isinstance(o, dict) and (o.get('path') or o.get('url')) for o in item.get('open') or []):

@@ -70,6 +70,11 @@ console.log(JSON.stringify({ tops: [...new Set(f.map(x => x[0]))], hs: f.map(x =
         self.assertGreater(len(set(out['hs'])), 10, '一度に変えない')
         self.assertEqual((out['hs'][-1], out['style'], out['word'], out['moving']), (4000, '', '閉じる', False))
 
+    def test_fade_moves_only_while_a_card_is_opening_or_closing(self):
+        """短いチケットも畳んだ形で描いてから高さを測るので、ぼかしがいつも少しずつ消えると、描き直すたびに本文が白くかすむ"""
+        fades = [ln.strip() for ln in self.html.split('\n') if '.more-body' in ln and '::after' in ln and 'transition:opacity' in ln]
+        self.assertEqual([ln.split(' {')[0] for ln in fades], ['.todo .more-body.moving::after'])
+
     def test_close_keeps_the_pressed_button_in_place(self):
         out = self.run_js("""
 live = mkCard(4000); press(); run(30, () => 0);

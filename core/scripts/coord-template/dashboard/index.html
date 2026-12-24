@@ -14,7 +14,7 @@
   header h1 { font-size:16px; margin:0; white-space:nowrap; }
   header .meta { color:var(--sub); font-size:12px; }
   header .stats-link { margin-left:auto; font-size:13px; color:var(--green); white-space:nowrap; }
-  header .stats-link + .stats-link { margin-left:0; }  /* 2 つ目のリンク (効果検証中) は統計の隣に並べる */
+  header .stats-link + .stats-link { margin-left:0; }  /* 2 つ目からのリンクは統計の隣に並べる。3 つで 1 行に収まる長さの名前にする */
   /* コンテナのメモリはヘッダーにいつも出す。高いときは色だけ変える (出したり引っ込めたりしない) */
   header .mem { color:var(--sub); font-size:13px; white-space:nowrap; }
   header .mem.high { color:var(--red); font-weight:600; }
@@ -128,9 +128,11 @@
   .todo .more-body.opened { display:flow-root; }  /* 押して開いたチケットだけ、子の余白を畳んだとき (overflow:hidden) と同じく高さに数える */
   .todo .more-body.folded { max-height:240px; overflow:hidden; }
   .todo .more-body.moving { max-height:none; overflow:hidden; }  /* 開閉の途中。高さは moveMore が入れる */
-  .todo .more-body::after { content:''; position:absolute; left:0; right:0; bottom:0; height:64px; background:linear-gradient(rgba(255,255,255,0), var(--card, #fff)); pointer-events:none; opacity:0; transition:opacity .3s; }
+  .todo .more-body::after { content:''; position:absolute; left:0; right:0; bottom:0; height:64px; background:linear-gradient(rgba(255,255,255,0), var(--card, #fff)); pointer-events:none; opacity:0; }
+  /* ぼかしを少しずつ変えるのは、押して開閉する間だけ。いつも変えると、短いチケットも、描いて高さを測るまでの畳んだ形のぼかしが、描くたびに残って見える */
+  .todo .more-body.moving::after { transition:opacity .3s; }
   .todo .more-body.folded::after { opacity:1; }
-  @media (prefers-reduced-motion: reduce) { .todo .more-body::after { transition:none; } }
+  @media (prefers-reduced-motion: reduce) { .todo .more-body.moving::after { transition:none; } }
   .todo button.more { display:none; margin:4px 0 8px; border:1px solid var(--line); background:var(--bg); border-radius:6px; padding:4px 12px; font-size:13px; color:var(--green); cursor:pointer; }
   .todo button.more.show { display:inline-block; min-width:calc(5em + 26px); }  /* 「もっと見る」の幅。「閉じる」に替わっても隣のボタンが動かない */
   /* 図は 1 列に全幅で並べ、縮めずに読める大きさで出す (小さな並びにしない) */
@@ -468,7 +470,7 @@
 </style>
 </head>
 <body>
-<header><h1 id="title">窓口</h1><nav class="views" id="views"><button data-view="todo" class="on">あなたがやること <span id="vcount"></span></button><button data-view="chat">窓口とのやりとり</button><button data-view="topics">議事録のトピック<span class="badge" id="topics-badge"></span></button><button data-view="hold">保留</button></nav><span class="meta" id="meta"></span><span class="mem" id="mem"></span><span class="cost" id="cost" hidden></span><a class="stats-link" href="stats.html" target="_blank">統計 (トークンと通知の数)</a><a class="stats-link trials-link" href="trials.html" target="_blank">効果検証中</a></header>
+<header><h1 id="title">窓口</h1><nav class="views" id="views"><button data-view="todo" class="on">あなたがやること <span id="vcount"></span></button><button data-view="chat">窓口とのやりとり</button><button data-view="topics">議事録のトピック<span class="badge" id="topics-badge"></span></button><button data-view="hold">保留</button></nav><span class="meta" id="meta"></span><span class="mem" id="mem"></span><span class="cost" id="cost" hidden></span><a class="stats-link" href="stats.html" target="_blank" title="トークンと通知の数">統計</a><a class="stats-link trials-link" href="trials.html" target="_blank">効果検証中</a><a class="stats-link trials-link" href="checks.html" target="_blank">入っているチェック</a></header>
 <main id="main-chat" class="chat-main" hidden><div id="chat-list"><p class="empty">読み込んでいます…</p></div></main>
 <main id="main-threads" class="th-main" hidden><div id="th-list"><p class="empty">読み込んでいます…</p></div><section id="th-open" hidden></section></main>
 <main id="main-todo">

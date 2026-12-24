@@ -220,7 +220,7 @@ def summary_lines(report):
     wt = t.get('worktrees') or {}
     if wt:
         lines.append(f"- 消した閉じた担当の worktree: {len(wt.get('removed') or [])} 件" + (f" ({', '.join(wt['removed'])})" if wt.get('removed') else '')
-                     + (f"。書き換えが残るので残した: {'; '.join(f'{n} ({why})' for n, why in wt['kept'])}" if wt.get('kept') else '')
+                     + (f"。消さずに残した: {'; '.join(f'{n} ({why})' for n, why in wt['kept'])}" if wt.get('kept') else '')
                      + (f"。一覧が読めなかった: {wt['error']}" if wt.get('error') else ''))
     rw = t.get('route_warned') or {}
     if rw:

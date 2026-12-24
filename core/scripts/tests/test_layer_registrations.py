@@ -91,6 +91,14 @@ def _workspace_placement():
         coord_send_guard.workspace_placement_refusal('試しのコマンド', 'sid-x', '/x', coord_dir='/x')
 
 
+def _check_sources():
+    import tempfile
+    import coord_checks
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(coord_checks.layers, 'pc_state', side_effect=lambda n: os.path.join(d, n)), \
+            mock.patch.object(coord_checks, 'skill_rows', return_value=[]):
+        coord_checks.build(d)
+
+
 READERS = {
     'ITEM_ERRORS': lambda: coord_item_checks.item_errors(dict(ITEM)),
     'PUBLISH_ERRORS': lambda: coord_item_checks.publish_errors(dict(ITEM)),
@@ -110,6 +118,7 @@ READERS = {
     'WATCH_STEPS': lambda: sync_live.run_watch_steps([]),
     'OWNER_TEXT_FIXES': lambda: coord_common.plain_owner_items({'todo': [dict(ITEM)]}),
     'ROW_KEEPS_WAITING': _row_keeps,
+    'CHECK_SOURCES': _check_sources,
     'STATS_TILES': lambda: coord_stats.layer_tiles({}, 0),
     'APPROVAL_MOMENT_GUESSES': lambda: coord_checkpoints.moments_of(dict(ITEM)),
     'SHOWN_TEXT_SCRUBS': lambda: coord_turn_rules.scrub('試しの文'),
@@ -120,6 +129,7 @@ READERS = {
     'WORD_CLOSE_CHECKS': lambda: __import__('coord_owner_words').close_errors('試しの発言', '試しのメモ'),
     'REMOTE_WORKTREE_RM': lambda: coord.remove_remote_worktrees({'kid-x': {'host': 'srv-x', 'path': '/x/kid-x'}}),
     'WORKSPACE_PLACEMENT': _workspace_placement,
+    'WORKTREE_IN_USE': lambda: __import__('coord_worktree_gc').in_use('/x/kid-x'),
     'REMOTE_MODEL_COUNTS': lambda: __import__('coord_models').remote_counts({'child_hosts': {}}, 'kid-x', 0, 1),
 }
 

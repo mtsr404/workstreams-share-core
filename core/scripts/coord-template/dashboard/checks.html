@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>入っているチェック</title>
+<!-- 入っている全部のチェックのページ。/api/checks (coord_checks.page) を読む。上の表で件数を見て、数字を押して 1 件ずつまで降りる -->
+<link rel="stylesheet" href="theme.css">
+<style>
+:root{--green:#007C57;--green-weak:#E6F2EE;--blue:#2F6FDB;--blue-weak:#EAF1FC;--ink:#1A2027;--sub:#5F6B76;--faint:#8A949D;--line:#E3E7EA;--grid:#EEF1F3;--bg:#F5F6F7;--card:#fff;--warn:#B54708;--warn-weak:#FEF3EB;--red:#B42318;--red-weak:#FDECEA}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font:14px/1.6 var(--font,system-ui,sans-serif);color:var(--ink);background:var(--bg)}
+header{background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+.bar{max-width:980px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
+.bar h1{font-size:16px;margin:0}.bar a{font-size:13px;color:var(--green);text-decoration:none}.bar .meta{color:var(--faint);font-size:12px}
+main{max-width:980px;margin:0 auto;padding:20px 24px 64px;display:grid;gap:20px}
+.lead{margin:0;color:var(--sub);font-size:13px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:8px 12px;text-align:right;border-bottom:1px solid var(--grid);font-weight:400}
+th{font-size:12px;color:var(--sub)}th:first-child,td:first-child{text-align:left}tr:last-child td{border-bottom:0;font-weight:600}
+td button{font:inherit;font-size:17px;font-weight:700;border:0;background:none;color:var(--ink);cursor:pointer;padding:2px 10px;border-radius:6px}
+td button:hover{background:var(--grid)}td button.on{outline:2px solid var(--ink)}td button.z{color:var(--warn)}td button.u{color:var(--sub)}td button.none{color:var(--line);cursor:default}
+td .place{font-weight:600}td .hint{color:var(--faint);font-size:12px;display:block;font-weight:400}
+.chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px}
+.chips button{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:4px 12px;cursor:pointer;color:var(--ink)}
+.chips button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+h2{font-size:15px;margin:0 0 4px}h2 .c{font-size:13px;color:var(--sub);font-weight:600;margin-left:6px}h2.zero{color:var(--warn)}
+.note{margin:0 0 10px;font-size:12px;color:var(--sub)}
+h3{font-size:12px;color:var(--sub);margin:14px 0 6px}
+.row{display:grid;grid-template-columns:92px minmax(0,1fr) 190px;gap:4px 16px;padding:12px 16px;border-bottom:1px solid var(--grid)}
+.row:last-child{border-bottom:0}
+.n b{font-size:20px;line-height:1.2;font-variant-numeric:tabular-nums}.n span{display:block;font-size:11px;color:var(--faint);line-height:1.5}
+.n.z b{color:var(--warn)}.n.u b{font-size:13px;color:var(--faint);font-weight:600}
+.what{font-weight:600;overflow-wrap:anywhere}.what.none{color:var(--warn);font-weight:400}
+.tags{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;margin-top:4px;font-size:11px;color:var(--faint);min-width:0}
+.tags code{font-size:11px;overflow-wrap:anywhere;min-width:0}
+.t{border-radius:999px;padding:0 8px;font-weight:600;white-space:nowrap;background:var(--grid);color:var(--sub)}
+.t.block{background:var(--red-weak);color:var(--red)}.t.trial{background:var(--blue-weak);color:var(--blue)}.t.adopted{background:var(--green-weak);color:var(--green)}
+.src{font-size:12px;color:var(--sub);min-width:0;overflow-wrap:anywhere}.src b{color:var(--ink);font-weight:600}.miss{color:var(--warn)}
+.by{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.more{width:100%;border:0;background:none;padding:10px;font:inherit;font-size:13px;color:var(--green);font-weight:600;cursor:pointer}
+details.rules summary{cursor:pointer;font-weight:600;padding:12px 16px}
+@media(max-width:640px){.bar,main{padding-left:14px;padding-right:14px}.row{grid-template-columns:70px minmax(0,1fr)}.src{grid-column:2}th,td{padding:8px 5px}td button{padding:2px 5px}td .hint{display:none}}
+</style></head><body>
+<header><div class="bar"><a href="./">← 一覧へ</a><h1>入っているチェック</h1><a href="trials.html">効果検証中の詳しい数へ</a><span class="meta" id="meta"></span></div></header>
+<main>
+<p class="lead" id="lead"></p>
+<div class="panel"><table id="map"></table></div>
+<div class="chips" id="chips"></div>
+<div id="out" style="display:grid;gap:28px"></div>
+</main>
+<script>
+let D = null;
+const NEW=14;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const before=d=>String(d||'').startsWith('<');  // 「<日付」は、その日より前から入っていた物
+const md=d=>{const m=String(d||'').replace('<','').match(/^(\d{4})-(\d\d)-(\d\d)/);return m?`${m[1]===D.today.slice(0,4)||m[1]>D.today?'':m[1]+'/'}${+m[2]}/${+m[3]}`:''};
+const days=d=>Math.round((new Date(D.today)-new Date(String(d||'').replace('<','')))/864e5);
+let PLACE={};
+const ACT={block:'止める',warn:'注意だけ',notice:'通知・記録だけ',judge:'AI が判定'};
+const STATE={trial:'効果検証中',adopted:'残すと決めた'};
+const hits=r=>r.block+r.warn;
+const works=r=>r.act==='notice'&&!hits(r)&&r.runs>0;  // 通知・記録だけの物は、動いた回数で見る
+const fresh=r=>!hits(r)&&days(r.since)<NEW&&(r.state!=='trial'||r.since>r.added);  // 数え始めたばかりの物は、0 回でも「当たっていない」と言わない (足した日から数えている試しは、0 回のまま出す)
+const kind=r=>!r.counted?'unknown':hits(r)||works(r)?'hit':fresh(r)?'unknown':'zero';
+let F={place:null,kind:null,tag:'all'},OPEN={};
+const TAGS={all:['全部',()=>true],trial:['効果検証中',r=>r.state==='trial'],adopted:['残すと決めた',r=>r.state==='adopted'],block:['止めるもの',r=>r.act==='block'],noby:['だれの答えかが無い',r=>!r.by],nowhat:['説明が無い',r=>!r.what]};
+const pick=(r,f=F)=>(!f.place||r.place===f.place)&&(!f.kind||kind(r)===f.kind)&&TAGS[f.tag][1](r);
+function row(r){
+  const k=kind(r),n=hits(r),d=days(r.added),old=before(r.added);
+  const num=k==='unknown'?`<div class="n u"><b>${r.counted?`${md(r.since)} から<br>数え中`:'数えていない'}</b></div>`:works(r)?`<div class="n u"><b>${r.runs.toLocaleString()} 回動いた</b><span>${md(r.since)} から</span></div>`:`<div class="n ${k==='zero'?'z':''}"><b>${n.toLocaleString()}</b> 回<span>${n?`最後 ${md(r.last)}`:r.since>D.since?`${md(r.since)} から`:'30 日で'}${!n&&r.runs?`<br>${r.runs.toLocaleString()} 回見た`:''}</span></div>`;
+  return `<div class="row">${num}<div style="min-width:0"><div class="what">${esc(r.what||r.name)}</div>
+  <div class="tags"><span class="t ${r.act}">${ACT[r.act]}</span>${STATE[r.state]?`<span class="t ${r.state}">${STATE[r.state]}${r.until?` ${md(r.until)} まで`:''}</span>`:''}${k==='zero'&&d<NEW&&!old?`<span class="t">入れて ${d} 日</span>`:''}${r.what?'':'<span class="miss">説明がコードに無い</span>'}<span>${esc(r.sub)}</span>${r.what?`<code>${esc(r.name)}</code>`:''}</div></div>
+  <div class="src"><div>入った日 <b>${old?`${md(r.added)} より前`:md(r.added)||'分からない'}</b></div>${r.by?`<div class="by" title="${esc(r.by)}">${esc(r.by)}</div>`:`<div class="miss">だれの答えかの記録が無い</div>`}${!r.by&&r.subject?`<div class="by">入れた変更: ${esc(r.subject)}</div>`:''}</div></div>`;
+}
+function section(key,title,note,list){
+  if(!list.length)return'';
+  const groups=Object.keys(PLACE).map(p=>[p,list.filter(r=>r.place===p)]).filter(g=>g[1].length);
+  return `<section><h2 class="${key}">${title}<span class="c">${list.length} 件</span></h2><p class="note">${note}</p>${groups.map(([p,l])=>{const id=key+p,max=OPEN[id]||F.place||F.kind?1e3:5;
+    return `<h3>${PLACE[p][0]} ${l.length} 件</h3><div class="panel">${l.slice(0,max).map(row).join('')}${l.length>max?`<button class="more" data-open="${id}">残り ${l.length-max} 件を出す</button>`:''}</div>`}).join('')}</section>`;
+}
+function draw(){
+  PLACE=D.places||{};const all=D.rows,cnt=(p,k)=>all.filter(r=>pick(r,{place:p,kind:k,tag:F.tag})).length;
+  const cell=(p,k,c)=>{const n=cnt(p,k);return `<td><button class="${n?c:'none'}${n&&F.place===p&&F.kind===k?' on':''}" data-p="${p||''}" data-k="${k||''}" ${n?'':'disabled'}>${n}</button></td>`};
+  document.getElementById('meta').textContent=`${md(D.today)} 時点・数は ${md(D.since)} から・1 日 1 回数え直す`;
+  if((D.failed||[]).length)document.getElementById('meta').textContent+='・一部は前の日の数';
+  document.getElementById('lead').textContent=`今入っているチェックは ${all.length} 件。採用済みと効果検証中を同じ形で並べ、30 日で 1 回も当たっていない物を先に出します。数字を押すと、その分だけになります。`;
+  document.getElementById('map').innerHTML=`<tr><th>どこにあるか</th><th>1 回も当たっていない</th><th>数えていない</th><th>当たっている・動いている</th><th>合計</th></tr>`+[...Object.keys(PLACE),null].map(p=>`<tr><td><span class="place">${p?PLACE[p][0]:'合計'}</span>${p?`<span class="hint">${PLACE[p][1]}</span>`:''}</td>${cell(p,'zero','z')}${cell(p,'unknown','u')}${cell(p,'hit','')}${cell(p,null,'')}</tr>`).join('');
+  document.getElementById('chips').innerHTML=Object.entries(TAGS).map(([k,[l,f]])=>`<button data-tag="${k}" class="${F.tag===k?'on':''}">${l} ${all.filter(f).length}</button>`).join('');
+  const l=all.filter(r=>pick(r)),young=r=>days(r.added)<NEW&&!before(r.added);
+  const by=k=>l.filter(r=>kind(r)===k);
+  const m=D.rules.filter(r=>r.machine),t=D.rules.filter(r=>!r.machine);
+  document.getElementById('out').innerHTML=
+    section('zero','30 日で 1 回も当たっていない','要らないのか、守られているだけなのかを見る候補。入れて 14 日たたない物は後ろに並べています。',by('zero').sort((a,b)=>young(a)-young(b)||a.added.localeCompare(b.added)))+
+    section('unknown','数えていない','当たっても記録に残らないか、数え始めたばかりのため、要るかどうかを数で判断できません。',by('unknown').sort((a,b)=>a.added.localeCompare(b.added)))+
+    section('hit','当たっている','回数の少ない順。止めた回数と注意した回数の合計です。通知と記録だけをする物は、動いた回数を最後に並べています。',by('hit').sort((a,b)=>(works(a)-works(b))||hits(a)-hits(b)))+
+    (!D.rules.length||F.place||F.kind||F.tag!=='all'?'':`<section><h2>リポジトリの設計の決まり<span class="c">${D.rules.length} 件</span></h2><p class="note">文書の表から読んだ物。機械で見る ${m.length} 件は CI と hook の中で動き、決まりごとの回数は残っていません。文だけの ${t.length} 件は、止める仕組みがありません。</p>
+    <div class="panel"><details class="rules"><summary>機械で見る ${m.length} 件</summary>${m.map(rule).join('')}</details></div><div class="panel" style="margin-top:8px"><details class="rules"><summary>文だけ ${t.length} 件</summary>${t.map(rule).join('')}</details></div></section>`);
+}
+const rule=r=>`<div class="row"><div class="n"><b style="font-size:14px">${r.id}</b></div><div class="what" style="font-weight:400">${esc(r.what)}</div><div class="src"><span class="t ${r.act}" style="font-size:11px">${r.machine?ACT[r.act]:'文だけ'}</span> ${md(r.added)}</div></div>`;
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.open){OPEN[b.dataset.open]=1}else if(b.dataset.tag){F={place:null,kind:null,tag:b.dataset.tag}}else if('p' in b.dataset){const p=b.dataset.p||null,k=b.dataset.k||null;F=F.place===p&&F.kind===k?{...F,place:null,kind:null}:{...F,place:p,kind:k}}else return;draw()});
+async function load(){
+  try{D=await(await fetch('/api/checks',{cache:'no-store'})).json()}catch(e){D=null}
+  if(!D||!(D.rows||[]).length){document.getElementById('lead').textContent=D?'まだ数えていません。監視が動いていれば、数分で出ます。':'読めませんでした。窓口のダッシュボードが動いているかを確認してください。';return}
+  draw();
+}
+load();
+</script></body></html>

@@ -61,6 +61,25 @@ class Check(unittest.TestCase):
         self.assertFalse(c['ok'])
         self.assertIn('notes.md', c['reason'])
 
+    def test_commit_on_no_branch_keeps_the_worktree(self):
+        git(self.repo, 'checkout', '-q', '--detach')
+        self.assertTrue(gc.check(self.repo)['ok'])  # ブランチの頭と同じ commit なら、外れていても消してよい
+        git(self.repo, 'commit', '-q', '--allow-empty', '-m', 'b')
+        c = gc.check(self.repo)
+        self.assertFalse(c['ok'])
+        self.assertIn('どのブランチにも無い', c['reason'])
+        git(self.repo, 'branch', 'kept')
+        self.assertTrue(gc.check(self.repo)['ok'])
+
+    def test_worktree_still_used_somewhere_is_kept(self):
+        def broken(path):
+            raise RuntimeError('down')
+        for hooks, ok, word in (([lambda p: ''], True, ''), ([lambda p: '', lambda p: f'{p} の結果待ち'], False, '結果待ち'), ([broken], False, '見られない')):
+            with mock.patch.object(coord.coord_common, '_layer_hooks', lambda name: hooks if name == 'WORKTREE_IN_USE' else []):
+                c = gc.check(self.repo)
+            self.assertEqual(c['ok'], ok)
+            self.assertIn(word, c['reason'])
+
     def test_layer_can_add_generated_patterns(self):
         open(os.path.join(self.repo, 'notes.md'), 'w').close()
         with mock.patch.object(gc.layers, 'value', lambda k: ['notes.md'] if k == 'worktree_generated' else None):

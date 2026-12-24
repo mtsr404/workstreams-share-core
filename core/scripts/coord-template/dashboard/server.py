@@ -25,6 +25,7 @@ import coord_chat  # noqa: E402
 import coord_chat_flags  # noqa: E402
 import coord_stats  # noqa: E402
 import ledger_health  # noqa: E402
+import coord_checks  # noqa: E402
 import coord_trials  # noqa: E402
 import coord_requests  # noqa: E402
 import coord_owner_words  # noqa: E402
@@ -538,6 +539,9 @@ class Handler(SimpleHTTPRequestHandler):
             # 試しの一覧のページ (trials.html)。スキルに足して効き目を測っているチェック・フック・判定と、その数と期限
             # 決める担当が閉じたかは、窓口の登録の今の担当 (load_config の children) で見る
             return self._json(200, replace_owner_names(coord_trials.page(live_children=set((load_config() or {}).get('children') or {}))))
+        if self.path.startswith('/api/checks'):
+            # 今入っているチェックの一覧のページ (checks.html)。1 日 1 回、別のプロセスが作った物を読むだけ
+            return self._json(200, replace_owner_names(coord_checks.page()))
         if self.path.startswith('/api/doc'):
             # 一覧の「開く」に載っている文書だけを返す (ローカルの任意のファイルは読ませない)
             path = parse_qs(urlparse(self.path).query).get('path', [''])[0]

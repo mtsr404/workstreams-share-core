@@ -29,7 +29,7 @@ class ModelCounts(unittest.TestCase):
                     + row('<synthetic>', 'm2', '2031-05-14T04:13:29Z') + row('claude-opus-9-1', 'm3', '2031-05-14T04:41:53Z')
                     + row('claude-opus-9-1', 'm4', '2031-05-13T04:13:27Z'))
         with open(os.path.join(d, 'conv-1', 'subagents', 'a.jsonl'), 'w') as f:
-            f.write(row('claude-sonnet-9-1', 's1', '2031-05-14T04:22:11Z') + row('claude-sonnet-9-1', 's2', '2031-05-14T04:23:12Z'))
+            f.write(row('claude-sonnet-9-1', 's1', '2031-05-14T04:27:11Z') + row('claude-sonnet-9-1', 's2', '2031-05-14T04:28:12Z'))
         with open(os.path.join(d, 'conv-2.jsonl'), 'w') as f:
             f.write(row('claude-haiku-9', 'h1', '2031-05-14T04:31:47Z'))
         late = self.window()[1]  # 記録の書き換えの時刻が範囲の始めより前の記録は読まないので、試しの記録は範囲の終わりの時刻にする

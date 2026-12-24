@@ -599,12 +599,12 @@ def remove_child_worktrees(keys, cfg):
             kept.append((k, note))
         print(f'{k} の worktree: {note}')
     for k, why in kept:
-        print(f'{k} の worktree を残した: {why}\n  内容を見て、要らなければ書き換えを片付けてから coord.py worktree gc --apply {k}')
+        print(f'{k} の worktree を残した: {why}\n  内容を見て、要らなければ、その理由が無くなってから coord.py worktree gc --apply {k}')
     return removed, kept
 
 
 def worktree_gc(a=None, apply=None, names=None):
-    """窓口の下の worktree のうち、カードもセッションも無い物を数え、--apply で消す (書き換えが残る物は消さない)。
+    """窓口の下の worktree のうち、カードもセッションも無い物を数え、--apply で消す (書き換えが残る物・どのブランチにも無い commit の物・使っている所がある物は消さない)。
     夜の整理も呼ぶ。{'removed': [名前], 'kept': [[名前, 理由]], 'found': [名前]}"""
     apply = getattr(a, 'apply', False) if apply is None else apply
     names = set(getattr(a, 'names', None) or names or [])

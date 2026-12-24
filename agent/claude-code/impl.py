@@ -545,6 +545,7 @@ STOP_ORIGIN = re.compile(r'(止められ|取り消され|止まっ)[^。\n]{0,40
 
 
 def stop_origin_errors(item):
+    """取り消された実行を、本人が止めたのかと聞いている (連絡が届いた割り込みのことが多い)"""
     text = ' '.join(str((item or {}).get(k) or '') for k in ('title', 'decide', 'why', 'why_owner'))
     m = STOP_ORIGIN.search(text)
     if not m:
@@ -879,3 +880,12 @@ def install_hooks(hooks_dir, apply=True, settings_files=None):
             os.replace(tmp, path)
         out.append({'settings': path, 'added': added, 'backup': backup})
     return out
+
+
+# ---- 入っている全部のチェックのページ (登録 CHECK_SOURCES。coord_checks が 1 日 1 回呼ぶ) ----
+
+def hook_checks(state, since, today):
+    return layers.module('agent', 'hook_checks').hook_check_rows(state, since, today)
+
+
+CHECK_SOURCES = (hook_checks,)

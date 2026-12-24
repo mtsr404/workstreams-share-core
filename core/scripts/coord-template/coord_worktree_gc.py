@@ -6,7 +6,9 @@ resume は「閉じた担当の worktree が残っている」を要対応にせ
 ここは「消してよいか」の判定と、消す呼び出しだけを持つ。呼ぶのは child archive の最後・coord.py worktree gc・夜の整理。
 - 消してよい: git status に何も無い / 出ているのが生成物 (レイヤーの値 worktree_generated の形) だけ
 - 消さない: 追跡しているファイルの書き換え・生成物でない追跡外のファイルがある (理由を返す。窓口が見て決める)
-- コミットは消えない: 実行環境のアダプターは、ブランチが入り済みの時だけブランチを消す
+- 消さない: 今の commit がどのブランチ・タグにも無い (ブランチを外して commit した物。消すと、どこからもたどれなくなる)
+- 消さない: ほかの所でその worktree の作業が続いている (レイヤーの登録 WORKTREE_IN_USE。別の機械へ送ったテストの結果待ちなど)
+- ブランチの上のコミットは消えない: 実行環境のアダプターは、ブランチが入り済みの時だけブランチを消す
 git を使う (git はコアの前提)。消すのは実行環境のアダプター remove_worktree。
 """
 import fnmatch
@@ -52,6 +54,31 @@ def status_entries(path, run=subprocess.run):
     return out
 
 
+def loose_commit(path, run=subprocess.run):
+    """今の commit が、どの参照 (ブランチ・リモートのブランチ・タグ) からもたどれないときの理由。たどれれば空"""
+    try:
+        r = run(['git', '-C', path, 'log', '-1', '--format=%h', 'HEAD', '--not', '--branches', '--remotes', '--tags'],
+                capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return '今の commit がどのブランチにあるかを読めない'
+    if r.returncode != 0:
+        return '今の commit がどのブランチにあるかを読めない'
+    return f'今の commit {r.stdout.strip()} が、どのブランチにも無い' if r.stdout.strip() else ''
+
+
+def in_use(path):
+    """ほかの所でこの worktree の作業が続いている理由 (レイヤーの登録 WORKTREE_IN_USE)。無ければ空。登録が落ちたときも消さない"""
+    import coord_common
+    why = ''
+    for fn in coord_common._layer_hooks('WORKTREE_IN_USE'):
+        try:
+            got = fn(path)
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            got = f'使っている所が無いかを見られない ({repr(e)[:120]})'
+        why = why or str(got or '')
+    return why
+
+
 def check(path, run=subprocess.run):
     """{'ok': 消してよいか, 'force': 生成物を捨てるために強く消すか, 'reason': 消さない理由, 'generated': [道]}"""
     entries = status_entries(path, run)
@@ -62,6 +89,9 @@ def check(path, run=subprocess.run):
     if other:
         more = f' ほか {len(other) - 5} 件' if len(other) > 5 else ''
         return {'ok': False, 'force': False, 'reason': '書き換えが残っている: ' + ', '.join(other[:5]) + more, 'generated': gen}
+    why = loose_commit(path, run) or in_use(path)
+    if why:
+        return {'ok': False, 'force': False, 'reason': why, 'generated': gen}
     return {'ok': True, 'force': bool(gen), 'reason': '', 'generated': gen}
 
 

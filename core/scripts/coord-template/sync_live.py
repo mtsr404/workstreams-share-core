@@ -4,6 +4,7 @@ import json, os, re, shutil, subprocess, sys, time
 import agent
 if __name__ == '__main__':  # sync_notices・sync_watches が import sync_live で、動いているこのモジュールを読むように
     sys.modules.setdefault('sync_live', sys.modules['__main__'])
+import coord_checks
 import coord_ci_cost
 import coord_movers
 import coord_stats
@@ -1007,6 +1008,11 @@ if __name__ == '__main__':
             coord_ci_cost.refresh_due()
         except Exception as e:  # noqa: BLE001
             print('ci cost error', e, flush=True)
+        WATCH_CLOCK.step('checks')
+        try:  # 今入っているチェックの一覧を 1 日 1 回作り直す (別のプロセス。終わりを待たない)
+            coord_checks.refresh_due()
+        except Exception as e:  # noqa: BLE001
+            print('checks error', e, flush=True)
         WATCH_CLOCK.step('digest')
         try:
             flush_coord_digest(time.time())

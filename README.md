@@ -271,6 +271,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 | `ON_ANSWERS_PROCESSED` | 本人の答えを処理した後に呼ぶ関数 | `coord_relay_cmd` |
 | `ITEM_PINNED` | 一覧の先頭に置くチケットを選ぶ関数 | `coord_todo_cmd`・ダッシュボード |
 | `REMOTE_WORKTREE_RM` | 外した別の機械の担当の worktree を消す関数 ((担当, `{host, dispatch, path}`) → (消したか, 文))。最初の 1 つだけを使う。無ければ消さずに 1 行出す | `coord.remove_remote_worktrees` (`child archive`) |
+| `WORKTREE_IN_USE` | 片付ける前に、その worktree の作業がほかの所で続いているかを見る関数 (worktree の道 → 残す理由か空)。落ちたときも消さない | `coord_worktree_gc.in_use` |
 | `WORKSPACE_PLACEMENT` | 窓口が、この機械に worktree を増やす前に流す判定 ((`{name, repo, elsewhere}`, 窓口のフォルダ, cwd) → 止める理由か None)。別の機械に増やすものと、窓口でないセッションには掛けない | `coord_send_guard.workspace_placement_refusal` |
 | `REMOTE_MODEL_COUNTS` | 窓口の PC に会話の記録が無い別の機械の担当のチケットについて、使ったモデルを数える関数 ((config, 担当, since, until) → (本体, 下請け) か None)。本体が空でない最初の答えを使う | `coord_models.remote_counts` (一覧のモデルの欄) |
 | `PATROL_FINDINGS` | 定期チェック (`coord.py patrol`) に足す見出しと行。属性 `after` に見出しの頭を置くと、その見出しのすぐ後ろ (コアの見出しを全部並べた後に差し込むので、どのコアの見出しも指せる。無ければ末尾) | `coord.py` |
@@ -278,6 +279,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 | `WATCH_STEPS` | 監視の 1 周の手順に足す、引数なしの関数 (通知は自分で `notify_coordinator` へ送る)。属性 `after` にコアの手順の名前 (`notify_due`・`watch_comments`・`watch_neglect`・`notify_unowned_prs`・`watch_folded`・`audit_watch`) を置くと、そのすぐ後ろで流れる (無ければ 1 周の終わり)。会話や記録を読んで数えるだけの手順は、属性 `apart = True` を付けると別のプロセス (`sync_counts`) で流れ、監視を待たせない | `sync_live.run_watch_steps` |
 | `OWNER_TEXT_FIXES` | 本人に見せる文を直す関数 | `coord_common` |
 | `ROW_KEEPS_WAITING` | タスクを PR が入っても閉じずに待たせる判定 | `coord_common` |
+| `CHECK_SOURCES` | 入っている全部のチェックのページ (checks.html) に行を足す関数 ((続きの記録, 数え始めの日, 今日) → {places, rows, rules}) | `coord_checks.build` |
 | `STATS_TILES` | 統計のページに足す欄を作る関数 | `coord_stats.layer_tiles` |
 | `EVENT_KINDS` | 受付の記録 (events.jsonl) に足す出来事の種類 | `coord_events` |
 | `APPROVAL_MOMENT_GUESSES` | 承認の欄の無いチケットの、承認の時点を見分ける関数 | `coord_checkpoints` |
