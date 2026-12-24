@@ -30,9 +30,9 @@ class OwnerCommentOnOwnItem(Base):
         return rules.child_stop(self.coord, 'kid-q', path, state=self.state, answers=answers)
 
     def test_comment_only_still_lets_it_stop_and_a_choice_is_an_answer(self):
-        self.state['todo'] = [{'id': 'item-q', 'child': 'kid-q', 'revised_at': '2015-01-08 10:10'}]
-        self.assertIsNone(self.decide([{'question_id': 'item-q', 'at': '2015-01-08 10:25', 'choices': [], 'note': '色数を減らして'}]))
-        self.assertIsNotNone(self.decide([{'question_id': 'item-q', 'at': '2015-01-08 10:25', 'choices': ['案 2'], 'note': ''}]))
+        self.state['todo'] = [{'id': 'item-q', 'child': 'kid-q', 'revised_at': '2015-01-27 10:10'}]
+        self.assertIsNone(self.decide([{'question_id': 'item-q', 'at': '2015-01-27 10:25', 'choices': [], 'note': '色数を減らして'}]))
+        self.assertIsNotNone(self.decide([{'question_id': 'item-q', 'at': '2015-01-27 10:25', 'choices': ['案 2'], 'note': ''}]))
 
 
 if __name__ == '__main__':

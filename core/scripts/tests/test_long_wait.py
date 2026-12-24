@@ -29,14 +29,14 @@ class LongWait(unittest.TestCase):
         return lc.long_wait_error(rows, revisit, mover, now_s=self.now)
 
     def test_more_than_a_day_on_a_requested_task_is_the_owners_call(self):
-        self.assertIn('本人の一覧のチケット', self.err(['F-kou'], '2031-01-08 10:00', {'kind': 'event', 'name': '甲'}))
-        self.assertIn('本人の一覧のチケット', self.err(['F-kou'], '2031-01-08 10:00', {'kind': 'child', 'name': 'kid'}))
+        self.assertIn('本人の一覧のチケット', self.err(['F-kou'], '2031-01-27 10:00', {'kind': 'event', 'name': '甲'}))
+        self.assertIn('本人の一覧のチケット', self.err(['F-kou'], '2031-01-27 10:00', {'kind': 'child', 'name': 'kid'}))
 
     def test_short_waits_owner_items_and_untied_tasks_pass(self):
         self.assertIsNone(self.err(['F-kou'], '2031-01-03 02:00', {'kind': 'child', 'name': 'kid'}))  # 24 時間以内
-        self.assertIsNone(self.err(['F-kou'], '2031-01-08 10:00', {'kind': 'owner', 'name': 'item-a'}))  # 本人のチケットを待つ
-        self.assertIsNone(self.err(['F-otsu'], '2031-01-08 10:00', {'kind': 'coord'}))  # 閉じた依頼
-        self.assertIsNone(self.err(['F-hei'], '2031-01-08 10:00', {'kind': 'coord'}))  # 依頼に結ばれていない
+        self.assertIsNone(self.err(['F-kou'], '2031-01-27 10:00', {'kind': 'owner', 'name': 'item-a'}))  # 本人のチケットを待つ
+        self.assertIsNone(self.err(['F-otsu'], '2031-01-27 10:00', {'kind': 'coord'}))  # 閉じた依頼
+        self.assertIsNone(self.err(['F-hei'], '2031-01-27 10:00', {'kind': 'coord'}))  # 依頼に結ばれていない
 
 
 if __name__ == '__main__':

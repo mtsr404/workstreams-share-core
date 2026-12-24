@@ -35,7 +35,7 @@ class Deferred(unittest.TestCase):
         self.assertEqual(coord_hold.defer_due('今月は見送り', AT), '2015-04-01 10:00')
         self.assertEqual(coord_hold.defer_due('来月に回す', AT), '2015-05-01 10:00')
         self.assertEqual(coord_hold.defer_due('4/2 まで見送り', AT), '2015-04-02 10:00')
-        self.assertEqual(coord_hold.defer_due('1/8 まで見送り', AT), '2016-01-08 10:00')  # 過ぎた日は来年
+        self.assertEqual(coord_hold.defer_due('1/27 まで見送り', AT), '2016-01-27 10:00')  # 過ぎた日は来年
         self.assertEqual(coord_hold.defer_due('見送り', AT), '2015-03-18 10:00')  # 時期が無ければ 7 日後
 
     def test_deferred_item_is_closed_held_and_checked_later(self):

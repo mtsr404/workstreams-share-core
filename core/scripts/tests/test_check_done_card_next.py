@@ -20,7 +20,7 @@ class CheckDoneCardNext(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.state = os.path.join(tmp.name, 'state.json')
         with open(self.state, 'w') as f:
-            json.dump({'scheduled_checks': [{'id': 'chk-a', 'due': '2015-01-08 09:00', 'done': False}],
+            json.dump({'scheduled_checks': [{'id': 'chk-a', 'due': '2015-01-27 09:00', 'done': False}],
                        'children': [{'key': 'child-a', 'next': 'chk-a の結果を見て直す'}, {'key': 'child-b', 'next': '画面 A を作る'}]}, f)
         p = mock.patch.object(coord, 'STATE', self.state)
         p.start()
@@ -43,7 +43,7 @@ class CheckDoneCardNext(unittest.TestCase):
 
     def test_no_card_pointing_at_it_has_no_warning(self):
         with open(self.state, 'w') as f:
-            json.dump({'scheduled_checks': [{'id': 'chk-a', 'due': '2015-01-08 09:00', 'done': False}],
+            json.dump({'scheduled_checks': [{'id': 'chk-a', 'due': '2015-01-27 09:00', 'done': False}],
                        'children': [{'key': 'child-b', 'next': '画面 A を作る'}]}, f)
         self.assertEqual(self.done('chk-a')[1], '')
 

@@ -255,9 +255,9 @@ class ChildStop(Base):
         self.assertEqual((tail['heard_ids'], tail['answered']), (['m-5'], T0 + 60))
 
     def test_own_item_in_owner_list_lets_it_stop_until_answered(self):
-        self.state['todo'] = [{'id': 'item-a', 'child': 'child-a', 'revised_at': '2015-01-08 20:00'}]
+        self.state['todo'] = [{'id': 'item-a', 'child': 'child-a', 'revised_at': '2015-01-27 20:00'}]
         self.assertIsNone(self.decide(say(T0, 'item-a の返事が来るまで手を止めます。')))
-        self.answers = [{'question_id': 'item-a', 'at': '2015-01-08 20:10'}]
+        self.answers = [{'question_id': 'item-a', 'at': '2015-01-27 20:10'}]
         self.assertIsNotNone(self.decide(say(T0, 'item-a の返事が来るまで手を止めます。')))
 
     def test_closed_card_lets_it_stop(self):
