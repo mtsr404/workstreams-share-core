@@ -356,6 +356,15 @@ def clean_frames(data):
     return out, at if isinstance(at, int) and 0 <= at < len(out) else 0, item if isinstance(item, str) and ITEM_ID.fullmatch(item) else ''
 
 
+def is_binary(path):
+    """文書ビューアで文字として出せないファイルか (/api/doc と同じ見分け方)"""
+    try:
+        with open(path, 'rb') as f:
+            return b'\x00' in f.read(8192)
+    except OSError:
+        return False
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k): super().__init__(*a, directory=HERE, **k)
     def log_message(self, *a): pass
@@ -682,7 +691,7 @@ class Handler(SimpleHTTPRequestHandler):
     def _listed_doc_paths(self):
         # 開く先の文書と、選択肢ごとの動画 (チケットの中で案の横に流す)
         items = listed_items()
-        return ({o.get('path') for t in items for o in (t.get('open') or []) if o.get('kind') == 'file'}
+        return ({o.get('path') for t in items for o in (t.get('open') or []) if o.get('kind') == 'file' or str(o.get('path') or '').startswith('/')}
                 | {o.get('video') for t in items for o in (t.get('options') or []) if isinstance(o, dict) and o.get('video')})
     def _reveal(self, data):
         # 添付するファイルをすぐ掴めるよう、ファイルの一覧の画面でそのファイルを選んだ状態で開く (PC のインターフェース machine.reveal)
@@ -696,6 +705,11 @@ class Handler(SimpleHTTPRequestHandler):
         # 実行環境の指定の worktree の、URL に path を含む開く先を前に出し、本人の画面をその worktree へ移す (インターフェース runtime の open_url_view・open_file_view)。
         # worktree は名前や空でも、窓口の worktree の隣から引く (今あるチケットにも名前のものが残っている)
         wt, path = resolve_worktree(data.get('worktree'), load_config()) or '', str(data.get('path') or data.get('url') or '').strip()
+        # 本人が押した物は、ファイルもリンクも、必ず窓口の worktree で開く。チケットの worktree には担当の物が書いてあることが多く、
+        # そこで開くと本人の画面が担当の worktree へ移り、チケットの画面へ戻る操作が要った。チケットの worktree は、ログインの設定を読むのにだけ使う
+        own, home = wt, resolve_worktree('', load_config()) or ''
+        if home.startswith('/') and os.path.isdir(home):
+            wt = home
         if data.get('kind') == 'item-file':
             # チケットの文に出るファイル・添付。HTML はブラウザ、ほかは PC の既定のアプリで開く
             if path not in listed_item_files(): return self._json(403, {'error': '一覧のチケットに載っていないファイル'})
@@ -716,18 +730,11 @@ class Handler(SimpleHTTPRequestHandler):
             # OS の設定の画面などは PC の既定の開き方で開く (/api/open で断らない)
             ok, err = machine.open_file(path)
             return self._json(200 if ok else 500, {'ok': ok, 'how': 'app', 'error': err})
-        if coord_common.needs_handoff(path):
-            # PR 環境など、ログインの引き渡しが要る開く先は、どの担当のチケットからでも窓口の worktree のタブで開く
-            # (担当の worktree へ本人の画面を移すと、移った先でタブが前に出ないことがあり、本人が窓口から離される)
-            wt = resolve_worktree('', load_config()) or ''
-        elif path.startswith(('http://', 'https://')) and not (wt.startswith('/') and os.path.isdir(wt)):
-            # 外のサイト (PR・モックのサイト) は worktree を問わない。窓口の worktree のブラウザに開く
-            wt = resolve_worktree('', load_config()) or ''
         if not wt.startswith('/') or not os.path.isdir(wt) or not path.startswith(('/', 'http://', 'https://')):
             return self._json(400, {'error': 'worktree か path が不正'})
         # 古いページ (kind を送らない) から押されても、path が実在のファイルなら文書として開く
         if data.get('kind') == 'file' or os.path.isfile(path):
-            # 文書 (Markdown 等) を実行環境のファイルとして本人の画面に開き、その worktree へ画面を移す
+            # 文書 (Markdown 等) を、窓口の worktree で本人の画面に開く
             if not os.path.isfile(path):
                 return self._json(400, {'error': f'ファイルが無い: {path}'})
             inside = os.path.commonpath([os.path.realpath(path), os.path.realpath(wt)]) == os.path.realpath(wt)
@@ -740,15 +747,21 @@ class Handler(SimpleHTTPRequestHandler):
                 # HTML (図・モック) はそのまま描くべきなので、file:// でブラウザに開く
                 return self._open_browser_view(wt, path)
             is_video = path.lower().endswith(('.mp4', '.webm'))
+            if not is_video and not inside and is_binary(path):
+                # 画像・表計算などは文書ビューアで出せないので、チケットの添付と同じく PC の既定のアプリで開く
+                ok, err = machine.open_file(path)
+                return self._json(200 if ok else 500, {'ok': ok, 'how': 'app', 'error': err})
             if is_video or not inside:
                 # 動画は実行環境のファイルの表示では再生できないので、ダッシュボードのビューアで再生する。
-                # worktree の外の文書 (リポジトリの外に置いた資料など) は実行環境のファイルとして開けないので、
-                # ダッシュボードの文書ビューアを、その worktree のブラウザで開く
+                # 窓口の worktree の外の文書 (担当の worktree の文書・リポジトリの外に置いた資料など) は実行環境のファイルとして開けないので、
+                # ダッシュボードの文書ビューアを、窓口の worktree のブラウザで開く
                 from urllib.parse import quote
                 path = f"http://localhost:{load_config()['port']}/doc.html?path={quote(path)}"
                 return self._open_browser_view(wt, path)
             ok, err = runtime.open_file_view(load_config(), wt, path)
             return self._json(200 if ok else 500, {'ok': ok, 'how': 'file', 'error': err})
+        if own.startswith('/') and os.path.isdir(own) and os.path.realpath(own) != os.path.realpath(wt):
+            return self._open_browser_view(wt, path, login_from=own)
         return self._open_browser_view(wt, path)
 
     def _topic_decide(self, data):
@@ -858,11 +871,12 @@ class Handler(SimpleHTTPRequestHandler):
         except OSError:
             return 'file://' + path
 
-    def _open_browser_view(self, wt, path):
+    def _open_browser_view(self, wt, path, login_from=None):
         # 開く先の探し方・作り方・本人の画面の移し方は実行環境のレイヤー (runtime.open_url_view)。
         # 前から開いていたページは前の版のまま残るので、更新時刻を付けた URL で開き直してから前に出す
         # (押すと前の版が出て、本人が古い版を見てコメントし、担当が要らない作り直しを始めかける)
-        res = runtime.open_url_view(load_config(), wt, path, opens_without_login(path), url=self._fresh_url(path))
+        res = runtime.open_url_view(load_config(), wt, path, opens_without_login(path), url=self._fresh_url(path),
+                                    **({'login_from': login_from} if login_from else {}))
         if 'moved' not in res:
             return self._json(500, {'ok': False, 'error': res.get('error'), 'timing': res.get('timing')})
         log_line(f"開く: {path[:80]} の worktree へ {res['moved']}")

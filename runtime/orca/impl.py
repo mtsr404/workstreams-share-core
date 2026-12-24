@@ -301,9 +301,9 @@ LOST_TAB = 'タブは閉じています。もう一度押すと開きます'  # 
 PRESSES = [0]  # 開くボタンの押下の通し番号。後から別の押下が来たら、前の押下は画面を取り合わない
 
 
-def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
+def open_url_view(cfg, wt, path, direct, handoff=None, url=None, login_from=None):
     """本人の画面の wt の worktree に path を開いて前に出し、「正しい画面が、ログイン済みで、前に出ている」ことを読んでから ok を返す。
-    url は今の案の開く先 (ローカルのファイルなら更新時刻を付けた file://)。
+    url は今の案の開く先 (ローカルのファイルなら更新時刻を付けた file://)。login_from は、ログインの設定を読む worktree (タブを出す wt と違うとき)。
     - 同じ URL のタブでも、eval が届かない物 (tab list にだけ残り、画面に無いタブ) は閉じて当たりにしない。
     - ログインの要る開く先 (direct でない) は、押すたびに引き渡しのスクリプトを通す (タブの使い回し・Basic 認証の渡し直し・ログイン・
       エラーの画面と expect の確認はスクリプトが持つ)。path の「|opt=…」などの指定は URL ではないので、ここで goto・tab create に使わない。
@@ -349,7 +349,7 @@ def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
         """引き渡しのスクリプトを通す。通らなければ返す結果、通れば None"""
         t = time.time()
         try:
-            r = subprocess.run([handoff or layers.tool('handoff'), '--worktree', wt, path], capture_output=True, text=True, timeout=180)
+            r = subprocess.run([handoff or layers.tool('handoff'), '--worktree', wt, *(['--project-dir', login_from] if login_from else []), path], capture_output=True, text=True, timeout=180)
         except (OSError, subprocess.SubprocessError) as e:
             return {'ok': False, 'error': f'引き渡しのスクリプトを動かせない ({type(e).__name__})', 'closed_empty': closed}
         if ok_mark not in r.stdout:
@@ -1490,6 +1490,21 @@ def remote_send(cfg, r, body, queue=True, tmp_dir=None, runner=None):
     except (ValueError, AttributeError):
         ok = False
     return (0 if ok else (code or 1)), (out + err).strip()
+
+
+def queue_turn(cfg, sid, body, runner=None):
+    """作業中の担当の次の番に積む (orca agent send --environment <サーバー>。作業中なら Orca が今の番の後ろに並べる)。
+    別の機械のチャットの形の担当だけ。同じ機械の担当と端末の形の担当は (None, 理由) で、呼ぶ側がほかの送り方を使う"""
+    r = _remote(cfg, sid)
+    if not r:
+        return None, '同じ機械の担当'
+    rows = remote_ps(cfg, r['host'], runner)
+    chat = _chat_id(_agent_of(rows, r))
+    if not chat:
+        return None, f"{r['host']} の一覧が読めない" if rows is None else 'チャットの形の担当でない'
+    code, out, err = _run([cli(cfg), 'agent', 'send', '--id', f'orca_session_id:{chat}', '--text', body, '--environment', r['host'], '--json'], runner, 90)
+    ok, _, why = _answer(code, out)
+    return (0, out.strip()) if ok else (code or 1, why or (out + err).strip())
 
 
 def remote_type_command(cfg, r, command, runner=None):

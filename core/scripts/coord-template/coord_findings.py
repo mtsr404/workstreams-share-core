@@ -15,10 +15,10 @@ import layers
 
 LEVELS = ('block', 'warn', 'off')
 LOCKED = ('secret_errors',)
-# コアのチェックのうち止めるもの。チケットとして壊れていて画面に出せないもの・本人に聞く理由と確認したことの欠け・返事の無いまま一覧へ戻すもの
-CHECK_LEVELS = {'item_shape_errors': 'block', 'missing_basis_errors': 'block', 'remake_after_comment_errors': 'block',
-                # 待つもの (coord_waits): 開いた待つもののある依頼・タスクを指す点検の予定を止める / ほかを待つのに待つものが無い要求を抜けに数える
-                'wait_check_overlap': 'block', 'request_gap_wait': 'warn',
+# コアのチェックのうち止めるもの。チケットとして壊れていて画面に出せないもの・本人に聞く理由と確認したことの欠け
+CHECK_LEVELS = {'item_shape_errors': 'block', 'missing_basis_errors': 'block',
+                # ほかを待つのに待つものが無い要求を抜けに数える (coord_requests)
+                'request_gap_wait': 'warn',
                 # 灰色の小さい字の欄 (how・選択肢の説明) に説明を詰め込んだチケット
                 'how_overload_errors': 'block',
                 # 本人に開かせる物へのボタンの無いチケット
@@ -77,15 +77,26 @@ def _trial_eased(check):
         return False
 
 
-def split(errors, passes=None):
+def noted(errors, act=None, item=None):
+    """split を通らずに止める・注意に出す文を、当たった記録に残して、そのまま返す。act は呼ぶ側での扱い ('block' / 'warn'。None は登録の強さ)。
+    記録が無いと、効果検証の期限の日に「1 回も出ていない」と数え、要るチェックを外す案になる"""
+    try:
+        import coord_trials
+        coord_trials.note_gate([(e, act or level(e), None) for e in errors or []], (item or {}).get('id'))
+    except Exception:  # noqa: BLE001  記録が書けなくても、文は出す
+        pass
+    return errors
+
+
+def split(errors, passes=None, item=None):
     """(止める文, 注意の文)。出さない文はどちらにも入れない。試しのチェックの文を記録に残す (coord_trials.quiet の中では残さない)。
     passes は、目の前の 1 件のチケットについて --pass-check で理由を書いた試しのチェック {名前: 理由}。その止めを注意にする
-    (同じコマンドの中で検めるほかのチケットには効かせない)"""
+    (同じコマンドの中で検めるほかのチケットには効かせない)。item (目の前のチケット) があれば、その id を記録に残す"""
     levels = [(e, level(e)) for e in errors or []]
     try:
         import coord_trials
         marked = [(e, lv, coord_trials.passed(getattr(e, 'check', None), passes) if lv == 'block' else None) for e, lv in levels]
-        coord_trials.note_gate(marked)
+        coord_trials.note_gate(marked, (item or {}).get('id'))
         levels = [(e, 'warn' if why else lv) for e, lv, why in marked]
     except Exception:  # noqa: BLE001  試しの記録が書けなくても分け方は変えない
         pass

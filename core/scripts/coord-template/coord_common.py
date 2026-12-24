@@ -2469,9 +2469,14 @@ def child_load(child, state):
 # ---- 止めるチェックと注意だけのチェック (AI の判定で止めるチェックは置かない) ----
 # 出す前のチェックを足し続けると、止めが増えて仕事が進まなくなる (多くは AI の読みの指摘)。一覧のチケットのチェックの文のどれを止めるかは、
 # チェックの名前で決める (coord_findings。文の書き出しでは決めない)。送る文のチェック (秘密の値・範囲の外・レイヤーの登録した文のチェック) は送る所で別に止める
-def split_gate(errors, passes=None):
+def split_gate(errors, passes=None, item=None):
     """(止めるもの, 注意だけのもの)。passes は目の前のチケットに --pass-check で書いた {試しのチェックの名前: 理由}"""
-    return coord_findings.split(errors, passes)
+    return coord_findings.split(errors, passes, item)
+
+
+def noted(errors, act=None, item=None):
+    """split_gate を通らずに出す文を、当たった記録に残して、そのまま返す (coord_findings.noted)"""
+    return coord_findings.noted(errors, act, item)
 
 
 EVIDENCE_REF = re.compile(r'((?:細部|詳しく|詳細|内訳|全文|表)(?:は|:|：)?\s*)evidence(?![\w/.-])')

@@ -30,7 +30,6 @@ MAX_UNTIL_S = 14 * 86400
 CHECK = re.compile(r'^(?:(pr|ci):([\w.-]*#\d+)|(item|look):(\S+))$')
 EVENT_KIND = 'event'  # タスクの進める人 event:<出来事> は、待つものを必ず 1 件持つ (無ければ監視が look:coord で足す)
 # 点検の予定と二重にしないチェックの名前 (試しの期間の仕組みに載せる名前)
-OVERLAP_CHECK = 'wait_check_overlap'
 
 
 def _stamp(sec):
@@ -189,16 +188,6 @@ def find_wait(wid, data, state):
             if isinstance(w, dict) and w.get('id') == wid:
                 return owner_id, row, w
     return None, None, None
-
-
-def overlap_error(text, data, state):
-    """点検の予定の文が、開いた待つもののある依頼・タスクを指していれば止める文。指していなければ None"""
-    owners = [(r['id'], r) for r in data['rows']] + [(r['id'], r) for r in ledger_rows(state)]
-    hit = [i for i, r in owners if open_waits(r) and re.search(r'(?<![\w-])' + re.escape(i) + r'(?![\w-])', str(text or ''))]
-    if not hit:
-        return None
-    return (f"{'・'.join(hit)} には開いた待つものがある。外の出来事を待つ点検は、点検の予定でなく待つものに書く "
-            f"(coord.py wait list で見る。時刻を変えるなら wait again)。二重に置くと、片方だけ済ませて片方が残る")
 
 
 def describe(w):

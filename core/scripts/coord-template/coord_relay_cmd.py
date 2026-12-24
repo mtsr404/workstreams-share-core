@@ -290,6 +290,7 @@ def send(a):
         _coord.die('送らなかった:\n  ' + '\n  '.join(area_errors))
     permit_errors = coord_common.relay_text_errors(coord_note, bool(indexes) or bool(a.owner_words))
     if permit_errors:
+        coord_common.noted(permit_errors, 'block')
         _coord.die('送らなかった:\n  ' + '\n  '.join(permit_errors))
     if a.owner_words:
         _coord.check_note_or_die(a.owner_words + answered_item_context(indexes), coord_note, added, a.child, 'send', getattr(a, 'note_checked', None))

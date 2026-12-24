@@ -74,22 +74,54 @@ class TodoEditOpen(Base):
 
 
 class ServerOpen(Base):
-    def test_open_with_name_reaches_the_child_worktree(self):
+    """担当の worktree を書いたチケットのファイルを押すと、本人の画面が担当の worktree へ移り、チケットの画面から離れた"""
+    def press(self, name, data=b'x', kind='file', worktree='child-a', folder=None):
         spec = importlib.util.spec_from_file_location('coord_server_open', os.path.join(TEMPLATE, 'dashboard', 'server.py'))
         server = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(server)
-        handler = server.Handler.__new__(server.Handler)
+        h = server.Handler.__new__(server.Handler)
         sent = {}
-        handler._json = lambda code, body: sent.update(code=code, body=body)
-        handler._open_browser_view = lambda wt, path: sent.update(code=200, wt=wt, path=path)
-        video = os.path.join(self.child, 'shelf.mp4')
-        handler._listed_open_targets = lambda: {video}
-        open(video, 'w').close()
-        with mock.patch.object(server, 'load_config', return_value=self.config):
-            handler._open_view({'worktree': 'child-a', 'path': video, 'kind': 'file'})
-        self.assertEqual(sent['code'], 200)
-        self.assertEqual(sent['wt'], self.child)
-        self.assertIn('doc.html?path=', sent['path'])
+        path = os.path.join(folder or self.child, name)
+        with open(path, 'wb') as f:
+            f.write(data)
+        h._json = lambda code, body: sent.update(code=code, body=body)
+        h._open_browser_view = lambda wt, view: sent.update(code=200, wt=wt, view=view)
+        h._listed_open_targets = lambda: {path}
+        with mock.patch.object(server, 'load_config', return_value=self.config), mock.patch.object(server, 'listed_item_files', return_value={path}), \
+                mock.patch.object(server.runtime, 'open_file_view', side_effect=lambda cfg, wt, view: sent.update(native=wt) or (True, '')):
+            h._open_view({'worktree': worktree, 'path': path, 'kind': kind})
+        self.assertEqual(sent['code'], 200, sent)
+        return sent, path
+
+    def test_page_video_and_document_of_a_child_open_in_the_coordinator_worktree(self):
+        for kind in ('file', 'item-file', 'path'):
+            sent, path = self.press('shelf.html', kind=kind)
+            self.assertEqual((sent['wt'], sent['view']), (self.root, path), kind)
+        for name in ('shelf.mp4', 'rows.md'):
+            sent, _ = self.press(name)
+            self.assertEqual(sent['wt'], self.root)
+            self.assertIn('doc.html?path=', sent['view'])
+
+    def test_page_opens_even_when_the_child_worktree_is_gone(self):
+        sent, _ = self.press('shelf.html', worktree='child-missing')
+        self.assertEqual(sent['wt'], self.root)
+
+    def test_document_of_the_coordinator_opens_as_its_file(self):
+        self.assertEqual(self.press('rows.md', folder=self.root)[0]['native'], self.root)
+
+    def test_binary_file_the_viewer_cannot_show_opens_in_the_pc_app(self):
+        with FakeLayers(machine={'impl': 'def open_file(path):\n    return True, ""\n'}):
+            sent, _ = self.press('table.xlsx', b'a\x00b')
+        self.assertEqual(sent['body']['how'], 'app')
+        self.assertNotIn('native', sent)
+
+    def test_listed_document_is_readable_by_the_viewer_whatever_its_kind(self):
+        spec = importlib.util.spec_from_file_location('coord_server_open3', os.path.join(TEMPLATE, 'dashboard', 'server.py'))
+        server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(server)
+        items = [{'open': [{'kind': 'path', 'path': '/w/rows.md'}, {'kind': 'url', 'url': 'https://mock.example.com/a'}]}]
+        with mock.patch.object(server, 'listed_items', return_value=items):
+            self.assertIn('/w/rows.md', server.Handler._listed_doc_paths(None))
 
 
 class ServerOpensWebAndOsSettings(Base):
@@ -111,6 +143,16 @@ class ServerOpensWebAndOsSettings(Base):
         with mock.patch.object(server, 'load_config', return_value=self.config):
             h._open_view({'worktree': 'child-missing', 'path': 'https://mock.example.com/shelf/a'})
         self.assertEqual((self.sent['code'], self.sent['wt'], self.sent['path']), (200, self.root, 'https://mock.example.com/shelf/a'))
+
+    def test_link_of_a_child_opens_in_the_coordinator_worktree(self):
+        # チケットの worktree の書き方に頼らず、サーバーが決める
+        server, h = self.handler()
+        h._open_browser_view = lambda wt, path, login_from=None: self.sent.update(code=200, wt=wt, login_from=login_from)
+        for name, login in (('child-a', self.child), (self.child, self.child), ('coord-main', None), ('', None)):
+            for url in ('https://mock.example.com/shelf/a', 'https://code.example/org/app/pull/123'):
+                with mock.patch.object(server, 'load_config', return_value=self.config):
+                    h._open_view({'worktree': name, 'path': url, 'kind': 'url'})
+                self.assertEqual((self.sent['wt'], self.sent['login_from']), (self.root, login), (name, url))
 
     def test_url_field_is_used(self):
         server, h = self.handler()

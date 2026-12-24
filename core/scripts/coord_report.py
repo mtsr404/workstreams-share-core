@@ -8,6 +8,8 @@
   coord-report step done <id> --evidence "<何で確認したか>" / step drop <id> --why "<やめた理由>" / step list
   coord-report task <タスクの id>   (読むだけ。窓口が持たせたタスクの全文の欄・元の受信箱の 1 通の本文・その id を書いた commit を出す。
                                     手渡しの文は 1 行を 160 字で切るので、全文はここで読む)
+  coord-report check <送る文のファイル>   (送らずに見るだけ。窓口へ送る時と同じ文のチェックを全部流し、直すことを一度に出す。
+                                    送る時は 1 つずつ止まるので、長い文は先にこれで見る)
   coord-report to <担当の名前> "<伝えること>"   (ほかの担当へ直接送る。窓口の受信箱には入らない。相手の宛先が見えない別の機械の担当も同じに使う。
                                     結果の受け渡し・確認・同じ作業の調整に使い、仕事を増やす・持ち主を変える依頼は窓口に送る)
 
@@ -108,7 +110,10 @@ def written_text_errors(coord_dir, text):
     try:
         import coord_checkpoint
         common = coord_checkpoint.load_common(coord_dir)
-        return list(common.written_text_errors(text)) if hasattr(common, 'written_text_errors') else []
+        errors = list(common.written_text_errors(text)) if hasattr(common, 'written_text_errors') else []
+        if errors and hasattr(common, 'noted'):
+            common.noted(errors, 'block')
+        return errors
     except Exception:  # noqa: BLE001  窓口のフォルダが古い・壊れている
         return []
 
@@ -333,6 +338,22 @@ def main():
         code, out = send_to_other(*found, sys.argv[2], sys.argv[3].strip())
         print(out, file=sys.stdout if code == 0 else sys.stderr)
         return code
+    if len(sys.argv) >= 2 and sys.argv[1] == 'check':
+        if len(sys.argv) != 3:
+            print('使い方: coord-report check <送る文のファイル>', file=sys.stderr)
+            return 2
+        found = find_child(runtime.session_id(), layers.registry_files())
+        if not found:
+            print(f'このセッションは窓口の{layers.child_word()}として登録されていない', file=sys.stderr)
+            return 1
+        import coord_send_guard
+        text = coord_send_guard.read_text_file(sys.argv[2])
+        if text is None:
+            print(f'{sys.argv[2]} を読めない', file=sys.stderr)
+            return 2
+        errors = coord_send_guard.text_errors(found, text)
+        print(f'直すこと {len(errors)} 件:\n' + '\n'.join(f'- {e}' for e in errors) if errors else '通る')
+        return 1 if errors else 0
     if len(sys.argv) >= 2 and sys.argv[1] == 'card':
         pairs = card_pairs(sys.argv[2:])
         if pairs is None:

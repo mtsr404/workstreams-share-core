@@ -107,11 +107,6 @@ class ReviewFixes(unittest.TestCase):
         ids = {cw.new_wait('x', 'pr:#1', 'dash', 'coord', NOW)['id'] for _ in range(20)}
         self.assertEqual(len(ids), 20)
 
-    def test_overlap_does_not_match_inside_a_longer_word(self):
-        state = {'ledger': {'found': [{'id': 'Z3', 'waits': [cw.new_wait('x', 'look:coord', 'coord', 'coord', NOW, at=at(1))]}]}}
-        self.assertIsNone(cw.overlap_error('PZ3 のラベルを見る', blank(), state))
-        self.assertIsNotNone(cw.overlap_error('Z3 の続き', blank(), state))
-
     def test_the_outbox_is_emptied_once_taken(self):
         import json
         import tempfile
@@ -121,17 +116,6 @@ class ReviewFixes(unittest.TestCase):
                 json.dump([['WAIT-ARRIVED wt-1', '届いた', 'dash'], ['壊れた']], f)
             self.assertEqual(cw.take_outbox(path), [('WAIT-ARRIVED wt-1', '届いた', 'dash')])
             self.assertEqual(cw.take_outbox(path), [])
-
-
-class Overlap(unittest.TestCase):
-    def test_a_check_about_a_request_with_an_open_wait_is_refused(self):
-        data = blank()
-        row = cr.new(data, 'ダッシュボード', '依頼', ['w-a'], [], NOW)
-        state = {'ledger': {'found': [{'id': 'F-2', 'waits': []}]}}
-        self.assertIsNone(cw.overlap_error(f'{row["id"]} の承認を見る', data, state))
-        row['waits'] = [cw.new_wait('承認', 'look:coord', 'coord', 'coord', NOW, at=at(1))]
-        self.assertIn(row['id'], cw.overlap_error(f'{row["id"]} の承認を見る', data, state))
-        self.assertIsNone(cw.overlap_error(f'{row["id"]}0 の承認を見る', data, state))
 
 
 class Unlink(unittest.TestCase):
@@ -250,34 +234,6 @@ class ThroughCentral(TreeBase):
         row = next(r for rows in self.read()['ledger'].values() for r in rows if r['id'] == 'F-ext')
         self.assertEqual(row['waits'][0]['state'], 'arrived')
         self.assertEqual(cw.sweep(time.time(), pr=lambda ref: {'state': 'merged'}, ci=lambda ref: None), [])
-
-    def test_check_add_is_refused_when_the_task_has_an_open_wait(self):
-        self.add('F-ext')
-        w = {'on': 'F-ext', 'what': '承認', 'check': 'look:coord', 'wake': 'coord', 'at': '2099-01-01 10:00', 'until': None, 'by': None}
-        with unittest.mock.patch('time.time', return_value=time.mktime((2098, 12, 25, 10, 0, 0, 0, 0, -1))):
-            __import__('coord_waits').wait_cmd(SimpleNamespace(sub='add', id=None, evidence=None, note=None, why=None, all=False, json=False, **w))
-        msg = self.refused(coord.check_add, SimpleNamespace(id='chk-1', due='2099-01-01 10:00', owner='coord', what='F-ext の承認を見る'))
-        self.assertIn('待つもの', msg)
-        coord.check_add(SimpleNamespace(id='chk-2', due='2099-01-01 10:00', owner='coord', what='別の件を見る'))
-        self.assertEqual([c['id'] for c in self.read()['scheduled_checks']], ['chk-2'])
-
-    def test_check_add_passes_with_a_reason_while_on_trial(self):
-        import coord_trials
-        self.add('F-ext')
-        w = {'on': 'F-ext', 'what': '承認', 'check': 'look:coord', 'wake': 'coord', 'at': '2099-01-01 10:00', 'until': None, 'by': None}
-        with unittest.mock.patch('time.time', return_value=time.mktime((2098, 12, 25, 10, 0, 0, 0, 0, -1))):
-            __import__('coord_waits').wait_cmd(SimpleNamespace(sub='add', id=None, evidence=None, note=None, why=None, all=False, json=False, **w))
-        rows = []
-        trial = {'wait_check_overlap': {'kind': 'check'}}
-        with unittest.mock.patch.object(coord_trials, 'trials', return_value=trial), \
-                unittest.mock.patch.object(coord_trials, 'tracked', return_value=True), \
-                unittest.mock.patch.object(coord_trials, 'record', side_effect=rows.append), \
-                unittest.mock.patch.dict(coord_trials.PASSES, {'wait_check_overlap': '待つものとは別の確認'}):
-            coord.check_add(SimpleNamespace(id='chk-1', due='2099-01-01 10:00', owner='coord', what='F-ext のラベルの確認'))
-        self.assertEqual([c['id'] for c in self.read()['scheduled_checks']], ['chk-1'])
-        gate = [r for r in rows if r.get('t') == 'gate']
-        self.assertEqual(gate[0]['fired']['wait_check_overlap']['passed'], '待つものとは別の確認')
-        self.assertTrue(any(r.get('t') == 'ms' and r.get('check') == 'wait_check_overlap' for r in rows))
 
 
 class GapWaitRecord(unittest.TestCase):

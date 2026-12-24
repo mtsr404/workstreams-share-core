@@ -334,7 +334,7 @@ def todo_add(a):
         errors = _coord.item_errors(item) + priority_errors(item)
         if errors:
             log_length_block(item, errors, 'add')
-            errors, warn = coord_common.split_gate(errors, coord_trials.PASSES)  # --pass-check はこのチケットにだけ効く
+            errors, warn = coord_common.split_gate(errors, coord_trials.PASSES, item=item)  # --pass-check はこのチケットにだけ効く
             coord_common.print_gate_warnings(warn)
             if errors:
                 _coord.die('下書きに置かなかった:\n  ' + '\n  '.join(errors))
@@ -460,7 +460,7 @@ def todo_publish(a):
                   + coord_common.written_text_errors(item_stop_text(drafts[i])))
         if errors:
             log_length_block(drafts[i], errors, 'publish')
-            errors, warn = coord_common.split_gate(errors, coord_trials.PASSES)  # --pass-check はこのチケットにだけ効く
+            errors, warn = coord_common.split_gate(errors, coord_trials.PASSES, item=drafts[i])  # --pass-check はこのチケットにだけ効く
             coord_common.print_gate_warnings(warn)
             if errors:
                 _coord.die('一覧に出さなかった:\n  ' + '\n  '.join(errors))
@@ -471,10 +471,10 @@ def todo_publish(a):
                 with open(os.path.join(_coord.DASH, 'publish-blocks.jsonl'), 'a', encoding='utf-8') as f:
                     f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'id': a.id, 'child': child, 'reason': 'second-eye',
                                         'rejections': [r.get('item') for r in rejected], 'errors': eye}, ensure_ascii=False) + '\n')
-                coord_common.print_gate_warnings(eye)  # 別の目は AI の判定なので止めない
+                coord_common.print_gate_warnings(coord_common.noted(eye, 'warn', drafts[i]))  # 別の目は AI の判定なので止めない
         if coord_common.fix_evidence_refs(drafts[i]):  # 「細部は evidence」を本人に見える言葉へ自動で直す
             print('注意: 「evidence」を「下の開くボタン」に書き換えた', file=sys.stderr)
-        coord_common.print_gate_warnings(coord_common.item_warnings(drafts[i]))  # 止めない注意の一覧 (coord_common.ITEM_WARNINGS)
+        coord_common.print_gate_warnings(coord_common.noted(coord_common.item_warnings(drafts[i]), item=drafts[i]))  # 止めない注意の一覧 (coord_common.ITEM_WARNINGS)
         # 担当のチケットの「マージした・CI が通った・登録した」を窓口が確認せずに本人へ出さないよう、
         # 出すときにも、チケットに出る PR・タスク・担当の今の記録を窓口へ出す。チケットには足さない (本人に見えるので)
         pub_facts = _coord.current_facts(' '.join(str(drafts[i].get(k) or '') for k in ('title', 'decide', 'why', 'checked', 'pr')), [child] if child else ())
@@ -488,7 +488,7 @@ def todo_publish(a):
             with open(os.path.join(_coord.DASH, 'publish-blocks.jsonl'), 'a', encoding='utf-8') as f:
                 f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'id': a.id, 'child': drafts[i].get('child') or drafts[i].get('task'),
                                     'reason': 'one-question', 'others': [o['id'] for o in others], 'errors': one}, ensure_ascii=False) + '\n')
-            coord_common.print_gate_warnings(one)  # 止めない
+            coord_common.print_gate_warnings(coord_common.noted(one, 'warn', drafts[i]))  # 止めない
         if not scope and not one:
             same_thread = thread_open_items(s, drafts[i], getattr(a, 'closes', None))
             one = coord_common.open_question_errors(drafts[i], same_thread, [o['id'] for o in same_thread], getattr(a, 'keep_reason', None))
@@ -497,7 +497,7 @@ def todo_publish(a):
                 with open(os.path.join(_coord.DASH, 'publish-blocks.jsonl'), 'a', encoding='utf-8') as f:
                     f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'id': a.id, 'child': coord_common.item_child(drafts[i]), 'reason': 'one-question',
                                         'thread': tid, 'others': [o['id'] for o in same_thread], 'errors': one}, ensure_ascii=False) + '\n')
-                coord_common.print_gate_warnings([f'スレッド {tid} に今の質問がもう開いている'] + one)  # 止めない
+                coord_common.print_gate_warnings([f'スレッド {tid} に今の質問がもう開いている'] + coord_common.noted(one, 'warn', drafts[i]))  # 止めない
         if scope:
             with open(os.path.join(_coord.DASH, 'publish-blocks.jsonl'), 'a', encoding='utf-8') as f:
                 f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'id': a.id, 'child': drafts[i].get('child') or drafts[i].get('task'),
@@ -783,7 +783,7 @@ def todo_edit(a):
             errors += second_eye_for(s, t)[0]
         if errors:
             log_length_block(t, errors, 'edit')
-            errors, warn = coord_common.split_gate(errors, coord_trials.PASSES)  # --pass-check はこのチケットにだけ効く
+            errors, warn = coord_common.split_gate(errors, coord_trials.PASSES, item=t)  # --pass-check はこのチケットにだけ効く
             coord_common.print_gate_warnings(warn)
             if errors:
                 _coord.die('書き換えなかった:\n  ' + '\n  '.join(errors))
@@ -791,7 +791,7 @@ def todo_edit(a):
             # 出すときと同じ注意の一覧を回す (どの欄の書き換えでも、直した版に注意が出るように)
             if coord_common.fix_evidence_refs(t):  # 「細部は evidence」を本人に見える言葉へ自動で直す
                 print('注意: 「evidence」を「下の開くボタン」に書き換えた', file=sys.stderr)
-            coord_common.print_gate_warnings(coord_common.item_warnings(t))
+            coord_common.print_gate_warnings(coord_common.noted(coord_common.item_warnings(t), item=t))
         if hit('why'):
             coord_common.print_gate_warnings(coord_common.appended_rewrite_warnings(before.get('why'), t.get('why')))  # 止めない
         coord_common.print_gate_warnings(coord_common.title_only_edit_warnings(fields, before.get('title'), t))  # 止めない
@@ -813,7 +813,8 @@ def todo_edit(a):
             t['waiting_reason'] = updates.get('reply')
         else:
             if waiting and hit('reply'):
-                remake = coord_common.split_gate(coord_common.remake_after_comment_errors(t, _coord.read_json(_coord.ANSWERS, [])))[0]
+                remake, noted = coord_common.split_gate(coord_common.remake_after_comment_errors(t, _coord.read_json(_coord.ANSWERS, [])), item=t)
+                coord_common.print_gate_warnings(noted)
                 remake += coord_common.unanswered_question_errors(t, t.get('reply'), _coord.read_json(_coord.ANSWERS, []), before_item)
                 if remake:
                     log_length_block(t, remake, 'reshow')
@@ -829,6 +830,7 @@ def todo_edit(a):
                 one = coord_common.open_question_errors(t, listed_q, [o['id'] for o in listed_q], getattr(a, 'keep_reason', None))
                 if one:
                     log_length_block(t, one, 'reshow')
+                    coord_common.noted(one, 'block', t)
                     _coord.die('待ちから一覧へ戻さなかった (同じ担当の質問がもう一覧にある。置き換わったならこちらを todo close する。'
                         f'{layers.value("keep_reason_when") or "並べてよい理由があれば"} --keep-reason "{layers.value("keep_reason_example") or "<理由>"}" を付けて戻す):\n  ' + '\n  '.join(one))
                 c = coord_common.latest_comment(t.get('id'), _coord.read_json(_coord.ANSWERS, []))

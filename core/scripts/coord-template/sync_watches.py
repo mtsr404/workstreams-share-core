@@ -47,32 +47,65 @@ BUSY_INBOX_TIMEOUT_S = 20  # 定期チェックの 1 周を止めない。読め
 OUTBOX_REPLY_AFTER_S = 600
 
 
-def reply_outbox_while_busy(child, now_s=None, inbox=None, reply=None, between=None):
-    """作業中の担当の送信キューを、担当が窓口へ送った最新の質問・報告への返事で渡す。渡せたら True。
-    質問・報告が無い担当へは、本人の答えと同じ送り方 (今のツールの呼び出しが終わった所で読まれる) で渡す。応答を終えて裏の処理を待つ担当は、
-    実行環境の状態が作業中のまま変わらず、手が空くのを待つと届かない"""
+def _outbox_failed(child, why):
+    """担当への送りが届かなかった理由を、担当の名前・連絡の時刻と一緒に sync_live.log と outbox-failed.json に残す。続けて何回目かを数える"""
+    path = os.path.join(_sync_live.DASH, OUTBOX_FAILED)
+    rows, failed = coord_common.peek_outbox(child), _sync_live.read_json(path, {})
+    why = ' '.join(str(why).split())[:300] or '理由の出力が無い'
+    failed[child] = {'n': (failed.get(child) or {}).get('n', 0) + 1, 'why': why, 'at': time.strftime('%Y-%m-%d %H:%M:%S')}
+    _sync_live.write_json_atomic(path, failed)
+    print(f"{failed[child]['at']} outbox error {child} ({len(rows)} 通、古い物は {str(rows[0].get('at'))[_MD_HM] if rows else '無い'}、続けて {failed[child]['n']} 回目): {why}", flush=True)
+
+
+def _outbox_sent(child):
+    path = os.path.join(_sync_live.DASH, OUTBOX_FAILED)
+    failed = _sync_live.read_json(path, {})
+    if failed.pop(child, None):
+        _sync_live.write_json_atomic(path, failed)
+
+
+def reply_outbox_while_busy(child, now_s=None, inbox=None, reply=None, between=None, queue=None):
+    """作業中の担当の送信キューを渡す。渡せたら True。
+    - 作業中でも相手の側で次の番に積める担当 (runtime.queue_turn。別の機械の担当) へは、待たずに積む
+    - ほかの担当へは、送信キューが 10 分を過ぎたら、担当が窓口へ送った最新の質問・報告への返事で渡す。返事ができなければ、本人の答えと同じ送り方
+      (今のツールの呼び出しが終わった所で読まれる) で渡す。応答を終えて裏の処理を待つ担当は、実行環境の状態が作業中のまま変わらず、手が空くのを待つと届かない
+    1 つの送り方が断られたら次を試す。理由を残さず同じ送り方だけを繰り返すと、届かないまま何時間も溜まる"""
     now_s = time.time() if now_s is None else now_s
     rows = coord_common.peek_outbox(child)
-    if not rows or now_s - (coord_common.item_time_s(rows[0], 'at') or now_s) < OUTBOX_REPLY_AFTER_S:
-        return False
     config = _sync_live.load_config() or {}
-    handle = next((h for h, k in coord_common.child_handles(config).items() if k == child), None)
-    messages, _ = (inbox or coord_common.inbox_messages)(config, 300, None, 30)
-    if not handle:
+    sid = (config.get('children') or {}).get(child)
+    if not rows or not sid:
         return False
-    mine = [m for m in messages or [] if coord_common.session_key(m.get('from_handle')) == coord_common.session_key(handle)
-            and m.get('to_handle') == runtime.run_handle(config.get('run_id')) and m.get('type') in ('question', 'status')]
-    me = coord_flow.coordinator_handle(config.get('run_id'))
     rules = coord_common.pending_rules_for(_sync_live.read_json(_sync_live.STATE, {}), child)  # coord.py send を通らないので、ここで添える
-    body = coord_common.outbox_body(rows, rules)
-    if mine:
-        ok, _ = (reply or runtime.reply)(config, max(mine, key=coord_common.message_time_s)['id'], body, me)
-    else:
-        code, _ = (between or runtime.send_between_steps)(config, config['children'][child], body, subject='作業中に届いた連絡', sender=me, tmp_dir=_sync_live.DASH)
-        ok = code == 0
+    body, me, whys = coord_common.outbox_body(rows, rules), coord_flow.coordinator_handle(config.get('run_id')), []
+
+    def tried(how, code, out):
+        if code != 0 and code is not None:
+            whys.append(f'{how}: {out}')
+        return code == 0
+    how = {}
+    code, out = (queue or runtime.queue_turn)(config, sid, body)
+    ok = tried('次の番に積む送り', code, out)
+    if ok:
+        how = {'queued_turn': True}
+    elif now_s - (coord_common.item_time_s(rows[0], 'at') or now_s) >= OUTBOX_REPLY_AFTER_S:
+        handle = next((h for h, k in coord_common.child_handles(config).items() if k == child), None)
+        messages, _ = (inbox or coord_common.inbox_messages)(config, 300, None, 30) if handle else (None, None)
+        mine = [m for m in messages or [] if coord_common.session_key(m.get('from_handle')) == coord_common.session_key(handle)
+                and m.get('to_handle') == runtime.run_handle(config.get('run_id')) and m.get('type') in ('question', 'status')]
+        if mine:
+            last = max(mine, key=coord_common.message_time_s)['id']
+            done, out = (reply or runtime.reply)(config, last, body, me)
+            ok, how = tried(f'{last} への返事', 0 if done else 1, out), {'via': 'reply'}
+        if not ok:
+            code, out = (between or runtime.send_between_steps)(config, sid, body, subject='作業中に届いた連絡', sender=me, tmp_dir=_sync_live.DASH)
+            ok, how = tried('作業の途中で読ませる送り', code, out), {'between_steps': True}
+    if whys:
+        _outbox_failed(child, ' / '.join(whys))
     if ok:
         coord_common.drop_outbox(child, rows)  # 送れてから消す (送る途中で止まっても行は残る)
-        coord_events.add('coord_send', child=child, body=body[:500], auto=True, **({'via': 'reply'} if mine else {'between_steps': True}))  # coord.py send を通らないので、届けた記録をここで残す
+        _outbox_sent(child)
+        coord_events.add('coord_send', child=child, body=body[:500], auto=True, **how)  # coord.py send を通らないので、届けた記録をここで残す
         if rules:
             with file_lock(_sync_live.STATE):
                 state = _sync_live.read_json(_sync_live.STATE, {})
@@ -81,43 +114,61 @@ def reply_outbox_while_busy(child, now_s=None, inbox=None, reply=None, between=N
     return ok
 
 
+def _send_command(child, text):
+    r = subprocess.run([sys.executable, os.path.join(HERE, 'coord.py'), 'send', child, '--text', text], capture_output=True, text=True, timeout=180)
+    if r.returncode != 0:
+        raise RuntimeError(f'coord.py send の終わりの値 {r.returncode}: {(r.stderr.strip() or r.stdout.strip())[:250]}')
+    return 0
+
+
 def flush_outbox(live=None, send=None):
     """送信キュー (coord_common.hold_for_busy_child) の文を、手が空いた担当へ 1 通にまとめて送る。送れなければ送信キューへ戻す"""
     live = _sync_live.read_json(OUT, {}).get('children', {}) if live is None else live
     coord_common.reset_queued_for_idle(live)
-    send = send or (lambda child, text: subprocess.run([sys.executable, os.path.join(HERE, 'coord.py'), 'send', child, '--text', text],
-                                                       capture_output=True, text=True, timeout=180).returncode)
-    sent = []
+    known, sent = (_sync_live.load_config() or {}).get('children'), []
     for child in coord_common.outbox_children():
+        if known and child not in known:  # 閉じた担当の分。送り先が無いので、毎分送ろうとせずに残しておく (引き継ぐ担当へ窓口が送る)
+            _outbox_sent(child)
+            continue
         try:  # 1 人への送りが例外で落ちても、名前の順で後ろの担当へは送る
-            if _flush_child(child, live, send):
+            if _flush_child(child, live, send or _send_command):
                 sent.append(child)
         except Exception as e:  # noqa: BLE001
-            print(f'outbox error {child}', e, flush=True)
+            _outbox_failed(child, repr(e))
     return sent
 
 
-OUTBOX_STUCK_S = 1800
+OUTBOX_FAILED = 'outbox-failed.json'  # {担当: {n: 続けて届かなかった回数, why, at}}。届いたら消える
+OUTBOX_FAILS_TOLD = 2  # 続けてこの回数 (監視は 1 分ごと) 届かなければ、待たずに窓口へ通知する
+OUTBOX_STUCK_S = 900  # 断られていなくても、これより長く残っていれば通知する (作業中の担当へは 10 分から送り始める)
+OUTBOX_TOLD_AGAIN_S = 1800  # 通知した後も残っているとき、もう一度通知するまでの長さ
 _MD_HM = slice(5, 16)  # 'YYYY-MM-DD HH:MM' の月日と時分
 
 
 def notify_stuck_outbox(live=None, now_s=None, notify=None):
-    """送信キューに 30 分を超えて残った連絡を窓口へ通知する。同じ連絡では 1 回だけ。セッションの無い担当は notify_gone_children が通知する"""
+    """送信キューの連絡が続けて断られたか、長く残っていることを窓口へ通知する。残っている間は 30 分ごとにもう一度 (1 回だけだと、読み落とすと何時間も気付かない)。
+    セッションの無い担当は notify_gone_children が通知する"""
     live = _sync_live.read_json(OUT, {}).get('children', {}) if live is None else live
     now_s = time.time() if now_s is None else now_s
     path = os.path.join(_sync_live.DASH, 'outbox-stuck-notified.json')
     told, keep, stuck = _sync_live.read_json(path, {}), {}, []
+    failed = _sync_live.read_json(os.path.join(_sync_live.DASH, OUTBOX_FAILED), {})
     for child in coord_common.outbox_children():
         rows = coord_common.peek_outbox(child)
-        state = live.get(child)
-        if not rows or state is None or state.get('gone') or now_s - (coord_common.item_time_s(rows[0], 'at') or now_s) < OUTBOX_STUCK_S:
+        state, bad = live.get(child), failed.get(child) or {}
+        if not rows or state is None or state.get('gone'):
             continue
-        keep[child] = rows[0]['at']
-        if told.get(child) != rows[0]['at']:
-            stuck.append(f"- {child}: {len(rows)} 通、古い物は {rows[0]['at'][_MD_HM]} ({'作業中' if state.get('working') else '手が空いている'})")
+        if bad.get('n', 0) < OUTBOX_FAILS_TOLD and now_s - (coord_common.item_time_s(rows[0], 'at') or now_s) < OUTBOX_STUCK_S:
+            continue
+        last = told.get(child) if isinstance(told.get(child), dict) else {}
+        keep[child] = last
+        if last.get('at') != rows[0]['at'] or now_s - last.get('told_s', 0) >= OUTBOX_TOLD_AGAIN_S:
+            keep[child] = {'at': rows[0]['at'], 'told_s': now_s}
+            stuck.append(f"- {child}: {len(rows)} 通、古い物は {rows[0]['at'][_MD_HM]} ({'作業中' if state.get('working') else '手が空いている'})。"
+                         + (f"続けて {bad['n']} 回断られた: {bad.get('why')}" if bad else '断られた記録は無い'))
     if stuck and not (notify or _sync_live.notify_coordinator)(
-            f'OUTBOX-STUCK {len(stuck)} 人', '担当への連絡が、送信キューに 30 分を超えて残っている (届いていない)。\n' + '\n'.join(stuck)
-            + '\n内容は dashboard/child-outbox/<担当>.jsonl。急ぐ連絡は coord.py send --interrupt "<理由>" で送る。届かない理由は dashboard/sync_live.log の outbox error の行を見る'):
+            f'OUTBOX-STUCK {len(stuck)} 人', '担当への連絡が、送信キューに残っている (届いていない)。監視は 1 分ごとに送り直す。\n' + '\n'.join(stuck)
+            + '\n内容は dashboard/child-outbox/<担当>.jsonl。急ぐ連絡は coord.py send --interrupt "<理由>" で送る。続く間は 30 分ごとに通知する'):
         return []
     if keep != told:
         _sync_live.write_json_atomic(path, keep)
@@ -130,12 +181,17 @@ def _flush_child(child, live, send):
     if any(state.get(k) for k in ('gone', 'missing_since')):
         return False  # 一覧に載っていない担当へは送れない (送ると送信キューに同じ文が増える)。載れば次の回に送る。無くなったままなら notify_gone_children が窓口へ通知する
     if state.get('working'):
-        # 作業を続けたまま窓口へ送り続ける担当は、手が空かず送信キューが出ない (届かないまま、移した仕事を重ねて作ってしまう)。送信キューが 10 分を過ぎたら、作業中でも届く送り方で渡す
+        # 作業を続けたまま窓口へ送り続ける担当は、手が空かず送信キューが出ない (届かないまま、移した仕事を重ねて作ってしまう)。作業中でも届く送り方で渡す
         return reply_outbox_while_busy(child)
     rows = coord_common.peek_outbox(child)
-    if not rows or send(child, coord_common.outbox_body(rows)) != 0:
+    if not rows:
+        return False
+    code = send(child, coord_common.outbox_body(rows))
+    if code != 0:
+        _outbox_failed(child, f'終わりの値 {code}')
         return False  # 送れなければ送信キューに残したまま、次の回にもう一度送る
     coord_common.drop_outbox(child, rows)  # 送れてから消す (取り出した後の送りの途中で監視を入れ直すと、行が消える)
+    _outbox_sent(child)
     return True
 
 

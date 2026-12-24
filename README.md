@@ -257,7 +257,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 | `CHECK_MARKS` | `((止めた文の頭の文字列, 理由の名前), ...)`。止めた回数を数える見分け | `coord_item_checks.check_marks` |
 | `CHECK_LEVELS` | `{検査の名前: 'block' か 'warn' か 'off'}`。登録したチェックの強さの既定 (書かなければ注意)。持ち主は値 `check_levels` で替えられる | `coord_findings.level` |
 | `PHRASES` | レイヤーの `lang_<言語>.py` に置く言い回しの表 `{鍵: 正規表現}`。コアの同じ言語の表のキーを置き換える | `coord_lang.phrases` |
-| `REMAKE_ERRORS` | 本人がコメントを返したチケットを一覧へ戻すときに、返事のほかに求めるもの ((チケット, 本人のコメント, 答えの番号) → 文の並び) | `coord_item_checks.remake_after_comment_errors` |
+| `REMAKE_ERRORS` | 本人がコメントを返したチケットを一覧へ戻すときに求めるもの ((チケット, 本人のコメント, 答えの番号) → 文の並び) | `coord_item_checks.remake_after_comment_errors` |
 | `DRAFT_FIELDS` | 担当の下書きに足す欄 `((欄の名前, 説明), ...)`。`coord-checkpoint list` が `--<欄>` (下線はハイフン) の引数を足し、チケットのその欄に入れる。コアの欄と同じ名前は足さない。例: 製品の計画のチェックが読む計画の宣言の道 | `coord_checkpoint.py` (`coord-checkpoint list`) |
 | `DRAFT_FILLS` | 担当の下書きを残す前にチケットを書き足す関数 (チケット → 書き足したなら通知の文、無ければ None)。例: 製品のチェッカーの要約を how に入れる | `coord_checkpoint.py` (`coord-checkpoint list`・`check`) |
 | `EDIT_RULES` | `{検査の名前: (関わる欄, 前からの欠けでも返す欄)}`。書き換えのときの掛け方 | `coord_item_checks.edit_errors` |

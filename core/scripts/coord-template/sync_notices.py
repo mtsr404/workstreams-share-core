@@ -898,7 +898,8 @@ def trial_notification(state, notified, now_s, out_dir=None):
     if not rows:
         return None
     lines = [f"coord.py todo add --id {coord_trials.item_id(path)} --from-child {path}" for _, path in rows]
-    return (f'TRIAL-DUE {len(rows)} 件', '\n'.join(lines) + '\n試しのチェックの期限が来た (残したチェックは弊害の許容幅を超えた)。下書きを言い直さずに上のコマンドで取り込み、todo publish で出す。'
+    return (f'TRIAL-DUE {len(rows)} 件', '\n'.join(lines) + '\n試しのチェックの期限が来た (残したチェックは弊害の許容幅を超えた)。下書きを上のコマンドで取り込み、todo publish で出す。'
+            '同じ日の分をまとめた下書き (together-due) は、出す前に止めた記録を読み、正しく止めた数と間違って止めた数を数えて案を直す。記録の行の item がチケットの id。'
             '根拠の文書 (実測の表と止めた例) は下書きの evidence にある')
 
 

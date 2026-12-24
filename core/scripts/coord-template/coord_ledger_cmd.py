@@ -60,6 +60,7 @@ def ledger_set(a):
         # 書いた文が当たったときだけ、タスクの出所 (from) と合わせて検め直す (出所に本人の原文があれば通すチェックがある)
         stop = coord_common.written_text_errors(str(r.get('from') or '') + ' ' + given) if given.strip() and coord_common.written_text_errors(given) else []
         if stop:
+            coord_common.noted(stop, 'block')
             _coord.die('書き換えなかった:\n  ' + '\n  '.join(stop))
         for field in ('status', 'needs', 'what'):
             v = getattr(a, field)
@@ -155,6 +156,7 @@ def ledger_add(a):
             _coord.die(f'本人の作業のタスク ({OWNER_WORK_SECTION}) は --show-at "YYYY-MM-DD HH:MM" (一覧に出す約束の時刻) が要る。過ぎても一覧に無ければ OWNER-WORK-DUE が届く')
         stop = coord_common.written_text_errors(' '.join(str(x or '') for x in (a.from_, a.what, a.needs, a.status)))
         if stop:
+            coord_common.noted(stop, 'block')
             _coord.die('作業の記録に足さなかった:\n  ' + '\n  '.join(stop))
         parent = (getattr(a, 'parent', None) or '').strip() or None
         if parent:

@@ -302,6 +302,11 @@ def reply_decision(command, session_id, find, save, m, cwd=None):
     return None, None
 
 
+# 本文が読めないときに「coord-report で残す」と案内すると、従った後に「質問で送り直す」と返り、同じ文を 3 回書かせた
+UNREADABLE_BODY = ('本文のパスを変数や置き換えで書いているので、チェックが読めない。本文を先にファイルに書き、'
+                   '--body-file に変数を使わない絶対パスを書いて、同じ送信を流し直す。')
+
+
 def decision(command, session_id, find=find_child, save=save_report, now=None, record=record_sent, cwd=None):
     """(止める理由, カードに残した本文) を返す。通すなら (None, None)。
     record は 30 分に 1 通の数に入れる関数。流す前の確認では何もしない関数を渡し、流れ終えた後 (after_run) で数える"""
@@ -377,7 +382,7 @@ def decision(command, session_id, find=find_child, save=save_report, now=None, r
         last = last_sent(coord_dir).get(child)
         if last is not None and now - last < STATUS_INTERVAL_S:
             if text is None:
-                return (f'窓口への {_status()} は{layers.child_word()}ごとに 30 分に 1 通まで (前の 1 通から {int((now - last) // 60)} 分)。{script("coord-report")} "<何をした・窓口にしてほしいこと>" で報告に残す。'
+                return (f'窓口への {_status()} は{layers.child_word()}ごとに 30 分に 1 通まで (前の 1 通から {int((now - last) // 60)} 分)。{UNREADABLE_BODY}'
                         f'急ぎ・判断が要るものは {_ask()} で送る。' + _resend_as_ask(seen)), None
             save(coord_dir, child, text[:2000])
             return (f'窓口への {_status()} は{layers.child_word()}ごとに 30 分に 1 通まで (前の 1 通から {int((now - last) // 60)} 分)。この本文は {child} の報告に残した。'
@@ -388,7 +393,7 @@ def decision(command, session_id, find=find_child, save=save_report, now=None, r
               f'完了・止まった・承認・違反・本人への作業の話、{_ask()}、窓口の連絡への返事はそのまま届く。')
     head = '窓口に頼むことの要らない途中経過は、窓口の inbox に入れず報告に回す (inbox の 1 通ごとに窓口が文脈全部を読み直す)。'
     if text is None:
-        return head + f'本文が読めない形なので、{script("coord-report")} "<何をした・次に何をする>" で残す。' + resend, None
+        return f'{UNREADABLE_BODY}' + resend, None
     save(coord_dir, child, text[:2000])
     return head + f'この本文は {child} の報告に残した (coord-report と同じ。ダッシュボードの{layers.child_word()}のカードに最後の 1 件が出て、窓口は coord.py reports でまとめて読む)。送り直さない。' + resend, text
 
@@ -693,7 +698,11 @@ def self_service_refusal(command, session_id, find, cwd=None):
     found = find(session_id) if work and session_id else None
     if not found or not to_coordinator(command, found[1]) or found[2] in rate_limited(found[1]):
         return None
-    text = message_text(command, cwd=cwd, own=True) or ''
+    return self_service_error(message_text(command, cwd=cwd, own=True) or '')
+
+
+def self_service_error(text):
+    work = layer_patterns('self_service_work')
     if SELF_CANNOT.search(text) or OWNER_WORDS.search(text):
         return None
     for line in COORD_ASK_LINE.findall(text):
@@ -731,7 +740,10 @@ def missing_draft_refusal(command, session_id, find):
     _, config, child = found
     if child in rate_limited(config):
         return None
-    seen = message_text(command, own=True) or command
+    return missing_draft_error(message_text(command, own=True) or command)
+
+
+def missing_draft_error(seen):
     if DRAFT_PATH.search(seen) or OWNER_WORDS.search(seen) or COORD_DECIDES.search(seen):
         return None
     hit = owner_decision_ask().search(seen)
@@ -756,6 +768,8 @@ def written_text_refusal(command, session_id, find):
     import coord_checkpoint
     common = coord_checkpoint.load_common(found[0])
     errors = common.written_text_errors(seen) if hasattr(common, 'written_text_errors') else []
+    if hasattr(common, 'noted'):  # 窓口のコピーが古いと、まだ無い
+        common.noted(errors, 'block')
     return (errors[0] + '。本人の答えが要るなら下書きで質問を出す (質問を出しても、答えを待たずに進められる作業は進める)') if errors else None
 
 
@@ -764,10 +778,41 @@ def number_refusal(command, session_id, find):
     found = find(session_id) if session_id else None
     if not found or not to_coordinator(command, found[1]):
         return None
-    hit = item_number_ref(message_text(command, own=True) or command)
+    return number_error(message_text(command, own=True) or command)
+
+
+def number_error(text):
+    hit = item_number_ref(text)
     if not hit:
         return None
     return f'「{hit}」: チケットは題 (何の話か) で指す。番号は閉じるたびにずれ、窓口がそのまま本人に書くと本人には何の話か分からない。題に書き直して送り直す。'
+
+
+def text_errors(found, text):
+    """窓口へ送る前の文 text に、送る時と同じ文のチェックを全部掛けた直すことの並び (coord-report check)。
+    送る時は最初に当たった 1 つで止まるので、直して送るたびに次の 1 つで止まっていた。記録・カード・本文のファイルには書かない"""
+    coord_dir, config, child = found
+    if scripts_dir() not in sys.path:
+        sys.path.insert(0, scripts_dir())
+    import coord_checkpoint
+    import coord_trials
+    limited = child in rate_limited(config)
+    out = [number_error(text)]
+    with coord_trials.quiet():
+        common = coord_checkpoint.load_common(coord_dir)
+        if not OWNER_WORDS.search(text) and hasattr(common, 'written_text_errors'):
+            out += common.written_text_errors(text)
+        d = DRAFT_PATH.search(text)
+        path = d.group(1).strip('\'"') if d else None
+        if path and os.path.isfile(path):
+            out += [f'下書き {os.path.basename(path)}: {e}' for e in draft_errors(coord_dir, path)]
+    if not limited:
+        out.append(self_service_error(text))
+        ask = missing_draft_error(text)
+        out.append(ask and f'{_ask()} で送るとき: {ask}')
+    if not NEEDS_COORD.search(text):
+        out.append(f'{_status()} で送るとき: 「窓口に頼むこと: <窓口にしてほしいこと>」の行が無いので、inbox に入らずカードに残る。頼むことが無ければ coord-report で残す')
+    return [str(x) for x in out if x]
 
 
 # ---- 担当の worktree に 2 つ目のセッションを立てない ----

@@ -205,7 +205,7 @@ class Cli(unittest.TestCase):
             code, out = self.run_cli('check', 'scale')
         self.assertEqual(code, 0, out)
         self.assertIn('注意 (止めない。item_reader の指摘を記録した', out)
-        self.assertIn('「縮尺の帯」 → 何の帯かを書く', out)
+        self.assertIn('「縮尺の帯」 → 画面やコードにある名前に置き換える (何の帯かを書く)', out)
         with open(os.path.join(self.dash, 'item-reader.jsonl'), encoding='utf-8') as f:
             row = json.loads(f.readlines()[-1])
         self.assertEqual((row['child'], row['name'], row['problems'][0]['quote'], row['cost']), ('child-a', 'scale', '縮尺の帯', 0.0013))

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+os.environ.pop('COORD_TRIALS_TODAY', None)  # ここは期限の来た動きを、自分の日付で見る
 TESTS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(TESTS, '..', 'coord-template'))
 sys.path.insert(0, os.path.join(TESTS, '..'))
@@ -94,13 +95,13 @@ class Trials(unittest.TestCase):
         self.assertEqual(self.mine(block), ['trial_errors'])
         cf.split(ic.publish_errors({}))
         gates = [r for r in self.rows(t) if r['t'] == 'gate']
-        self.assertEqual(len(gates), 1)
+        self.assertEqual(['trial_errors' in r['fired'] for r in gates], [True] + [False] * (len(gates) - 1))  # 当たらない回には残さない
         self.assertEqual(gates[0]['fired']['trial_errors']['level'], 'block')
-        self.assertNotIn('old_warnings', gates[0]['fired'])  # 試しでない名前は残さない
+        self.assertIn('old_warnings', gates[0]['fired'])  # 試しでない名前も、当たった回は残す
         self.assertEqual(sum(1 for r in self.rows(t) if r['t'] == 'ms' and r['check'] == 'trial_errors'), 2)  # 検めた回数は止めない回も数える
         with t.quiet():
             cf.split(ic.publish_errors({'bad': True}))
-        self.assertEqual(len([r for r in self.rows(t) if r['t'] == 'gate']), 1)  # 下書きを先に見るだけの検めは数えない
+        self.assertEqual(len([r for r in self.rows(t) if r['t'] == 'gate']), len(gates))  # 下書きを先に見るだけの検めは数えない
 
     def test_overdue_trial_warns_instead_of_blocking(self):
         t, cf, ic = self.layers()
@@ -207,6 +208,40 @@ class Trials(unittest.TestCase):
         self.assertEqual(made, again)
         with open(made[0][1], encoding='utf-8') as f:
             self.assertEqual(json.load(f)['item']['kind'], 'question')
+
+    def test_trials_due_on_the_same_day_share_one_draft(self):
+        two = {'trial_errors': entry(), 'other_errors': entry(label='別の止め'), 'later_errors': entry(until='2099-03-23')}
+        t, _, _ = self.layers(trials=two)
+        out = tempfile.mkdtemp()
+        with mock.patch.object(t, 'today', return_value=D(2099, 3, 25)):
+            made = dict(t.write_drafts(out))
+            self.assertEqual(sorted(made), ['later_errors', 'other_errors・trial_errors'])
+            path = made['other_errors・trial_errors']
+            with open(path, encoding='utf-8') as f:
+                draft = json.load(f)
+            self.assertEqual((draft['names'], len(draft['item']['options'])), (['other_errors', 'trial_errors'], 3))
+            with open(draft['item']['evidence'][0], encoding='utf-8') as f:
+                report = f.read()
+            self.assertIn('| 別の止め | 0 | 0 | 0 | 外す (1 回も出ていない) |', report)
+            self.assertIn('| 試しの止め |', report)
+            with mock.patch.object(t, 'trials', return_value={'trial_errors': entry()}):  # 残りが 1 件でも聞き直さない
+                self.assertEqual([p for _, p in t.write_drafts(out)], [path])
+
+    def test_text_shown_without_split_is_recorded(self):
+        # 止めない注意は split を通らず、2 週間 0 回と数えられていた
+        t, f, c = self.layers()
+        out = f.noted(c.item_warnings({'bad': True, 'id': 'some-ticket'}), item={'id': 'some-ticket'})
+        self.assertIn('前からの注意', out)
+        row = self.rows(t)[-1]
+        self.assertEqual((row['item'], row['fired']['old_warnings']['level']), ('some-ticket', 'warn'))
+        f.noted([f.Finding('欄が無い', 'trial_errors')], 'block')
+        self.assertEqual(self.rows(t)[-1]['fired']['trial_errors']['level'], 'block')
+        self.assertEqual(f.noted([]), [])
+
+    def test_gate_row_keeps_the_ticket(self):
+        t, f, _ = self.layers()
+        t.note_gate([(f.Finding('欄が無い', 'trial_errors'), 'block', None)], 'some-ticket')
+        self.assertEqual(self.rows(t)[-1]['item'], 'some-ticket')
 
     def test_adopted_check_comes_back_when_harms_are_over_once_a_month(self):
         t, _, _ = self.layers(trials={}, adopted={'trial_errors': entry()})

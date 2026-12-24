@@ -59,10 +59,10 @@ class FindChild(Base):
 
 
 class Main(Base):
-    def run_main(self, config, text='凡例の枠を描いた'):
+    def run_main(self, config, text='凡例の枠を描いた', args=None):
         path = self.registry(config)
         with FakeLayers(runtime={'impl': FAKE_RUNTIME}) as fl, \
-                mock.patch.object(coord_report.layers, 'registry_files', return_value=[path]), mock.patch.object(sys, 'argv', ['coord-report', text]), \
+                mock.patch.object(coord_report.layers, 'registry_files', return_value=[path]), mock.patch.object(sys, 'argv', ['coord-report', *(args or [text])]), \
                 mock.patch.dict(os.environ, {coord_report.runtime.session_env(): 'sid-k'}), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return coord_report.main(), list(fl.module('runtime').STATUS)
@@ -91,6 +91,18 @@ class Main(Base):
             self.assertFalse(os.path.exists(os.path.join(self.coord_dir, 'dashboard', 'reports', 'child-k.jsonl')))
             code, _ = self.run_main({'children': {'child-k': 'sid-k'}, 'child_reports': True, 'run_id': 'run-a'})
             self.assertEqual(code, 0)
+
+    def test_check_shows_every_problem_and_sends_nothing(self):
+        import coord_send_guard
+        path = os.path.join(self.coord_dir, 'body.txt')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('送る文')
+        config = {'children': {'child-k': 'sid-k'}, 'child_reports': True, 'run_id': 'run-a'}
+        for errors, want in ((['甲', '乙'], 1), ([], 0)):
+            with mock.patch.object(coord_send_guard, 'text_errors', return_value=errors):
+                code, sent = self.run_main(config, args=['check', path])
+            self.assertEqual((code, sent), (want, []))
+        self.assertEqual(self.run_main(config, args=['check', path + '-none'])[0], 2)
 
     def test_session_outside_any_coordinator_fails(self):
         code, _ = self.run_main({'children': {'child-k': 'sid-zz'}, 'child_reports': True, 'run_id': 'run-a'})

@@ -83,7 +83,7 @@ class Decision(unittest.TestCase):
 
     def test_unreadable_body_is_refused_without_saving(self):
         reason, text = self.decide('orca orchestration send --to run:run_p --type status --subject "凡例" --body "$(cat /tmp/notes-q.md)" --json')
-        self.assertIn('coord-report', reason)
+        self.assertIn('絶対パス', reason)
         self.assertIsNone(text)
         self.assertEqual(self.saved, [])
         # <<'EOF' で本文を渡す形も、窓口に頼むことの行を読めれば受信箱へ届く

@@ -22,17 +22,21 @@ KINDS = {
     8: 'この件へのあなたの前のコメントで言ったことが、この案に入っていない',
 }
 MAX_PROBLEMS = 3
+COINED_FIX = '画面やコードにある名前に置き換える'  # 造語 (KINDS の 1) への直し方。説明を足させると、造語が残ったまま文が長くなる
 _MD_HM = slice(5, 16)  # 'YYYY-MM-DD HH:MM' の月日と時分
 # item_reader の指摘が当たらないときの逃げ道 (item_reader は回によって揺れる。止めたままにしない)。理由はチケットに残り、窓口と監査役が読む
 OVERRIDE = re.compile(r'読み手の指摘は当たらない\s*[:：]\s*\S')
 SYSTEM = '指示どおりに JSON だけを返す'
 
 
-def material(item):
-    """item_reader に渡す欄だけ (題・決めること・本文・選択肢・図の説明)"""
+def material(item, reply=True):
+    """item_reader に渡す欄だけ (題・決めること・本文・返事・選択肢・図の説明)。
+    reply を False にすると返事を外す (止めるチェックの呼び名の確認は、返事では止めない)"""
     opts = [f"- {o.get('label', '')}: {o.get('description', '')}" for o in item.get('options') or [] if isinstance(o, dict)]
     imgs = [f"- {(i.get('title') or '')} {(i.get('caption') or '')}".rstrip() for i in item.get('images') or [] if isinstance(i, dict)]
     parts = [f"題: {item.get('title', '')}", f"決めること: {item.get('decide', '')}", f"本文:\n{item.get('why', '')}"]
+    if reply and str(item.get('reply') or '').strip():
+        parts.append(f"返事 (あなたのコメントへの答え):\n{item['reply']}")
     if item.get('kind') == 'action':
         parts.insert(0, '種類: あなた (本人) に操作・入力・確認を頼むチケット')
     if opts:
@@ -76,6 +80,7 @@ def prompt(item, context=None):
 {kinds}
 1 の例: 「速さの監視」「仮置きの箱」のように、このチケットだけで作った呼び名。「X-1」「A-sample-0101」のような内部の番号。
 「」で括って作った呼び名は、「本番と同じ」のような言い換えだけでは説明に数えない。何を指すかを本当の名前 (コマンド・画面・ファイル) で書いていなければ当たる。
+1 の fix は、説明を足すのでなく、画面やコードにある名前に置き換える形で書く (その名前がチケットから分かれば、それも書く)。
 「直し 6 つ」「前に答えた 6 つ」のように数だけで指し、その内容をこのチケットに書いていないものは 5 に当たる。
 3 の例外: 「作るなら同じ PR に入れる」のような、1 つの決めごとに付いた条件は 1 つに数える。
 4 の例外: 「今のまま」「作らない」のように、変わらないことが明らかな選択肢。
@@ -163,14 +168,14 @@ def name_prompt(item):
 {{"hit": true か false, "quote": "当てたときだけ、チケットの文からそのまま引いた呼び名"}}
 
 チケット:
-{material(item)}"""
+{material(item, reply=False)}"""
 
 
 def read_names(item, cache_path=None):
     """呼び名の確認の結果 {hit, quote, cost, cached, overridden}。引いた語句がチケットの文に無ければ当てない (item_reader の作り話で止めない)"""
     if OVERRIDE.search(str(item.get('checked') or '') + '\n' + str(item.get('reader_reply') or '')):
         return {'hit': False, 'quote': '', 'cost': 0, 'cached': False, 'overridden': True}
-    key = hashlib.sha256(('names\n' + material(item)).encode('utf-8')).hexdigest()[:16]
+    key = hashlib.sha256(('names\n' + material(item, reply=False)).encode('utf-8')).hexdigest()[:16]
     if cache_path:
         try:
             with open(cache_path, encoding='utf-8') as f:
@@ -185,7 +190,7 @@ def read_names(item, cache_path=None):
         raise ValueError(f'呼び名の確認の答えが JSON でない: {str(text)[:120]}')
     data = json.loads(m.group(0))
     quote = str(data.get('quote') or '').strip()
-    result = {'hit': bool(data.get('hit')) and bool(quote) and quote in material(item), 'quote': quote}
+    result = {'hit': bool(data.get('hit')) and bool(quote) and quote in material(item, reply=False), 'quote': quote}
     if cache_path:
         with open(cache_path, 'w', encoding='utf-8') as f:
             json.dump({'digest': key, 'result': result, 'cost': cost}, f, ensure_ascii=False, indent=1)
@@ -241,9 +246,14 @@ def read(item, cache_path=None, context=None):
     return {**result, 'cost': cost, 'cached': False}
 
 
+def fix_of(p):
+    fix = str(p.get('fix') or '').strip()
+    return fix if p.get('kind') != 1 or '置き換え' in fix else COINED_FIX + (f' ({fix})' if fix else '')
+
+
 def errors(result):
     """止める文の並び。item_reader が見つけた所ごとに 1 行"""
-    rows = [f"item_reader ({KINDS.get(p.get('kind'), '読みにくい')}): 「{p.get('quote', '')}」 → {p.get('fix', '')}" for p in result.get('problems') or []]
+    rows = [f"item_reader ({KINDS.get(p.get('kind'), '読みにくい')}): 「{p.get('quote', '')}」 → {fix_of(p)}" for p in result.get('problems') or []]
     if rows:
         rows.append('item_reader の指摘が当たらないなら、確認したこと (checked) に「読み手の指摘は当たらない: <理由>」と 1 行書く (reader_reply の欄へ移り本人には出ない。記録には残る。確認したこと自体は別に書く)')
     return rows

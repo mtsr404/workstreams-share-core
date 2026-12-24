@@ -92,6 +92,20 @@ class FakeOrca:
 
 
 class RemoteRouting(unittest.TestCase):
+    def test_a_busy_chat_child_gets_the_text_queued_behind_its_turn(self):
+        ps = far_ps(address=None)
+        ps['result']['worktrees'][1]['agents'] = [{'paneKey': 'structured-agent-session-aaaa0000-0000-4000-8000-00000000000f:1', 'state': 'working', 'address': TERM}]
+        fake = FakeOrca(ps=ps).patch(self)
+        self.assertEqual(impl.queue_turn(CFG, TERM, '- 影は付けない')[0], 0)
+        sent = fake.made(['agent', 'send'])[0]
+        self.assertEqual((sent[sent.index('--id') + 1], sent[sent.index('--text') + 1], sent[sent.index('--environment') + 1], '--now' in sent),
+                         ('orca_session_id:aaaa0000-0000-4000-8000-00000000000f', '- 影は付けない', 'srv-a', False))
+        self.assertIsNone(impl.queue_turn(CFG, CFG['children']['kid-near'], 'x')[0])  # 同じ機械の担当は、今までの送り方
+        with mock.patch.object(impl, '_run', return_value=(1, '{"ok":false,"error":{"code":"gone","message":"chat is closed"}}', '')), mock.patch.object(impl, 'remote_ps', return_value=ps['result']['worktrees']):
+            self.assertEqual(impl.queue_turn(CFG, TERM, 'x'), (1, 'chat is closed'))
+        FakeOrca().patch(self)
+        self.assertIsNone(impl.queue_turn(CFG, TERM, 'x')[0])  # 端末の形の担当
+
     def test_remote_children_reads_child_hosts(self):
         r = impl.remote_children(CFG)
         self.assertEqual(list(r), [impl.session_key(TERM)])

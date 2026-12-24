@@ -277,6 +277,7 @@ def child_edit(a):
         if a.field in ('stage', 'now', 'next', 'note', 'wait_until'):
             stop = coord_common.written_text_errors(a.value)
             if stop:
+                coord_common.noted(stop, 'block')
                 die('書き換えなかった:\n  ' + '\n  '.join(stop))
         before = c.get(a.field)
         c[a.field] = a.value
@@ -1148,20 +1149,9 @@ def check_list(a):
 
 
 def check_add(a):
-    import coord_requests
-    import coord_waits
     with StateEdit() as s:
         if any(c['id'] == a.id for c in s['scheduled_checks']):
             die(f'{a.id} は既にある')
-        # 待つものと点検の予定の二重の止め (試しのチェック wait_check_overlap。--pass-check で理由を書いて通せる)
-        import coord_findings
-        import coord_trials
-        overlap = coord_trials.measured(coord_waits.OVERLAP_CHECK, 'finding', coord_waits.overlap_error)(a.what, coord_requests.load(), s)
-        block, warn = coord_findings.split(coord_findings.tag(coord_waits.OVERLAP_CHECK, [overlap] if overlap else []), coord_trials.PASSES)
-        if block:
-            die(block[0])
-        for w in warn:
-            print(f'注意: {w}', file=sys.stderr)
         s['scheduled_checks'].append({'id': a.id, 'due': a.due, 'owner': a.owner, 'what': a.what, 'done': False})
     print(f'点検 {a.id} ({a.due}) を足した')
 
@@ -2267,7 +2257,6 @@ def main():
     x = chk.add_parser('list'); x.add_argument('--open', action='store_true', help='済んでいない点検だけを出す'); x.set_defaults(fn=check_list)
     x = chk.add_parser('add'); x.add_argument('--id', required=True); x.add_argument('--due', required=True, type=revisit_time, help='"YYYY-MM-DD HH:MM"')
     x.add_argument('--owner', required=True); x.add_argument('--what', required=True)
-    x.add_argument('--pass-check', action='append', help='試しの間のチェックの止めを理由を書いて通す "<チェックの名前>=<理由>" (通した回数は試しの記録に残り、期限のチケットに出る)')
     x.set_defaults(fn=check_add)
     x = chk.add_parser('done'); x.add_argument('id'); x.add_argument('--note'); x.set_defaults(fn=check_done)
     x = chk.add_parser('start', help='任せた先の結果を待つ間 (3 時間まで) 期限の点検に数えない'); x.add_argument('id'); x.add_argument('--until', required=True); x.add_argument('--note', required=True); x.set_defaults(fn=check_start)

@@ -36,6 +36,16 @@ class Reader(unittest.TestCase):
             self.assertIn(x, sent)
         self.assertNotIn('担当だけが読む', sent)
 
+    def test_reply_is_read_but_never_stops_by_name(self):
+        """返事に作った呼び名が入ったまま、本人に届いた。返事は指摘の材料に入れ、止める方の呼び名の確認には入れない"""
+        item = {**ITEM, 'reply': '乙の札を直した'}
+        item_reader.read(item, self.cache)
+        self.assertIn('乙の札を直した', self.calls[0].split('チケット:\n')[-1])
+        self.assertNotIn('乙の札', item_reader.name_prompt(item))
+        self.assertNotIn('返事 (', item_reader.material(ITEM))
+        self.assertEqual(item_reader.fix_of({'kind': 1, 'fix': '「甲」に置き換える'}), '「甲」に置き換える')
+        self.assertEqual(item_reader.fix_of({'kind': 5, 'fix': '短くする'}), '短くする')
+
     def test_action_item_is_marked_for_the_reason_check(self):
         """本人に操作を頼むチケット (kind action) は、そのことを読み手に伝え、AI ができない理由の有無を必ず見させる"""
         item_reader.read({**ITEM, 'kind': 'action'}, self.cache)
@@ -46,7 +56,7 @@ class Reader(unittest.TestCase):
 
     def test_problem_stops_with_quote_and_fix(self):
         rows = item_reader.errors(item_reader.read(ITEM, self.cache))
-        self.assertIn('「確認の道具」 → 何をするものかを書く', rows[0])
+        self.assertIn('「確認の道具」 → 画面やコードにある名前に置き換える (何をするものかを書く)', rows[0])
         self.assertIn('読み手の指摘は当たらない', rows[-1])
 
     def test_quote_not_in_item_is_dropped(self):

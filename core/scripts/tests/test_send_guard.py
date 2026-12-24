@@ -264,7 +264,8 @@ class Decision(WithRuntime):
 
     def test_unreadable_body_is_refused_without_saving(self):
         reason, text = self.decide('msg send --to run:run-a1 --type status --subject "途中" --body "$(cat /tmp/y.md)"')
-        self.assertIn('coord-report', reason)
+        self.assertIn('絶対パス', reason)  # 残すよう案内すると、従った後に質問で送り直すよう返り、同じ文を 3 回書かせた
+        self.assertNotIn('coord-report', reason)
         self.assertIsNone(text)
         self.assertEqual(self.saved, [])
 
@@ -630,6 +631,16 @@ class WrittenTextOfTheChild(WithRuntime):
             self.assertIsNone(guard.written_text_refusal(q('【本人の言葉】決まるまで寝かせる'), 'sid-child', finder))
             self.assertIsNone(guard.written_text_refusal(q('点検が通った'), 'sid-child', finder))
             self.assertIsNone(guard.written_text_refusal(q('決まるまで寝かせる'), 'sid-other', finder))
+
+    def test_all_the_problems_come_at_once_before_sending(self):
+        found = (os.path.join(guard.scripts_dir(), 'coord-template'), {'run_id': 'run-c3'}, 'w-k')
+        layer = self.LAYER.replace("WRITTEN_TEXT_ERRORS = ('parked',)", "def loud(text):\n    return ['大声 (試し)'] if '!!' in text else []\n\n\nWRITTEN_TEXT_ERRORS = ('parked', 'loud')")
+        with FakeLayers(runtime={'impl': RUNTIME}, personal={'impl': layer}):
+            got = guard.text_errors(found, '決まるまで寝かせる!!')
+            self.assertEqual(got[:2], ['寝かせ (試し)', '大声 (試し)'])
+            self.assertIn('窓口に頼むこと', got[-1])
+            self.assertEqual(guard.text_errors(found, '点検が通った\n窓口に頼むこと: 表を直す'), [])
+            self.assertEqual(guard.text_errors(found, '【本人の言葉】寝かせる\n窓口に頼むこと: 表を直す'), [])
 
 
 class DirectPublishShadow(WithRuntime):

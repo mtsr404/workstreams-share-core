@@ -343,7 +343,7 @@ class ReopenWithLogin(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def run_open(self, tabs=(), out='HANDOFF_OK tabs=1', opens=None, pages=None, resets=0):
+    def run_open(self, tabs=(), out='HANDOFF_OK tabs=1', opens=None, pages=None, resets=0, **kw_open):
         """opens: スクリプトが開いた (使い回した・作った) タブ。スクリプトは開いたタブを前に出して終わる"""
         self.orca = getattr(self, 'orca', None) or FakeOrca(tabs, pages=pages, resets=resets)
 
@@ -355,7 +355,7 @@ class ReopenWithLogin(unittest.TestCase):
             return mock.Mock(stdout=out, stderr='')
         with mock.patch.object(impl, 'json_call', side_effect=self.orca), mock.patch.object(impl.subprocess, 'run', side_effect=run), \
                 mock.patch.object(impl.time, 'sleep'), mock.patch.object(impl, 'screen_url', side_effect=self.orca.screen):
-            return impl.open_url_view({}, '/data-a', self.TARGET, False, handoff='/opt/handoff-a', url=self.URL)
+            return impl.open_url_view({}, '/data-a', self.TARGET, False, handoff='/opt/handoff-a', url=self.URL, **kw_open)
 
     def test_symptom1_every_click_goes_through_the_handoff_and_never_opens_the_spec_as_a_url(self):
         # 前は 2 回目から「…/page-a|opt=x」へ goto し、| が %7C になって 404 になった
@@ -365,6 +365,10 @@ class ReopenWithLogin(unittest.TestCase):
         self.assertEqual(self.runs, [['/opt/handoff-a', '--worktree', '/data-a', self.TARGET]] * 3)
         self.assertFalse(self.orca.opened('goto') or self.orca.opened('create'))
         self.assertFalse(any('|opt=' in a for c in self.orca.calls for a in c))
+
+    def test_login_is_read_from_the_child_while_the_tab_opens_in_the_given_worktree(self):
+        self.run_open(opens='page-a', login_from='/child-a')
+        self.assertEqual(self.runs, [['/opt/handoff-a', '--worktree', '/data-a', '--project-dir', '/child-a', self.TARGET]])
 
     def test_worktree_comes_front_before_the_handoff(self):
         # スクリプトは内容の確認の前にタブを前に出すので、worktree を先に移しておかないと本人から見えない

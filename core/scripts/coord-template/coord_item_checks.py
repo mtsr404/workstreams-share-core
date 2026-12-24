@@ -1014,20 +1014,18 @@ def local_url_unchecked_errors(item):
             + layers.note('local_url_unchecked_errors')]
 
 
-# ---- 本人がコメントを返したチケットは、返事を書いてから一覧へ戻す ----
-# 返事のほかに何を求めるか (本文の作り直し・コメントの引き方など) は持ち主の好みなので、レイヤーの登録 REMAKE_ERRORS が決める
+# ---- 本人がコメントを返したチケットを一覧へ戻すとき ----
+# 何を求めるか (本文の作り直し・コメントの引き方など) は持ち主の好みなので、レイヤーの登録 REMAKE_ERRORS が決める
 REMAKE_MARK = '本人のコメントへの作り直しが無い'
 REMAKE_ERRORS = ()
 
 
 @finding
 def remake_after_comment_errors(item, answers):
-    """本人の最後のコメントに答えないまま一覧へ戻そうとしていれば、止める理由 (答えたコメントの時刻は quoted_comment_at)"""
+    """本人の最後のコメントの後に一覧へ戻すとき、レイヤーが求めるもの (答えたコメントの時刻は quoted_comment_at)"""
     c = _coord_common.latest_comment((item or {}).get('id'), answers)
     if not c or (item.get('quoted_comment_at') or '') >= str(c.get('at') or ''):
         return []
-    if not str(item.get('reply') or '').strip():
-        return [f'{REMAKE_MARK}: 本人のコメントへの返事 (reply) が空。返事を書いてから一覧へ戻す']
     return _run('REMAKE_ERRORS', item, c, next((i for i, a in enumerate(answers) if a is c), None))
 
 

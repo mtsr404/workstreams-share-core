@@ -102,7 +102,9 @@ def _day(s):
 
 
 def today():
-    return datetime.date.fromtimestamp(time.time())
+    # テストをまとめて流すスクリプトが置く日付。無いと、レイヤーの試しの期限が来た日から、止めることを見るテストが落ちる
+    fixed = _day(os.environ.get('COORD_TRIALS_TODAY')) if 'unittest' in sys.modules else None
+    return fixed or datetime.date.fromtimestamp(time.time())
 
 
 def overdue(name, on=None):
@@ -223,19 +225,19 @@ def record(row):
         pass
 
 
-def note_gate(levels):
+def note_gate(levels, item=None):
     """チェックの文を止める・注意に分けた 1 回 (coord_findings.split)。levels は [(文, 元の強さ, 通した理由か None)]。
-    試しのチェックが出した文だけを残す (検めた回数はチェックごとの ms の行で数える)"""
+    名前のあるチェックは、試しでなくても当たった回を残す (検めた回数は、試しと残すのチェックだけを ms の行で数える)。item (チケットの id) は、後で正しく止めたかを読むために残す"""
     fired = {}
     for e, lv, passed in levels:
         n = getattr(e, 'check', None)
-        if tracked(n):
+        if n:
             f = fired.setdefault(n, {'level': lv, 'n': 0, 'sample': str(e)[:300]})
             f['n'] += 1
             if passed:
                 f['passed'] = str(passed)[:300]
     if fired:
-        record({'t': 'gate', 'fired': fired})
+        record({'t': 'gate', 'fired': fired, **({'item': item} if item else {})})
 
 
 def passed(name, passes=None):
@@ -617,15 +619,78 @@ def drafts_dir():
     return os.path.join(log_dir(), 'drafts')
 
 
+def _write_once(draft, owner, make):
+    """下書き draft を、最初に作った窓口だけが書く。make() は (根拠の文書の文, 根拠の道 → 下書き)。この窓口の下書きなら True"""
+    if not os.path.exists(draft):
+        text, item_of = make()  # 数えるのに失敗したら、空の下書きを残さない
+        try:
+            fd = os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+        except FileExistsError:
+            fd = None
+        if fd is not None:
+            report = draft[:-len('.json')] + '.md'
+            with open(report, 'w', encoding='utf-8') as f:
+                f.write(text)
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                json.dump({**item_of(report), 'owner': owner}, f, ensure_ascii=False, indent=1)
+    try:
+        with open(draft, encoding='utf-8') as f:
+            return json.load(f).get('owner', '') == owner
+    except ValueError:  # ほかの窓口が書いている途中
+        return False
+
+
+def _first_plan(e, s):
+    """期限の一覧に書く、数だけから出した案。正しく止めたかは数では分からないので、出す前に記録を読んで直す"""
+    return '外す (1 回も出ていない)' if not s['blocks'] + s['warns'] else '直すか外す (許容を超えた)' if harms_over(e, s) else '残す'
+
+
+def _group_path(out_dir, until):
+    return os.path.join(out_dir, f'together-due-{until}.json')
+
+
+def _group_draft(names, t, out_dir, owner):
+    """同じ日に期限の来た試し names を 1 枚にまとめた下書き (名前の並び, 下書きの道)。1 件 1 枚で聞くと、同じ決め方を何度も読ませる"""
+    until = t[names[0]]['until']
+    draft = _group_path(out_dir, until)
+
+    def make():
+        rows = [(n, t[n], summary(n, _day(t[n]['added']), _day(until), kind=t[n].get('kind'))) for n in names]
+        table = ['| 何をするチェックか | 止めた | 注意 | 見た | 数だけから出した案 |', '|---|---|---|---|---|']
+        table += [f"| {e.get('label') or n} | {s['blocks']} | {s['warns']} | {s['runs']} | {_first_plan(e, s)} |" for n, e, s in rows]
+        text = '\n'.join([f'# 期限 ({until}) が来た試しのチェック {len(rows)} 件', '', *table, '']) + '\n' + '\n'.join(report_text(n, e, s) for n, e, s in rows)
+        item = {'kind': 'question', 'task': COORD_TASK, 'title': f'効果検証の期限が来たチェック {len(rows)} 件を、一覧のとおり残すか外すか',
+                'decide': '一覧の案でよいか', 'why_owner': '残すか外すかは、期限の日に本人が決めるため',
+                'why': f'期限 ({until}) が来た。1 件ずつの案と実績は、根拠の文書の先頭の一覧にある。',
+                'checked': '止めた・注意した回数を記録から数えた。正しく止めたかは、まだ読んでいない',
+                'options': [{'label': '一覧のとおりにする', 'description': '残す物は正式の一覧に移し、外す物は消す'},
+                            {'label': '全部残す', 'description': '止まる回数は今のまま'}, {'label': '全部外す', 'description': 'どれも止めなくなる'}]}
+        return text, lambda report: {'item': {**item, 'evidence': [report]}, 'names': names}
+    try:
+        return ('・'.join(names), draft) if _write_once(draft, owner, make) else None
+    except Exception as err:  # noqa: BLE001
+        print('trial draft error', names, err, file=sys.stderr)
+        return None
+
+
 def write_drafts(out_dir=None, on=None, owner=''):
     """期限・見直しの下書きと根拠の文書を out_dir (既定は PC 全体の drafts_dir) に書く。[(名前, 下書きの道)]。
-    下書きは最初に作った窓口 (owner) のもの: ほかの窓口が流しても、自分の作った下書きだけを返す。1 件が壊れていてもほかは作る"""
+    同じ日に期限の来た試しは 1 枚にまとめる。下書きは最初に作った窓口 (owner) のもの: ほかの窓口が流しても、自分の作った下書きだけを返す。1 件が壊れていてもほかは作る"""
     out_dir = out_dir or drafts_dir()
     on = on or today()
     os.makedirs(out_dir, exist_ok=True)
     made = []
     t = trials()
-    jobs = [(n, t[n], None, False) for n in due(on)]
+    ended = {}
+    for n in due(on):
+        if os.path.exists(os.path.join(out_dir, stem_of(n, t[n]) + '.json')):  # もう 1 件ずつ出した下書きは、そのまま使う
+            ended.setdefault(n, []).append(n)
+        else:
+            ended.setdefault(t[n]['until'], []).append(n)
+    # 1 枚にまとめて出した後に残りが 1 件になっても、同じ下書きを使う (もう聞いた物を 1 件の下書きで聞き直さない)
+    together = {k: len(names) > 1 or os.path.exists(_group_path(out_dir, k)) for k, names in ended.items()}
+    jobs = [(names[0], t[names[0]], None, False) for k, names in ended.items() if not together[k]]
+    made += [m for k, names in ended.items() if together[k] for m in [_group_draft(names, t, out_dir, owner)] if m]
     try:
         jobs += [(n, adopted()[n], s, True) for n, s in review_due(on)]
     except Exception as e:  # noqa: BLE001
@@ -633,25 +698,10 @@ def write_drafts(out_dir=None, on=None, owner=''):
     for n, e, s, review in jobs:
         draft = os.path.join(out_dir, stem_of(n, e, review, on) + '.json')
         try:
-            if not os.path.exists(draft):
-                try:
-                    fd = os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL)  # 先に作った窓口だけが書く
-                except FileExistsError:
-                    fd = None
-                if fd is not None:
-                    if s is None:
-                        s = summary(n, _day(e['added']), _day(e['until']), kind=e.get('kind'))
-                    report = draft[:-len('.json')] + '.md'
-                    with open(report, 'w', encoding='utf-8') as f:
-                        f.write(report_text(n, e, s, review))
-                    with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                        json.dump({**draft_item(n, e, s, report, review), 'owner': owner}, f, ensure_ascii=False, indent=1)
-            try:
-                with open(draft, encoding='utf-8') as f:
-                    mine = json.load(f).get('owner', '') == owner
-            except ValueError:  # ほかの窓口が書いている途中
-                mine = False
-            if mine:
+            def make(n=n, e=e, s=s, review=review):
+                s = summary(n, _day(e['added']), _day(e['until']), kind=e.get('kind')) if s is None else s
+                return report_text(n, e, s, review), lambda report: draft_item(n, e, s, report, review)
+            if _write_once(draft, owner, make):
                 made.append((n, draft))
         except Exception as err:  # noqa: BLE001
             print('trial draft error', n, err, file=sys.stderr)

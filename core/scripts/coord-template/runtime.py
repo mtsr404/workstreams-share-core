@@ -275,16 +275,17 @@ def open_file_view(cfg, wt, path, timeout=60):
     return fn(cfg, wt, path, timeout=timeout) if fn else (False, '実行環境のアダプターが無いので本人の画面に開けない')
 
 
-def open_url_view(cfg, wt, path, direct, handoff=None, url=None):
+def open_url_view(cfg, wt, path, direct, handoff=None, url=None, login_from=None):
     """worktree wt のブラウザで path (URL かローカルのファイルの道) を開き、本人の画面をそこへ移して前に出す。
     direct: ログインの要らないページなら、ログインを済ませて開く仕組み (引き渡し) を通さない。
     handoff: 引き渡しのスクリプトの場所。省けばアダプターが決める。
     url: 開く URL (ローカルのファイルなら更新時刻を付けたもの)。新しく作る開く先はこの URL で開き、前から開いていたページ (how が switch) は
     前のバージョンのまま残らないよう、この URL で開き直してから前に出す。省けば path から作り、開き直さない。
+    login_from: 引き渡しのスクリプトがログインの設定を読む worktree。省けば wt。
     返す: {ok, how, url, error, moved, sel, reload_error, timing, lost}。lost: 開いた後にタブが無くなった (本人が閉じた回も含む。省いてよい。error はボタンにそのまま出す文)。timing: 段階ごとの秒 {段階の名前: 秒, total: 全体} (省いてよい。ダッシュボードが開く記録に残す)。how: direct (作った)・handoff (引き渡しで作った)・switch (前から開いていたページ)・
     reload (前から開いていたページを開き直した)・switch-stale (開き直せず前のバージョンのまま前に出した。理由は reload_error)。アダプターが無ければ {ok: False, error}"""
     fn = _fn('open_url_view')
-    return fn(cfg, wt, path, direct, handoff, url=url) if fn else {'ok': False, 'error': '実行環境のアダプターが無いので本人の画面に開けない'}
+    return fn(cfg, wt, path, direct, handoff, url=url, **({'login_from': login_from} if login_from else {})) if fn else {'ok': False, 'error': '実行環境のアダプターが無いので本人の画面に開けない'}
 
 
 # ---- アカウント ----
@@ -327,6 +328,13 @@ def send_between_steps(cfg, sid, body, subject='', sender=None, tmp_dir=None):
     アダプターがこの送り方を持たなければ (None, 理由)。呼ぶ側はふつうの送り (send_to_session) を使う"""
     fn = _fn('send_between_steps')
     return fn(cfg, sid, body, subject=subject, sender=sender, tmp_dir=tmp_dir) if fn else (None, '実行環境のアダプターに、作業の途中で読ませる送り方が無い')
+
+
+def queue_turn(cfg, sid, body):
+    """作業中の担当のセッション sid の次の番に、本文 body を積む (相手の側が預かり、今の番が終わると読まれる)。(終わりの値, 出力の文)。積めれば 0。
+    アダプターがこの担当へこの送り方を持たなければ (None, 理由)。呼ぶ側はほかの送り方を使う"""
+    fn = _fn('queue_turn')
+    return fn(cfg, sid, body) if fn else (None, '実行環境のアダプターに、次の番に積む送り方が無い')
 
 
 def send_command_when_idle(cfg, sid, command, wait_s, log_file):

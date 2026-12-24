@@ -49,7 +49,7 @@ class ServerOpensInBrowser(Base):
         h = server.Handler.__new__(server.Handler)
         self.sent = {}
         h._json = lambda code, body: self.sent.update(code=code, body=body)
-        h._open_browser_view = lambda wt, path: self.sent.update(code=200, view=path, wt=wt)
+        h._open_browser_view = lambda wt, path, login_from=None: self.sent.update(code=200, view=path, wt=wt)
         self.items = items
         return server, h
 

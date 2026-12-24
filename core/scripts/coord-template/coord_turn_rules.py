@@ -863,6 +863,7 @@ def written_text_reason(final_text, checked):
     checked[key] = checked.get(key, 0) + 1
     if checked[key] > BLOCK_LIMIT:
         return None
+    coord_common.noted(errors, 'block')
     return errors[0] + '。本人への本文を書き直してからターンを終える'
 
 
