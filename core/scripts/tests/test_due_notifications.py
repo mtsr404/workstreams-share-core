@@ -74,7 +74,7 @@ class StewardTakesTheReviewNotices(unittest.TestCase):
     CONFIG = {'ledger_steward': 'keeper-a', 'children': {'keeper-a': 's1'}}
 
     def test_only_the_review_notices_go_to_the_steward(self):
-        for subject in ('LEDGER-NEGLECT 新しく', 'OWNER-ASK-DUE まだ', 'COORD-LEDGER-DUE 1 件', 'MOVER-DUE 無し', 'WAIT-LOOK w1'):
+        for subject in ('LEDGER-NEGLECT 新しく', 'LEDGER-POSTPONED 見直し', 'OWNER-ASK-DUE まだ', 'COORD-LEDGER-DUE 1 件', 'MOVER-DUE 無し', 'WAIT-LOOK w1'):
             self.assertEqual(sync_live.steward_receiver(subject, self.CONFIG), 'keeper-a', subject)
             self.assertIsNone(sync_live.steward_receiver(subject, {'ledger_steward': 'keeper-a', 'children': {}}), subject)
         for subject in ('WAIT-ARRIVED w1', 'WAIT-EXPIRED w1', 'CHILD-GONE x', 'ANSWER-PENDING-DUE'):
@@ -265,7 +265,7 @@ class WatchSteps(unittest.TestCase):
 
     def test_core_round_order(self):
         names = [n for n, _ in sync_live.watch_steps({})]
-        self.assertEqual(names, ['notify_due', 'watch_comments', 'watch_neglect', 'notify_unowned_prs', 'watch_folded', 'watch_item_tasks', 'audit_watch'])
+        self.assertEqual(names, ['notify_due', 'watch_comments', 'watch_neglect', 'watch_postponed', 'notify_unowned_prs', 'watch_folded', 'watch_item_tasks', 'audit_watch'])
 
 
 if __name__ == '__main__':

@@ -780,6 +780,53 @@ describe("放置の検出 (中央が数える)", () => {
     );
   });
 
+  test("人を待つタスクは、相手の名前・待つ物・次に見る時刻がそろい、時刻が先の間だけ放置に数えない", () => {
+    const person = (extra: Record<string, unknown>, name = "棚の担当") =>
+      row("p", {
+        mover: { kind: "person", name },
+        needs: "棚の寸法の返事",
+        revisit_at: "2015-04-04 09:00",
+        ...extra,
+      });
+    // 延ばした回数・動いていない日数・待っているほかの件に関係なく、そろっていれば数えない
+    const reasons = (data: unknown, sets = 5) =>
+      neglected(
+        [{ section: "found", data }],
+        new Set(),
+        new Set(),
+        NOW,
+        new Map([["p", { movedAt: "2015-03-01 09:00", revisitSets: sets }]]),
+        [],
+        60,
+        { waiting: new Map() },
+      ).map((one) => one.reason);
+    assert.deepEqual(reasons(person({})), []);
+    const wait = { state: "waiting", what: "寸法の返事" };
+    assert.deepEqual(reasons(person({ needs: "", waits: [wait] })), []);
+    assert.deepEqual(reasons(person({ needs: "棚の担当さんの進み", waits: [wait] })), []);
+    // どれか 1 つでも欠ければ、1 回目の設定でも数える
+    const missing = (parts: string) => [`人を待っているが、${parts}が書かれていない`];
+    for (const needs of [
+      undefined,
+      " ",
+      "棚の担当さんの進み。作業は無い",
+      "担当の人の進み (続報)",
+    ]) {
+      assert.deepEqual(reasons(person({ needs }), 1), missing("何を待つか"));
+    }
+    assert.deepEqual(
+      reasons(person({ needs: "", waits: [{ ...wait, state: "arrived" }] })),
+      missing("何を待つか"),
+    );
+    assert.deepEqual(reasons(person({}, "全員"), 1), missing("待つ相手の名前"));
+    assert.deepEqual(reasons(person({}, ""), 1), missing("待つ相手の名前"));
+    assert.equal(reasons(person({ revisit_at: null })).length, 1);
+    // 時刻を過ぎて見ていなければ、また数える
+    assert.equal(reasons(person({ revisit_at: "2015-04-01 11:59" })).length, 1);
+    // 人を待つのでないタスクの数え方は変えない
+    assert.equal(reasons(person({ mover: { kind: "event", name: "棚の入荷" } })).length, 1);
+  });
+
   test("動きの跡の無いタスクは、文から分かる動きの時刻で数える", () => {
     const rows = rowsOf({
       found: [

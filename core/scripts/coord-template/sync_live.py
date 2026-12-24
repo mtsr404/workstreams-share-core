@@ -801,6 +801,7 @@ from sync_watches import (  # noqa: E402,F401
     watch_folded,
     watch_item_tasks,
     watch_neglect,
+    watch_postponed,
     neglect_titles,
     neglect_plain_title,
     write_state,
@@ -905,11 +906,20 @@ def watch_neglect_safe(live_children):
         print('neglect error', e, flush=True)
 
 
+def watch_postponed_safe():
+    """見直しを延ばし続けているタスクを通知する (中央に届かなくてもほかの監視は止めない)"""
+    try:
+        watch_postponed()
+    except Exception as e:  # noqa: BLE001
+        print('postponed error', e, flush=True)
+
+
 def watch_steps(live_children):
     """監視の 1 周の、通知を作る手順 [(名前, 引数なしの関数)]。名前はレイヤーの手順の置く所 (登録の関数の after) に使う"""
     return [('notify_due', lambda: notify_due(live_children)),
             ('watch_comments', lambda: watch_comments(live_children)),
             ('watch_neglect', lambda: watch_neglect_safe(live_children)),
+            ('watch_postponed', watch_postponed_safe),
             ('notify_unowned_prs', notify_unowned_prs),
             ('watch_folded', watch_folded),
             ('watch_item_tasks', watch_item_tasks),

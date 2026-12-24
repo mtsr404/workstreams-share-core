@@ -1177,7 +1177,7 @@ def undelivered_notice(notice, child):
 
 
 # 作業の記録と本人の要求の見直しの通知。窓口でなく作業の記録の担当 (config の ledger_steward) が受け、本人の判断が要る物だけを窓口へ送る
-STEWARD_SUBJECTS = ('LEDGER-NEGLECT', 'OWNER-ASK-DUE', 'COORD-LEDGER-DUE', 'MOVER-DUE', 'WAIT-LOOK',
+STEWARD_SUBJECTS = ('LEDGER-NEGLECT', 'LEDGER-POSTPONED', 'OWNER-ASK-DUE', 'COORD-LEDGER-DUE', 'MOVER-DUE', 'WAIT-LOOK',
                     'REQUEST-GAPS', 'REQUEST-STALLED', 'REQUEST-UNSORTED', 'ROWS-PR-MERGED', 'STALLED-ROWS')
 
 

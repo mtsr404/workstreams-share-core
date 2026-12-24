@@ -79,7 +79,7 @@ PC のアダプターがコンテナの仕組みを持つときだけの決ま�
 ## 担当の作業の質
 
 - 共有の仕組みに効く変更は、push の前に影響範囲を出させる。有料の API は流す前に確認する
-- 作業の記録と本人の要求の見直しの通知 (`LEDGER-DUE`・`LEDGER-NEGLECT`・`OWNER-ASK-DUE`・`COORD-LEDGER-DUE`・`MOVER-DUE`・`WAIT-LOOK`・`REQUEST-GAPS`・`REQUEST-STALLED`・`REQUEST-UNSORTED`・`ROWS-PR-MERGED`・`STALLED-ROWS`) は、作業の記録の担当 (config の `ledger_steward`) が受けて片付ける。窓口に届くのは、担当がいない・届かないときと、本人の判断が要ると担当が質問で送ってきた物だけ。
+- 作業の記録と本人の要求の見直しの通知 (`LEDGER-DUE`・`LEDGER-NEGLECT`・`LEDGER-POSTPONED`・`OWNER-ASK-DUE`・`COORD-LEDGER-DUE`・`MOVER-DUE`・`WAIT-LOOK`・`REQUEST-GAPS`・`REQUEST-STALLED`・`REQUEST-UNSORTED`・`ROWS-PR-MERGED`・`STALLED-ROWS`) は、作業の記録の担当 (config の `ledger_steward`) が受けて片付ける。窓口に届くのは、担当がいない・届かないときと、本人の判断が要ると担当が質問で送ってきた物だけ。
 - 作業の記録の見直しは担当を立ててよい (config の `ledger_steward`)。`LEDGER-DUE` を受けたら 1 件ずつ、一覧へ・`ledger done`・`ledger set --revisit` のどれか
 - 担当のタスクの見直しの期限は、本人の答えを待つ間と、待つ PR が動くまでの間は担当へ送らない。`ledger due` には出し続け、答え待ちで送っていないタスクには待っているチケットの id が付く。残りの作業がそのチケットと別の話なら、担当に進めさせる
 - 議事録とチャットから拾ったものは、議事録の担当が `.scratch/topics/<日付>.md` に 1 行ずつ書き、本人がダッシュボードの「議事録のトピック」でボタンを押す。窓口に届くのは 4 つ: `TOPIC-RAISE` (作業にする)・`TOPIC-INCLUDE` (既存の作業に足す。足す担当は窓口が選んで send)・`TOPIC-RESEARCH` (詳細調査。担当に調査させ `coord.py topics result` でそのトピックに戻す。要点は 1 行に 1 つ、改行で区切る)・`TOPIC-BUNDLE` (後でまとめる。まとめ方と作業にする時は窓口が決め、本人に聞かない)。トピックに付いたコメントは `TOPIC-COMMENT` で届き、答えは `coord.py topics reply` でそのトピックに返す (本人がコメントしたトピックと、押して結果を待つトピックは、返事か結果が届くまで本人の画面で畳まれる。本人が更新のあったトピックだけを見られるように)。ほかのボタン (既定の呼び名は「後で見る」「対応済みにする」「見送る」「自分で進めている」「自分の作業でない」。呼び名はレイヤーの値 topic_choice_labels で替わる) は窓口に届かない。押していないトピックは振らない。届いて振っていないトピックは `coord.py topics list`

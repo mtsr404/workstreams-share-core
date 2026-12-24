@@ -461,8 +461,61 @@ def neglect_body(rows):
     if len(rows) > NEGLECT_NOTIFY_ROWS:
         lines.append(f'ほか {len(rows) - NEGLECT_NOTIFY_ROWS} 件')
     return ('\n'.join(lines) + '\nタスクごとに 1 つ手を打つ: 担当へ渡す (ledger hand <タスクの id> --to child:<担当>) / 本人に聞くチケットに結ぶ (--to owner:<チケット>) / '
-            '見直しの時刻を決める (ledger set <タスクの id> --revisit) / 済んだなら ledger done <タスクの id> --verified "<何で確認したか>" / '
+            '見直しの時刻を決める (ledger set <タスクの id> --revisit。人を待つタスクは --needs に何を待つかも書く。「〇〇さんの進み」だけでは書いたことにならない) / 済んだなら ledger done <タスクの id> --verified "<何で確認したか>" / '
             'やめるなら ledger drop <タスクの id> --source "<本人の発言の出典>" / 本人の保留なら on_hold へ')
+
+
+POSTPONED_TIMES = 3  # 人を待つタスクの見直しを、何も変わらないままこの回数延ばしたら、延ばさずに手を決めさせる
+POSTPONED_RESETS = {'mover', 'needs', 'what', 'section', 'pr', 'blocked_by'}  # 変われば延ばした回数を数え直す欄。status は「動き 0 件」と書くだけでも変わるので入れない
+
+
+def postponed_times(events):
+    """タスクの出来事 (ledger_central.history) から、最後に進め方が変わった後に見直しの時刻を延ばした回数。最初の 1 回は設定なので数えない"""
+    sets = 0
+    for e in events:
+        words = set(str(e.get('detail') or '').split()) if e.get('kind') == 'changed' else set()
+        if e.get('kind') != 'changed' or words & POSTPONED_RESETS:
+            sets = 0
+        if 'revisit_at' in words or e.get('kind') == 'added':  # 足すときは見直しの時刻も決めている
+            sets += 1
+    return max(sets - 1, 0)
+
+
+def watch_postponed(state=None, notify=None, history=None):
+    """人を待つタスクのうち、見直しを POSTPONED_TIMES 回以上延ばして何も変わっていないものを、作業の記録の担当に通知し、手を 1 つ決めさせる。
+    放置の件数 (ledger_neglect) には足さない。同じタスクは、さらに POSTPONED_TIMES 回延ばすまで重ねない。
+    出来事を読むのは、見直しの時刻が前の回から変わったタスクだけ"""
+    state = _sync_live.read_json(_sync_live.STATE, {}) if state is None else state
+    dash = os.path.dirname(os.path.abspath(_sync_live.STATE))
+    path = os.path.join(dash, 'postponed.json')
+    before, now, due = _sync_live.read_json(path, {}) or {}, {}, []
+    for section, rows in (state.get('ledger') or {}).items():
+        for r in rows if section != 'on_hold' and isinstance(rows, list) else []:
+            if not isinstance(r, dict) or (r.get('mover') or {}).get('kind') != 'person':
+                continue
+            rid, seen = str(r.get('id')), before.get(str(r.get('id'))) or {}
+            mark = [r.get('revisit_at'), r.get('needs')]
+            times = seen['times'] if seen.get('mark') == mark else postponed_times((history or ledger_central.history)(dash, rid, 500))
+            told = min(seen.get('told', 0), times)  # 数え直しになったら、通知した回数も戻す
+            now[rid] = {'mark': mark, 'times': times, 'told': told}
+            if times >= max(POSTPONED_TIMES, told + POSTPONED_TIMES):
+                due.append((times, rid, r))
+    due.sort(key=lambda d: (-d[0], d[1]))
+    if due and (notify or _sync_live.deliver_to_steward)(f'LEDGER-POSTPONED 見直しを {POSTPONED_TIMES} 回以上延ばして変わっていないタスク {len(due)} 件', postponed_body(due)):
+        for times, rid, _ in due:
+            now[rid]['told'] = times
+    if now != before:
+        _sync_live.write_json_atomic(path, now)
+    return [rid for _, rid, _ in due]
+
+
+def postponed_body(due):
+    return ('\n'.join(f"{rid} {times} 回 / 待つ相手 {(r.get('mover') or {}).get('name') or '名前なし'} / {str(r.get('what') or '')[:50]}" for times, rid, r in due)
+            + '\n見直しの時刻だけを延ばさず、タスクごとに 1 つ決める (放置の件数には入れていない。本人の画面にも出ない):\n'
+            '- 相手に聞く: だれに・何を・いつ聞くかを決めて書く (ledger set <タスクの id> --needs "<聞くことと、答えが来る時>" --revisit <時刻>)\n'
+            '- やめる: ledger drop <タスクの id> --why "<理由>" (本人が頼んだタスクは --source に本人の発言の出典が要る)\n'
+            '- チケットにする: 本人の判断が要る物だけ (ledger hand <タスクの id> --to owner:<チケット>)\n'
+            'status を読んで、待つ物が本当に進んでいたタスクは、次に待つ物を needs に書き直す (回数は数え直しになる)')
 
 
 def ledger_central_summary(now):

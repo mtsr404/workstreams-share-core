@@ -328,9 +328,47 @@ const laterOf = (a: string, b: string): string => (byCodePoint(a, b) < 0 ? b : a
 
 const after = (time: unknown, now: string): boolean => truthy(time) && pyStr(time) > now;
 
+/** 相手の名前にならない言い方。聞きに行く相手が決まらないので、名前が無いのと同じに扱う。 */
+const NOBODY = /^(全員|みんな|皆さん|各自|だれか|誰か|未定|不明)(さん)?$/u;
+/** 待つ物にならない言い方 (「〇〇さんの進み」だけ)。何が起きたら進めるかが分からないので、書いていないのと同じに扱う。 */
+const ONLY_PROGRESS = /の\s*進み(\s*[(（][^)）]*[)）])?$/u;
+
+const namesThing = (text: unknown): boolean => {
+  const first =
+    (typeof text === "string" ? text : "")
+      .trim()
+      .split(/[。\n]/u, 1)[0]
+      ?.trim() ?? "";
+  return first !== "" && !ONLY_PROGRESS.test(first);
+};
+
+/**
+ * 人を待つタスク (進める人が person) で、「待つ相手の名前・何を待つか・次に見る時刻」のうち欠けているもの。人を待つタスクでなければ null。
+ * 何を待つかは needs か、待っている最中の waits の what。次に見る時刻は revisit_at が now より先。
+ */
+export function personWaitGaps(data: unknown, now: string): readonly string[] | null {
+  const mover = moverOf(data);
+  if (mover.kind !== "person") return null;
+  const name = typeof mover.name === "string" ? mover.name.trim() : "";
+  const waits = field(data, "waits");
+  const things = [
+    field(data, "needs"),
+    ...(Array.isArray(waits) ? waits : [])
+      .filter((wait) => isDict(wait) && wait.state === "waiting")
+      .map((wait) => field(wait, "what")),
+  ];
+  return [
+    ...(name === "" || NOBODY.test(name) ? ["待つ相手の名前"] : []),
+    ...(things.some(namesThing) ? [] : ["何を待つか"]),
+    ...(after(field(data, "revisit_at"), now) ? [] : ["次に見る時刻"]),
+  ];
+}
+
 /**
  * 開いたタスクのうち放置されているタスクを、長い順に返す。
  * - on_hold (本人の保留) は放置にしない
+ * - 人を待つタスクは、「待つ相手の名前・何を待つか・次に見る時刻」がそろい、その時刻が先の間は放置にしない (AI の番でない。
+ *   見直しを延ばした回数・動いていない日数・待っているほかの件・閉じた子は見ない)。どれか欠けるか時刻を過ぎれば、見直しの時刻を証拠に数えない
  * - 最後の動きから staleDays 日 (既定 STALE_DAYS) たったタスクは、見直しの時刻・進める人に関係なく放置 (「<staleDays> 日動いていない」)
  * - それ以外は、動いている証拠が何も無ければ放置。動いている証拠: 担当 (child) が生きている / 本人 (owner) のチケットが一覧に出ている /
  *   見直しの時刻 (revisit_at・show_at) が先で、それが最後の動きの後の 1 回目の設定 (2 回目以降の延ばしは証拠にしない) /
@@ -412,7 +450,7 @@ export function neglected(
     moveOf(row.data).movedAt < waitBefore;
   const held = (row: OpenRow): boolean => {
     const mover = moverOf(row.data);
-    const later = comesUp(row);
+    const later = mover.kind !== "person" && comesUp(row); // 人を待つタスクは awaited が先に見る
     const name = typeof mover.name === "string" ? mover.name : undefined;
     return (
       row.section === ON_HOLD ||
@@ -422,6 +460,8 @@ export function neglected(
     );
   };
 
+  const awaited = (row: OpenRow): boolean => personWaitGaps(row.data, now)?.length === 0;
+
   const memo = new Map<string, boolean>();
   // 見直しの時刻が先の 1 回目の設定のまま、待ちが WAIT_DAYS 日を超えたタスク。このタスク自身は放置に出すが (rewakeAfter 付き)、
   // 親と、これを待つタスクにとっては今までどおり動いている証拠に数える (連鎖して rewakeAfter の無い放置を増やさない)
@@ -430,6 +470,10 @@ export function neglected(
     const known = memo.get(id);
     if (known !== undefined) return known;
     const row = byId.get(id) as OpenRow;
+    if (awaited(row)) {
+      memo.set(id, true);
+      return true;
+    }
     memo.set(id, false); // 親子の輪 (取り込んだ記録) で止まらないように、調査している間は放置とみなす
     if (childrenAllClosed(row)) return false;
     const liveChild = (openChildren.get(id) ?? []).some(
@@ -466,6 +510,7 @@ export function neglected(
     const id = pyStr(field(row.data, "id"));
     if (kept(id, new Set()) && !quiet.has(id)) continue;
     const { movedAt, sets } = moveOf(row.data);
+    const gaps = personWaitGaps(row.data, now) ?? [];
     const revisitAt = field(row.data, "revisit_at");
     const showAt = field(row.data, "show_at");
     const passed = [revisitAt, showAt]
@@ -495,6 +540,10 @@ export function neglected(
           .map((time) => pyStr(time))
           .reduce((a, b) => (byCodePoint(a, b) <= 0 ? a : b)); // 早い方の見直しの時刻で起こし直しに戻す
       }
+    } else if (after(revisitAt, now) && gaps.length > 0) {
+      reason = `人を待っているが、${gaps.join("・")}が書かれていない`;
+      next = "窓口が、足りない所を書くか、待つのをやめる";
+      since = movedAt;
     } else if (sets >= 2 && (after(revisitAt, now) || after(showAt, now))) {
       reason = `見直す日を ${sets - 1} 回延ばしただけで、進んでいない`;
       next = moveOrClose(mover);
