@@ -715,7 +715,7 @@ COORD_TASK = 'skill-trials'  # 期限の日に窓口がチケットを出す試�
 
 def page(on=None, live_children=None):
     """試しの一覧のページの内容。試しと残すの 1 件ずつに、足した日から今日までの数・期限までの日数・許容を超えたもの・決める担当を付ける。
-    live_children (今いる担当の名前の集まり) を渡せば、決める担当がもう閉じた試しにフラグを付ける。
+    live_children (今いる担当の名前の集まり) を渡せば、外で測る試し (kind external) のうち、決める担当がもう閉じたものにフラグを付ける。
     期限の近い順 (期限を過ぎて本人の答えを待つものが先)。記録は 1 回だけ読む"""
     on = on or today()
     t, a = trials(), adopted()
@@ -726,7 +726,8 @@ def page(on=None, live_children=None):
         for n, e in group.items():
             start, end = _day(e.get('added')), _day(e.get('until'))
             s = summary(n, start or on, on, kind=e.get('kind'), days=days)
-            task = e.get('task') or COORD_TASK
+            # 担当がチケットを出すのは、外で測る試しだけ (due)。ほかは監視が下書きを作り、窓口が出す
+            task = e.get('task') or COORD_TASK if e.get('kind') == 'external' else COORD_TASK
             out.append({'name': n, 'status': status, 'label': e.get('label') or n, 'kind': e.get('kind'),
                         'decider': '窓口' if task == COORD_TASK else task,
                         'decider_closed': task != COORD_TASK and live_children is not None and task not in live_children,

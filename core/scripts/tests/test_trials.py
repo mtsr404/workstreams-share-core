@@ -175,10 +175,16 @@ class Trials(unittest.TestCase):
         self.assertEqual((rows['trial_errors']['decider'], rows['trial_errors']['decider_closed']), ('窓口', False))  # 窓口が出す試しは閉じない
 
     def test_page_marks_trials_whose_decider_was_closed(self):
-        t, _, _ = self.layers(trials={'trial_errors': entry(task='gone-child')}, baseline=())
+        t, _, _ = self.layers(trials={'trial_errors': entry(kind='external', task='gone-child')}, baseline=())
         self.assertTrue(t.page(live_children={'other'})['trials'][0]['decider_closed'])
         self.assertFalse(t.page(live_children={'gone-child'})['trials'][0]['decider_closed'])
         self.assertFalse(t.page()['trials'][0]['decider_closed'])  # 担当の一覧を渡さなければ印を付けない
+
+    def test_page_says_the_coordinator_decides_what_the_watcher_drafts(self):
+        for kind in ('check', 'hook', 'llm', 'watch'):  # 期限の下書きは監視が作るので、足した担当が閉じてもチケットは出る
+            t, _, _ = self.layers(trials={'trial_errors': entry(kind=kind, task='gone-child')}, baseline=())
+            row = t.page(live_children={'other'})['trials'][0]
+            self.assertEqual((kind, row['decider'], row['decider_closed']), (kind, '窓口', False))
 
     def test_page_does_not_count_runs_before_the_trial_was_added(self):
         today = datetime.date.today()
