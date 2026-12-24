@@ -2011,6 +2011,7 @@ def main():
     x.add_argument('--approval', action='append', choices=coord_checkpoints.approvals(), help=f'本人に何を承認してもらうか (承認の答えは自動で{layers.child_word()}へ渡さない)')
     x.add_argument('--evidence', action='append', help='確認した物 (パス・URL・PR・commit)')
     x.add_argument('--priority', help=f"優先の種類: {' / '.join(priority_order())}。チケットの分類で、並びには使わない")
+    x.add_argument('--new-task', help='結ぶ開いたタスクが無いとき: やること 1 行。一覧に出すときにタスクを作って結ぶ')
     x.add_argument('--from-child', help=f'{layers.child_word()}が coord-checkpoint list --kind … で作ったチケットのファイル。引数で書いた欄が勝つ')
     x.add_argument('--request', help='元の本人の要求 (r-…)'); x.add_argument('--no-request', help='本人の言葉が元でない理由'); ignored(x, '--base'); x.set_defaults(fn=todo_add)
     x = todo.add_parser('publish'); x.add_argument('id'); x.add_argument('--at', type=int)

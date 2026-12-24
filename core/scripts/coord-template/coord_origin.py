@@ -32,6 +32,7 @@ def meet_re():
 
 
 ITEM_KINDS = ('todo', 'todo_waiting')
+FROM_ITEM = '一覧のチケット '  # チケットを出すときに自動で作ったタスク (coord_todo_cmd.resolve_item_task) の from の頭
 
 
 def md(at):
@@ -157,6 +158,8 @@ class Records:
 
     def weak_row(self, lr):
         fr = lr.get('from') or ''
+        if fr.startswith(FROM_ITEM):
+            return None  # チケットを出すときに自動で作ったタスク。出所の手がかりにならない
         m = re.search(r'本人 (\d+/\d+)', fr)
         if m:
             self.src = self.row_src(lr, m[1])

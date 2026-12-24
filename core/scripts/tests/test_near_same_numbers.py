@@ -39,7 +39,8 @@ class PublishKeepsTheOtherNumber(ItemCommands, unittest.TestCase):
     def test_item_for_another_number_does_not_close_the_first(self):
         self.assertEqual(self.add(id='shelf-a', title='PR #101 を棚に並べるか', decide='PR #101 を棚に並べるか')[0], 0)
         self.assertEqual(self.publish('shelf-a')[0], 0)
-        self.assertEqual(self.add(id='shelf-b', title='PR #102 を棚に並べるか', decide='PR #102 を棚に並べるか')[0], 0)
+        code, out = self.add(id='shelf-b', title='PR #102 を棚に並べるか', decide='PR #102 を棚に並べるか', new_task='102 を棚に並べる')
+        self.assertEqual(code, 0, out)
         code, out = self.publish('shelf-b')
         self.assertEqual(code, 0, out)
         self.assertEqual(sorted(t['id'] for t in self.read()['todo']), ['shelf-a', 'shelf-b'])

@@ -265,7 +265,7 @@ class WatchSteps(unittest.TestCase):
 
     def test_core_round_order(self):
         names = [n for n, _ in sync_live.watch_steps({})]
-        self.assertEqual(names, ['notify_due', 'watch_comments', 'watch_neglect', 'notify_unowned_prs', 'watch_folded', 'audit_watch'])
+        self.assertEqual(names, ['notify_due', 'watch_comments', 'watch_neglect', 'notify_unowned_prs', 'watch_folded', 'watch_item_tasks', 'audit_watch'])
 
 
 if __name__ == '__main__':

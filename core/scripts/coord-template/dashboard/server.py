@@ -50,6 +50,8 @@ def state_view(state, answers, requests=None, quiet=None):
     for t in view['todo']:
         if isinstance(t, dict):
             t['task_id'] = coord_common.item_task(t, names)
+    # 左上にタスクの id が出ない・id が作業の記録に無いチケット。0 枚のはずで、あれば監視が窓口へ通知する (sync_watches.watch_item_tasks)
+    view['task_gaps'] = [t.get('id') for t, _ in coord_common.items_without_task(state, names)]
     # 本人のコメントで待ちへ移ったチケットも軽い形で渡す (渡さないと本人の側で一覧から消え、送信先が見えない)
     view[coord_common.TODO_WAITING] = [{f: t.get(f) for f in coord_common.WAITING_LIGHT_KEYS} for t in state.get(coord_common.TODO_WAITING) or [] if isinstance(t, dict)]
     # 保留にしたチケット (件数は少ない)。画面を別の端末へ送る側が、図と開く先を /api/state のチケットから集める

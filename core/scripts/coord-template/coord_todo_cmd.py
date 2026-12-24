@@ -7,6 +7,7 @@ import contextlib, copy, io, json, os, re, sys, time
 import coord_common
 import coord_findings
 import coord_item_checks
+import coord_origin
 import coord_trials
 import layers
 import machine
@@ -197,29 +198,62 @@ def child_item_fields(path):
 child_open_tasks = coord_common.child_open_task_ids
 
 
-def resolve_item_task(item, state, names=None):
-    """チケットの task を作業の記録のタスクの id にする。担当の名前が入っていれば、その担当の開いたタスクが 1 つならそれに替える。
-    0 か 2 つ以上なら止める文を返す (本人のフラグ (高中低・下げた) はタスクに付き、カードの左上にタスクの id を出すので、担当の名前では結べない)"""
-    names = set((_coord.load_config() or {}).get('children') or {}) if names is None else names
-    t = str(item.get('task') or '').strip()
-    if not t or t not in names:
+def _pr_of(value):
+    return coord_common.pr_repo_num(str(value).rstrip('/').rsplit('/', 1)[-1]) if value else None
+
+
+def task_candidates(item, state, child):
+    """(そのまま結べるタスク, 候補として見せるタスク)。結べるのは、チケットに書いた本人の作業のタスク (ledger_row) か、同じ PR を待つタスクか、
+    担当 child の開いたタスク。担当のタスクのうち、ほかの PR を入れるだけのものは、別の話でも担当だけで結ばれてしまうので見せるだけにする"""
+    pr, tasks = _pr_of(item.get('pr')), coord_common.open_tasks(state)
+    own = [tasks[i] for i in child_open_tasks(state, child) if i in tasks]
+    same = [r for r in tasks.values() if r['id'] == item.get('ledger_row')] or [r for r in tasks.values() if pr and _pr_of(r.get('pr')) == pr]
+    return same or [r for r in own if not r.get('pr')], same or own
+
+
+def resolve_item_task(item, state, names=None, create=False):
+    """チケットの task を、作業の記録の開いたタスクの id にする。担当の名前か空なら、同じ PR のタスクか担当の開いたタスクが 1 つのときにそれへ替える。
+    決まらない・記録に無い id・済んだ id なら、候補を並べて止める文を返す (本人のフラグはタスクに付き、カードの左上にタスクの id を出すので、結ばれていないと
+    左上が空になる)。担当の下書きをスクリプトが取り込むときも止め、理由を担当へ返す。
+    合うタスクが無ければ new_task (やること 1 行) を書く。create なら (一覧に出すとき) そのタスクを、本人の答えを待つ形で作って結ぶ"""
+    names = set((_coord.load_config() or {}).get('children') or {}) if names is None else set(names)
+    names |= {c.get('key') for k in ('children', 'children_archived') for c in state.get(k) or [] if isinstance(c, dict)}  # 設定から外した担当の名前も、タスクではない
+    t, tasks = str(item.get('task') or '').strip(), coord_common.open_tasks(state)
+    if t in tasks:
+        item.pop('new_task', None)
         return None
-    rows = child_open_tasks(state, t)
-    if len(rows) != 1 and os.environ.get('COORD_ROUTE_SEND'):
-        # 担当の下書きを窓口のスクリプトが取り込むとき (coord_route) は止めない (止めると担当の質問が本人に届かない)。担当の名前のまま足す
-        print(f'task の {t} は担当の名前のまま (開いたタスクが {len(rows)} つ。窓口が todo fill-tasks か todo edit で埋める)')
+    if not tasks and not state.get('ledger_done'):
+        return None  # 作業の記録を使わない窓口
+    named = not t or t in names
+    child = (t if t in names else '') or str(item.get('child') or '')
+    want = str(item.get('new_task') or '').strip()
+    if want:
+        if create:
+            new = f"F-{item['id']}"
+            taken = {*tasks, *(str(r.get('id')) for r in state.get('ledger_done') or [] if isinstance(r, dict))}
+            new = next(x for x in [new, *(f'{new}-{n}' for n in range(2, 99))] if x not in taken)
+            now = time.strftime('%Y-%m-%d %H:%M')
+            state.setdefault('ledger', {}).setdefault('found', []).append({
+                'id': new, 'what': want, 'from': f"{coord_origin.FROM_ITEM}{item['id']}", 'needs': f"本人の答え (チケット {item['id']})", 'status': f'{now} チケットを出すときに作った',
+                'added_at': now, 'revisit_at': _coord.next_morning(), 'mover': {'kind': 'owner', 'name': item['id'], 'at': now}})
+            item['task'] = new
+            item.pop('new_task')
+            if child:
+                item.setdefault('child', child)
+            print(f'タスク {new} を作って結んだ')
         return None
-    if len(rows) == 1:
-        item['task'] = rows[0]
-        item.setdefault('child', t)
-        print(f'task の {t} は担当の名前なので、その担当の開いたタスク {rows[0]} に替えた')
+    sure, rows = task_candidates(item, state, child)
+    if named and len(sure) == 1:
+        item['task'] = sure[0]['id']
+        if child:
+            item.setdefault('child', child)
+        print(f"チケットを、開いたタスク {sure[0]['id']} ({str(sure[0].get('what') or '')[:40]}) に結んだ")
         return None
-    if not rows:
-        # 選ぶタスクが無い (作業の記録を使わない窓口・タスクを作る前)。止めずに担当の名前のまま足す (カードにタスクの番号は出ない)
-        print(f'注意: task の {t} は担当の名前で、その担当の開いたタスクが無い。カードにタスクの番号が出ず、本人のフラグはこのチケットだけに付く '
-              f'(ledger add でタスクを作り --to child:{t} で持たせれば、todo fill-tasks で埋まる)')
-        return None
-    return f"--task の {t} は担当の名前。チケットが結ぶタスクの id を --task に書く (その担当の開いたタスク: {' '.join(rows)})"
+    done = any(str(r.get('id')) == t for r in state.get('ledger_done') or [] if isinstance(r, dict))
+    why = 'タスクが書かれていない' if not t else f'task の {t} は担当の名前' if t in names else f'task の {t} は{"済んだタスク" if done else "作業の記録に無い"}'
+    listed = ''.join(f"\n    {r['id']}: {str(r.get('what') or '')[:60]}" for r in rows[:12]) + (f'\n    ほか {len(rows) - 12} 件' if len(rows) > 12 else '')
+    return (f'{why}。チケットが結ぶ、開いたタスクの id を task に書く (窓口なら --task)。' + (f'候補:{listed}\n  ' if rows else f'{child or "担当"} の開いたタスクは無い。')
+            + '近いだけの別の話には結ばない。合う物が無ければ、代わりに new_task (窓口なら --new-task) にやることを 1 行で書くと、一覧に出すときにタスクも作る')
 
 
 def todo_fill_tasks(a):
@@ -233,7 +267,7 @@ def todo_fill_tasks(a):
                 if not isinstance(t, dict):
                     continue
                 before = t.get('task')
-                if coord_common.item_task(t, names):
+                if coord_common.item_task(t, names) in coord_common.open_tasks(s):
                     continue
                 if not str(before or '').strip():
                     none.append(t['id'])
@@ -275,7 +309,7 @@ def todo_add(a):
                 _coord.die(f'{a.from_child} は {taken} として取り込み済み (閉じたいなら todo close {taken})')
         g = lambda k: getattr(a, k, None)  # noqa: E731  引数で書いた欄だけを、担当のファイルの欄より優先する
         given = {k: g(k) for k in ('kind', 'task', 'title', 'decide', 'why_owner', 'checked', 'why', 'how', 'work_stage', 'owner_basis', 'answers',
-                                   'ledger_row', 'reply_to', 'priority', 'due', 'important', 'pr', 'purpose', 'multi', 'thread')}
+                                   'ledger_row', 'reply_to', 'priority', 'due', 'important', 'pr', 'purpose', 'multi', 'thread', 'new_task')}
         approval = list(dict.fromkeys(g('approval') or []))
         given.update(options=[split_pair(o, ('label', 'description', 'video')) for o in g('option') or []],
                      criteria=[split_pair(x, ('label', 'detail')) for x in g('criterion') or []], exclude=bool(g('exclude')), steps=[split_pair(x, ('title', 'detail')) for x in g('step') or []],
@@ -416,6 +450,9 @@ def todo_publish(a):
         i = next((k for k, t in enumerate(drafts) if t['id'] == a.id), None)
         if i is None:
             _coord.die(f'下書きに {a.id} がない')
+        task_error = resolve_item_task(drafts[i], s)  # 下書きに置いた後にタスクが閉じることがある
+        if task_error:
+            _coord.die('一覧に出さなかった:\n  ' + task_error)
         # 下書きは todo edit で直せるので、出すときにもう一度確認する
         errors = (_coord.item_errors(drafts[i]) + coord_common.same_checked_errors(s.get('todo', []) + drafts, drafts[i])
                   + coord_common.off_area_stage_errors(drafts[i], _coord.open_off_area_rows())
@@ -486,6 +523,7 @@ def todo_publish(a):
         if unanswered:
             _coord.die('一覧に出さなかった:\n  ' + '\n  '.join(unanswered) + f'\n  このチケットの reply に答えを書いて出し直す (窓口なら todo edit {a.id} --field reply)')
         t = drafts.pop(i)
+        resolve_item_task(t, s, create=True)
         coord_common.mark_outgoing_shown(t)  # 人に送る文: 本人に見せた版の指紋を残す (次の版で前の版の誤りを書かせる)
         t['why'] = why_with_decide(t)
         coord_common.wrap_item_text(t)
@@ -707,9 +745,13 @@ def todo_edit(a):
                     if sender and sender != t['task']:
                         print(f"reply_to の {t['reply_to']} は {sender} の質問なので外した (答えは {t['task']} へ送る)")
                         t.pop('reply_to')
-            elif t.get('child') and t.get('child') == before.get('task'):
+            elif t.get('child') and t.get('child') == before.get('task') and t.get('task') not in coord_common.open_tasks(s):  # 同じ担当の開いたタスクに結び直しただけなら、担当は変えない
                 print(f"child の {t['child']} を外した (task の {t.get('task')} は担当でない)")
                 t.pop('child')
+        if 'task' in fields:
+            task_error = resolve_item_task(t, s, create=True)
+            if task_error:
+                _coord.die('書き換えなかった:\n  ' + task_error)
         if 'checked' in fields:
             coord_common.split_reader_reply(t)  # 書き換えた確認したことの「当たらない」の返しも、本人の画面に出ない欄へ
         if t.get('open') and 'open' in fields:
@@ -810,6 +852,8 @@ def todo_edit(a):
                 # コメントへの返事で戻したチケットに、何を直したかを画面が出せるよう欄の名前を残す
                 # (コメントの後の作り直しで戻ったチケットが、答え済みのチケットがまた出たのと見分けられなかった)
                 t['revised_fields'] = [x for x in fields if before.get(x) != after.get(x)]
+    if 'task' in fields and before.get('task') != t.get('task') and coord_common.move_marks(_coord.read_json(_coord.STATE, {}), t, before.get('task')):
+        print(f"本人が付けたフラグ (下げた・高低) を {before.get('task')} から {t.get('task')} へ移した")
     for x in fields:
         print(f'{a.id}.{x}\n  前: {json.dumps(before.get(x), ensure_ascii=False)[:300]}\n  後: {json.dumps(after.get(x), ensure_ascii=False)[:300]}')
     hit_text = coord_common.progress_hit(t.get('reply')) if hit('reply') else None

@@ -88,6 +88,44 @@ def item_task(item, children=None):
     return t
 
 
+def open_tasks(state):
+    """作業の記録の開いたタスク {id: タスク}"""
+    return {str(r['id']): r for rows in ((state or {}).get('ledger') or {}).values() for r in (rows if isinstance(rows, list) else [])
+            if isinstance(r, dict) and r.get('id')}
+
+
+def items_without_task(state, children=None):
+    """一覧と待ちのチケットのうち、開いたタスクに結ばれていないもの [(チケット, 理由)]。作業の記録を使わない窓口では空。
+    一覧を送る所 (server.state_view) と監視 (sync_watches.watch_item_tasks) が、同じ関数で数える"""
+    tasks, names = open_tasks(state), child_names() if children is None else children
+    if not tasks and not (state or {}).get('ledger_done'):
+        return []
+    done = {str(r.get('id')) for r in (state or {}).get('ledger_done') or [] if isinstance(r, dict)}
+    out = []
+    for t in [t for k in ('todo', TODO_WAITING) for t in (state or {}).get(k) or [] if isinstance(t, dict)]:
+        task = item_task(t, names)
+        if task not in tasks:
+            out.append((t, 'タスクの欄が空か担当の名前' if not task else f'{task} は済んだタスク' if task in done else f'{task} は作業の記録に無い'))
+    return out
+
+
+def move_marks(state, item, before):
+    """チケット item のタスクを before から替えたとき、本人のフラグ (下げた・高低) を新しいタスクへ写す。フラグはタスクに付くので、
+    写さないと、下げたチケットが一覧に戻る。新しいタスクにフラグがあれば、そちらを残す。写したファイルの名前"""
+    names, moved = child_names(), []
+    old, new = mark_key({**item, 'task': before}, names), mark_key(item, names)
+    for path in (LOWERED, PRIORITY) if old != new else ():
+        with file_lock(path):
+            rows = read_json(path, {}) or {}
+            if old in rows and new not in rows:
+                rows[new] = rows[old]
+                if not any(mark_key(t, names) == old for t in _mark_items(state) if t.get('id') != item.get('id')):
+                    rows.pop(old)
+                write_json_atomic(path, rows)
+                moved.append(os.path.basename(path))
+    return moved
+
+
 def child_open_task_ids(state, child):
     """担当 child が進める開いたタスクの id (作業の記録の進める人が child:<担当>)"""
     out = []
@@ -1977,7 +2015,7 @@ def latest_comment(item_id, answers):
 # これ以外の欄は、下書きの物に全部置き換える。置き換える欄の方を並べると、後から足した欄が抜けて古いまま残り、
 # 計画の指紋が古いままだと、本人の承認が前の計画に結び付く
 KEPT_ITEM_FIELDS = frozenset((
-    'id', 'status', 'source', 'from_child', 'draft_fields', 'child', 'task', 'ledger_row', 'thread', 'models',
+    'id', 'status', 'source', 'from_child', 'draft_fields', 'child', 'task', 'new_task', 'ledger_row', 'thread', 'models',
     'drafted_at', 'draft_at', 'published_at', 'revised_at', 'revised_fields', 'quoted_comment_at', 'edited_by_coord', 'detail_moved',
     'reply', 'reply_at', 'reply_to', 'answers', 'answered_in', 'history',
     'waiting_since', 'waiting_reason', 'wait_reason', 'held', 'closed_note', 'reissue_of', 'reask_of', 'closes', 'keeps', 'keep_reason', 'keep_off_area'))

@@ -505,6 +505,24 @@ def watch_folded(now_s=None, notify=None, seen_path=None, state=None, answers=No
     return unfolded, [t['id'] for t, _ in due]
 
 
+def watch_item_tasks(state=None, notify=None, children=None):
+    """一覧と待ちに、開いたタスクに結ばれていないチケットがあれば窓口へ通知する (カードの左上が空になる)。受け付けで止めているので 0 枚のはずで、
+    出るのは、出した後にタスクだけが閉じたとき。同じチケットの同じ理由では 1 回だけ"""
+    state = _sync_live.read_json(_sync_live.STATE, {}) if state is None else state
+    path = os.path.join(_sync_live.DASH, 'item-task-gaps.json')
+    now = {t.get('id'): why for t, why in coord_common.items_without_task(state, children)}
+    told = _sync_live.read_json(path, {})
+    new = {k: v for k, v in now.items() if told.get(k) != v}
+    if new and not (notify or _sync_live.notify_coordinator)(
+            f'ITEM-NO-TASK {len(new)} 枚', '開いたタスクに結ばれていないチケットがある (本人の画面で、カードの左上のタスクが空か、記録に無い id になる):\n'
+            + '\n'.join(f'- {k}: {v}' for k, v in new.items())
+            + '\ncoord.py todo edit <チケット> --field task --value <開いたタスクの id> で結ぶ。合うタスクが無ければ coord.py ledger add で作る (近いだけの別の話には結ばない)'):
+        return []
+    if now != told:
+        _sync_live.write_json_atomic(path, now)
+    return sorted(new)
+
+
 UNOWNED_PRS_SEEN = os.path.join(_sync_live.DASH, 'unowned-prs-seen.json')
 
 

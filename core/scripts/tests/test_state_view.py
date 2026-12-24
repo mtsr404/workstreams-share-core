@@ -50,7 +50,7 @@ class StateView(unittest.TestCase):
         view, answers, total, done = server.state_view(sample_state(), sample_answers())
         # todo_waiting は題と待ちの理由に絞って渡す。本人がコメントしたチケットがいまどこにあるかを画面に出すため
         # ledger_health は一覧の頭の帯の途中と誤りの数 (サーバーが数えて足す)
-        self.assertEqual(set(view), {'todo', 'children', 'ledger', 'updated_at', 'todo_waiting', 'ledger_health'})
+        self.assertEqual(set(view), {'todo', 'children', 'ledger', 'updated_at', 'todo_waiting', 'ledger_health', 'task_gaps'})
         self.assertEqual(done, 24)
         self.assertEqual(total, 25)
         self.assertEqual([a['question_id'] for a in answers], ['item-open'])

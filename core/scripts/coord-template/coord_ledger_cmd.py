@@ -493,7 +493,7 @@ def drop_to_owner(s, r, why):
     item_id = f"drop-{r['id']}"
     if not any(t.get('id') == item_id for k in ('todo', 'todo_drafts', TODO_WAITING) for t in s.get(k) or []):
         s.setdefault('todo_drafts', []).append({
-            'id': item_id, 'kind': 'question', 'task': child, 'child': child,
+            'id': item_id, 'kind': 'question', 'task': r['id'], 'child': child,
             'title': f"直しを 1 件外してよいか: {str(r.get('what') or '')[:60]}",
             'decide': f"{r.get('from')} で直すことになった 1 件を外してよいか",
             'why': f"外したい理由 (窓口か担当の読み): {str(why or '')[:300]}",

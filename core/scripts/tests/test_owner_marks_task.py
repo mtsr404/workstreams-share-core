@@ -77,23 +77,77 @@ class TaskOfNewItems(unittest.TestCase):
     STATE = {'ledger': {'found': [{'id': 'T-one', 'mover': {'kind': 'child', 'name': 'kid'}},
                                   {'id': 'T-two', 'mover': {'kind': 'child', 'name': 'pair'}}, {'id': 'T-three', 'mover': {'kind': 'child', 'name': 'pair'}}]}}
 
+    KIDS = {'kid', 'pair', 'idle'}
+
+    def resolve(self, item, state=None, **kw):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return tc.resolve_item_task(item, self.STATE if state is None else state, self.KIDS, **kw)
+
     def test_child_name_becomes_its_only_open_task_or_stops(self):
         item = {'id': 'q', 'task': 'kid'}
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertIsNone(tc.resolve_item_task(item, self.STATE, {'kid', 'pair', 'idle'}))
+        self.assertIsNone(self.resolve(item))
         self.assertEqual((item['task'], item['child']), ('T-one', 'kid'))
-        err = tc.resolve_item_task({'id': 'q', 'task': 'pair'}, self.STATE, {'kid', 'pair', 'idle'})
-        self.assertIn('T-two T-three', err)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertIsNone(tc.resolve_item_task({'id': 'q', 'task': 'idle'}, self.STATE, {'kid', 'pair', 'idle'}))  # 選ぶタスクが無ければ止めない
-        self.assertIn('開いたタスクが無い', out.getvalue())
-        self.assertIsNone(tc.resolve_item_task({'id': 'q', 'task': 'T-five'}, self.STATE, {'kid'}))  # タスクの id はそのまま
+        self.assertIsNone(self.resolve({'id': 'q', 'task': 'T-two'}))
+        for task, want in (('pair', 'T-two'), ('idle', 'new_task'), ('', 'new_task'), ('T-five', '作業の記録に無い'), ('T-old', '済んだタスク')):
+            item = {'id': 'q', 'task': task}
+            with mock.patch.dict(os.environ, {'COORD_ROUTE_SEND': '1'}):  # スクリプトが担当の下書きを取り込むときも止める
+                err = self.resolve(item, {**self.STATE, 'ledger_done': [{'id': 'T-old'}]})
+            self.assertIn(want, err or '', task)
+            self.assertEqual(item['task'], task)
+        self.assertIsNone(self.resolve({'id': 'q', 'task': 'idle'}, {}))  # 作業の記録を使わない窓口では止めない
+
+    def test_a_task_that_only_puts_in_another_pr_is_not_picked(self):
+        """担当の開いたタスクが 1 つでも、ほかの PR を入れるだけのタスクは別の話"""
+        rows = [{'id': 'P-11', 'pr': '11', 'mover': {'kind': 'child', 'name': 'kid'}}, {'id': 'P-12', 'pr': '#12', 'mover': {'kind': 'coord'}}]
+        state = {'ledger': {'found': rows}}
+        self.assertIn('P-11', self.resolve({'id': 'q', 'task': 'kid'}, state))  # 候補には見せる
+        for pr in ('12', '#12', 'https://h.example/o/r/pull/12'):
+            item = {'id': 'q', 'task': 'kid', 'pr': pr}
+            self.assertIsNone(self.resolve(item, state))
+            self.assertEqual(item['task'], 'P-12')  # 同じ PR のタスクは、動かす人が違っても結ぶ
+
+    def test_new_task_is_made_only_when_the_item_is_published(self):
+        state = {'ledger': {'found': [{'id': 'F-q', 'mover': {'kind': 'coord'}}]}}
+        item = {'id': 'q', 'task': 'idle', 'new_task': '凡例の色を決める'}
+        self.assertIsNone(self.resolve(item, state))
+        self.assertEqual((item['task'], len(state['ledger']['found'])), ('idle', 1))
+        self.assertIsNone(self.resolve(item, state, create=True))
+        made = state['ledger']['found'][-1]
+        self.assertEqual((item['task'], item['child'], 'new_task' in item), ('F-q-2', 'idle', False))
+        self.assertEqual((made['id'], made['what'], made['mover']['kind'], made['mover']['name']), ('F-q-2', '凡例の色を決める', 'owner', 'q'))
+
+    def test_items_without_an_open_task_are_counted_and_told_once(self):
+        import sync_live
+        state = dict(self.STATE, ledger_done=[{'id': 'T-old'}], todo=[{'id': 'a', 'task': 'T-one'}, {'id': 'b', 'task': 'kid'}, {'id': 'c'}],
+                     todo_waiting=[{'id': 'd', 'task': 'T-old'}, {'id': 'e', 'task': 'T-five'}])
+        self.assertEqual([t['id'] for t, _ in cc.items_without_task(state, self.KIDS)], ['b', 'c', 'd', 'e'])
+        self.assertEqual(cc.items_without_task({'todo': [{'id': 'c'}]}, self.KIDS), [])
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(sync_live, 'DASH', d):
+            told = []
+            watch = lambda ok=True: sync_live.watch_item_tasks(state, lambda s, b: told.append((s, b)) or ok, self.KIDS)  # noqa: E731
+            self.assertEqual(watch(False), [])  # 送れなければ、次の回にもう一度送る
+            self.assertEqual((watch(), watch()), (['b', 'c', 'd', 'e'], []))
+            self.assertEqual([t[0] for t in told], ['ITEM-NO-TASK 4 枚'] * 2)
+            self.assertIn('T-old は済んだタスク', told[0][1])
+
+    def test_marks_follow_the_item_to_its_new_task(self):
+        """タスクを付け替えると、本人が下げたチケットが一覧に戻った"""
+        with tempfile.TemporaryDirectory() as d:
+            low, pri = os.path.join(d, 'low.json'), os.path.join(d, 'pri.json')
+            with open(low, 'w') as f:
+                json.dump({'task:T-typo': {'at': '1'}, 'x': {'at': '2'}}, f)
+            state = {'todo': [{'id': 'a', 'task': 'T-one'}, {'id': 'x', 'task': 'T-two'}]}
+            with mock.patch.object(cc, 'LOWERED', low), mock.patch.object(cc, 'PRIORITY', pri), mock.patch.object(cc, 'child_names', return_value=self.KIDS):
+                self.assertEqual(cc.move_marks(state, state['todo'][0], 'T-typo'), ['low.json'])
+                self.assertEqual(cc.move_marks(state, state['todo'][0], 'T-one'), [])
+                cc.move_marks(state, state['todo'][1], 'pair')  # 担当の名前だったチケットのフラグは、チケットの id で付いている
+            with open(low) as f:
+                self.assertEqual(json.load(f), {'task:T-one': {'at': '1'}, 'task:T-two': {'at': '2'}})
 
     def test_fill_tasks_counts_without_writing(self):
         with tempfile.TemporaryDirectory() as d:
             st = os.path.join(d, 'state.json')
-            state = dict(self.STATE, todo=[{'id': 'a', 'task': 'kid'}, {'id': 'b', 'task': 'pair'}, {'id': 'c', 'task': 'T-nine'}, {'id': 'e'}])
+            state = dict(self.STATE, todo=[{'id': 'a', 'task': 'kid'}, {'id': 'b', 'task': 'pair'}, {'id': 'c', 'task': 'T-two'}, {'id': 'e'}])
             with open(st, 'w') as f:
                 json.dump(state, f)
             out = io.StringIO()

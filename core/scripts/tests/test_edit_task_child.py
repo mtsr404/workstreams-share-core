@@ -69,6 +69,16 @@ class TaskChild(unittest.TestCase):
         self.assertNotIn('child', t)
         self.assertIn('child の child-a を外した (task の person-task は担当でない)', out)
 
+    def test_linking_to_an_open_task_keeps_the_child(self):
+        """担当の名前だった task を開いたタスクに結ぶと、答えの届け先の担当が外れた"""
+        with open(self.state) as f:
+            st = json.load(f)
+        st['ledger'] = {'found': [{'id': 'T-map', 'mover': {'kind': 'coord'}}]}
+        with open(self.state, 'w') as f:
+            json.dump(st, f)
+        t, _ = self.edit('task', 'T-map')
+        self.assertEqual((t['task'], t['child']), ('T-map', 'child-a'))
+
     def test_child_edited_directly_is_kept(self):
         t, _ = self.edit('child', 'child-b')
         self.assertEqual((t['task'], t['child']), ('child-a', 'child-b'))

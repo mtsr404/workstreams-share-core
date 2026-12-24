@@ -476,6 +476,9 @@ class NoRecord(Base):
         got = ctx.context('a', self.state({'id': 'a', 'why': '3/18 sample-app の担当が見つけたから。今出す理由: x'}))
         self.assertEqual(got['origin'], coord_origin.FOUND)
         self.assertEqual(got['missing'], ctx.FOUND_NOTE)
+        # チケットを出すときに自動で作ったタスクは、出所の手がかりに数えない
+        made = {'found': [{'id': 'F-a', 'from': coord_origin.FROM_ITEM + 'a', 'section': 'found'}]}
+        self.assertNotEqual(ctx.context('a', self.state({'id': 'a', 'task': 'F-a', 'why': 'x'}, ledger=made))['origin'], coord_origin.FOUND)
 
     def test_nothing_recorded(self):
         got = ctx.context('a', self.state({'id': 'a'}))

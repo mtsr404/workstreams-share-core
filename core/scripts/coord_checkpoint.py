@@ -66,7 +66,7 @@ def read_file(path):
         raise SystemExit(f'{path} が無い。先に coord-checkpoint list で作る')
 
 
-CORE_FIELDS = ('title', 'decide', 'why', 'why-owner', 'checked', 'how', 'work-stage', 'priority', 'due', 'pr', 'purpose', 'item-file', 'body')
+CORE_FIELDS = ('title', 'decide', 'why', 'why-owner', 'checked', 'how', 'work-stage', 'priority', 'due', 'pr', 'purpose', 'task', 'new-task', 'item-file', 'body')
 
 
 def draft_fields():
@@ -106,7 +106,7 @@ def item_of(a):
             base = base['item']
         if not isinstance(base, dict):
             raise SystemExit(f'{a.item_file} は欄の名前をキーにした JSON のオブジェクトで書く')
-    given = {k: getattr(a, k, None) for k in ('kind', 'title', 'decide', 'why', 'why_owner', 'checked', 'how', 'work_stage', 'priority', 'due', 'pr', 'purpose',
+    given = {k: getattr(a, k, None) for k in ('kind', 'title', 'decide', 'why', 'why_owner', 'checked', 'how', 'work_stage', 'priority', 'due', 'pr', 'purpose', 'task', 'new_task',
                                          *(f for f, _ in draft_fields()))}
     if a.why and a.body and a.why.strip() != a.body.strip():
         # --body は --why の別名。両方渡すと --body が黙って捨てられ、説明の本文が抜けたチケットが本人に出る

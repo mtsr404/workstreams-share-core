@@ -165,11 +165,12 @@ class Loop:
     def test_loop(self):
         self.coord('child', 'add', 'docs', '--title', 'Shelf labels', '--session', 's-docs', '--stage', 'design')
         self.coord('ledger', 'add', '--section', 'unassigned', '--id', 'L-1', '--what', 'Relabel shelf B', '--from', 'notes', '--needs', 'a colour', '--status', 'new', '--to', self.MOVER)
-        self.coord('todo', 'add', '--id', 'q-colour', '--kind', 'question', '--task', 'docs', '--title', 'Colour of the labels', '--decide', 'Which colour',
+        self.coord('todo', 'add', '--id', 'q-colour', '--kind', 'question', '--task', 'docs', '--new-task', 'Pick a label colour', '--title', 'Colour of the labels', '--decide', 'Which colour',
                    '--why', 'Shelf B is hard to find from the door.', '--why-owner', 'It is your taste', '--checked', 'Looked at shelves A to D', '--option', 'Red|Loud', '--option', 'Blue|Calm')
         self.assertIn('q-colour', self.ids('todo_drafts'))
         self.coord('todo', 'publish', 'q-colour')
         self.assertIn('q-colour', self.ids('todo'))
+        self.assertIn('F-q-colour', json.dumps(self.state()['ledger']))  # 一覧に出すときに、結ぶタスクも作る
         # 秘密の値の入ったチケットは、どの組み立てでも一覧に出ない
         self.coord('todo', 'add', '--id', 'q-bad', '--kind', 'question', '--task', 'docs', '--title', 'Bad', '--decide', 'x', '--why', 'gh' + 'p_' + 'A1b2C3d4' * 5,
                    '--why-owner', 'x', '--checked', 'y', '--option', 'a|b', ok=False)

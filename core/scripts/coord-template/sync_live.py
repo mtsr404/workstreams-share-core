@@ -799,6 +799,7 @@ from sync_watches import (  # noqa: E402,F401
     send_to_child,
     watch_comments,
     watch_folded,
+    watch_item_tasks,
     watch_neglect,
     neglect_titles,
     neglect_plain_title,
@@ -911,6 +912,7 @@ def watch_steps(live_children):
             ('watch_neglect', lambda: watch_neglect_safe(live_children)),
             ('notify_unowned_prs', notify_unowned_prs),
             ('watch_folded', watch_folded),
+            ('watch_item_tasks', watch_item_tasks),
             ('audit_watch', audit_watch)]
 
 
