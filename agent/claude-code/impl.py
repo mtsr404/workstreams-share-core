@@ -359,8 +359,9 @@ def _project_dirs(name):
     return list(found.values())
 
 
-def _tail_rows(path, since_iso):
-    """記録の末尾から、timestamp が since_iso (UTC の ISO) 以降の行を読む"""
+def _tail_rows(path, since_iso, only=None, keep=lambda row: row):
+    """記録の末尾から、timestamp が since_iso (UTC の ISO) 以降の行を読む。only (バイト列) があれば、それを含む行だけを解く。
+    残すのは keep(行) だけ (大きな記録を丸ごとメモリに置かない)"""
     rows = []
     with open(path, 'rb') as f:
         f.seek(0, os.SEEK_END)
@@ -374,6 +375,8 @@ def _tail_rows(path, since_iso):
             rest = lines.pop(0) if start > 0 else b''
             older = False
             for line in reversed(lines):
+                if only and only not in line:
+                    continue
                 try:
                     row = json.loads(line)
                 except ValueError:
@@ -382,12 +385,17 @@ def _tail_rows(path, since_iso):
                 if at and at < since_iso:
                     older = True
                     continue
-                rows.append(row)
+                rows.append(keep(row))
             if older:
                 break
             end = start
     rows.reverse()
     return rows
+
+
+def _usage_row(row):
+    message = row.get('message') if isinstance(row.get('message'), dict) else {}
+    return row.get('type'), message.get('id'), row.get('timestamp') or None, message.get('usage') or {}
 
 
 def usage_turns(name, since_s):
@@ -398,18 +406,16 @@ def usage_turns(name, since_s):
             try:
                 if os.path.getmtime(path) < since_s:
                     continue
-                rows = _tail_rows(path, since_iso)
+                rows = _tail_rows(path, since_iso, b'assistant', _usage_row)
             except OSError:
                 continue
             seen = set()
-            for row in rows:
-                message = row.get('message') or {}
-                if row.get('type') != 'assistant' or not message.get('id') or message['id'] in seen:
+            for kind, mid, at, usage in rows:
+                if kind != 'assistant' or not mid or mid in seen:
                     continue
-                seen.add(message['id'])
-                usage = message.get('usage') or {}
+                seen.add(mid)
                 read = usage.get('cache_read_input_tokens') or 0
-                yield {'sub': '/subagents/' in path, 'source': path, 'at': row.get('timestamp') or None, 'read': read,
+                yield {'sub': '/subagents/' in path, 'source': path, 'at': at, 'read': read,
                        'context': read + (usage.get('input_tokens') or 0) + (usage.get('cache_creation_input_tokens') or 0),
                        'output': usage.get('output_tokens') or 0}
 

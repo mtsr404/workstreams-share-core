@@ -207,8 +207,29 @@ def rule_files(name):
 
 
 def pc_state(name):
-    """PC 全体で窓口どうしが共有する小さな記録の保存先 (個人のレイヤーの pc_state_dir)"""
-    return os.path.join(os.path.expanduser(personal().get('pc_state_dir') or '~/.workstreams-state'), name)
+    """PC 全体で窓口どうしが共有する小さな記録の保存先 (個人のレイヤーの pc_state_dir)。
+    テストの中では、本物の家のフォルダの記録に書かないよう、一時のフォルダ (環境変数 COORD_TEST_STATE_DIR) に替える"""
+    root = os.path.expanduser(personal().get('pc_state_dir') or '~/.workstreams-state')
+    return os.path.join(_test_state_dir(root) or root, name)
+
+
+def _test_state_dir(root):
+    """テストの中で root が本物の家のフォルダの下なら、替わりの一時のフォルダ。テストが自分で一時のフォルダを差したときと、テストでなければ None。
+    テストが起動する子プロセスには、環境変数で同じフォルダが渡る"""
+    made = os.environ.get('COORD_TEST_STATE_DIR')
+    if not made and 'unittest' not in sys.modules:
+        return None
+    import pwd
+    home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+    if not (os.path.realpath(root) + os.sep).startswith(home + os.sep):
+        return None
+    if not made:
+        import atexit
+        import shutil
+        import tempfile
+        made = os.environ['COORD_TEST_STATE_DIR'] = tempfile.mkdtemp(prefix='coord-test-state-')
+        atexit.register(shutil.rmtree, made, True)
+    return made
 
 
 def tool_roots():

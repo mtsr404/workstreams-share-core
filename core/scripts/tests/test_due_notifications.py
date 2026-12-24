@@ -250,6 +250,13 @@ class WatchSteps(unittest.TestCase):
         self.assertEqual(got, ['x', 'L-after-x', 'y', 'L-end', 'L-unknown'])
         self.assertEqual(ran, got)
 
+    def test_steps_marked_apart_are_left_to_the_counting_process(self):
+        near, far = (lambda: None), (lambda: self.fail('監視の 1 周で流れた'))
+        near.__name__, far.__name__, far.apart = 'near', 'far', True
+        impl = mock.Mock(WATCH_STEPS=(near, far))
+        self.assertEqual(sync_live.run_watch_steps([], impls=[impl]), ['near'])
+        self.assertEqual(sync_live.layer_steps([None, impl], apart=True), [far])
+
     def test_core_step_failure_stops_the_round(self):
         def broken():
             raise RuntimeError('core broke')
@@ -258,7 +265,7 @@ class WatchSteps(unittest.TestCase):
 
     def test_core_round_order(self):
         names = [n for n, _ in sync_live.watch_steps({})]
-        self.assertEqual(names, ['notify_due', 'watch_comments', 'close_merged_pr_rows', 'watch_neglect', 'notify_unowned_prs', 'watch_folded', 'audit_watch'])
+        self.assertEqual(names, ['notify_due', 'watch_comments', 'watch_neglect', 'notify_unowned_prs', 'watch_folded', 'audit_watch'])
 
 
 if __name__ == '__main__':

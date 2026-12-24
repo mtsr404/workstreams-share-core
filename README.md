@@ -275,7 +275,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 | `REMOTE_MODEL_COUNTS` | 窓口の PC に会話の記録が無い別の機械の担当のチケットについて、使ったモデルを数える関数 ((config, 担当, since, until) → (本体, 下請け) か None)。本体が空でない最初の答えを使う | `coord_models.remote_counts` (一覧のモデルの欄) |
 | `PATROL_FINDINGS` | 定期チェック (`coord.py patrol`) に足す見出しと行。属性 `after` に見出しの頭を置くと、その見出しのすぐ後ろ (コアの見出しを全部並べた後に差し込むので、どのコアの見出しも指せる。無ければ末尾) | `coord.py` |
 | `DUE_NOTICES` | 監視が毎分流す通知。関数は `(state, notified, now_s)` → `(件名, 本文)` か None。属性 `receiver` (受ける担当の窓口の設定のキー。例 `'auditor'`) と `after` (コアの通知の名前。その通知のすぐ後ろに送る) を置ける | `sync_notices.layer_notices`・`place_layer_notices` |
-| `WATCH_STEPS` | 監視の 1 周の手順に足す、引数なしの関数 (通知は自分で `notify_coordinator` へ送る)。属性 `after` にコアの手順の名前 (`notify_due`・`watch_comments`・`close_merged_pr_rows`・`watch_neglect`・`notify_unowned_prs`・`watch_folded`・`audit_watch`) を置くと、そのすぐ後ろで流れる (無ければ 1 周の終わり) | `sync_live.run_watch_steps` |
+| `WATCH_STEPS` | 監視の 1 周の手順に足す、引数なしの関数 (通知は自分で `notify_coordinator` へ送る)。属性 `after` にコアの手順の名前 (`notify_due`・`watch_comments`・`watch_neglect`・`notify_unowned_prs`・`watch_folded`・`audit_watch`) を置くと、そのすぐ後ろで流れる (無ければ 1 周の終わり)。会話や記録を読んで数えるだけの手順は、属性 `apart = True` を付けると別のプロセス (`sync_counts`) で流れ、監視を待たせない | `sync_live.run_watch_steps` |
 | `OWNER_TEXT_FIXES` | 本人に見せる文を直す関数 | `coord_common` |
 | `ROW_KEEPS_WAITING` | タスクを PR が入っても閉じずに待たせる判定 | `coord_common` |
 | `STATS_TILES` | 統計のページに足す欄を作る関数 | `coord_stats.layer_tiles` |

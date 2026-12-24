@@ -15,6 +15,7 @@ import coord_chat
 import coord_compact
 import coord_events
 import coord_common  # noqa: E402
+import sync_counts
 # ANSWERS・LOWERED・inbox_messages は、分けたモジュールとテストが sync_live.<名前> で読む
 from coord_common import (TODO_WAITING, ANSWERS, LOWERED, read_reports, HERE, LIVE as OUT, DASH, STATE, replace_owner_names, coord_resources_cli, load_config, notify_coordinator, read_json, write_json_atomic, file_lock, inbox_messages)
 
@@ -859,6 +860,7 @@ class Latest:
 
 
 WATCH_CLOCK = WatchClock()
+COUNTER = sync_counts.Counter()
 
 
 def dump_stacks():
@@ -905,11 +907,16 @@ def watch_steps(live_children):
     """監視の 1 周の、通知を作る手順 [(名前, 引数なしの関数)]。名前はレイヤーの手順の置く所 (登録の関数の after) に使う"""
     return [('notify_due', lambda: notify_due(live_children)),
             ('watch_comments', lambda: watch_comments(live_children)),
-            ('close_merged_pr_rows', close_merged_pr_rows),
             ('watch_neglect', lambda: watch_neglect_safe(live_children)),
             ('notify_unowned_prs', notify_unowned_prs),
             ('watch_folded', watch_folded),
             ('audit_watch', audit_watch)]
+
+
+def layer_steps(impls=None, apart=False):
+    """レイヤーのアダプターが足す監視の手順 (登録の並び WATCH_STEPS)。属性 apart が真の手順は、監視の 1 周でなく別のプロセス (sync_counts) で流す"""
+    impls = [layers.impl(kind) for kind in layers.KINDS] if impls is None else impls
+    return [fn for impl in impls if impl for fn in (getattr(impl, 'WATCH_STEPS', None) or ()) if (getattr(fn, 'apart', False) is True) == apart]
 
 
 def run_watch_steps(steps, impls=None):
@@ -918,9 +925,7 @@ def run_watch_steps(steps, impls=None):
     その手順のすぐ後ろ (同じ所は種類の順・登録の順)、無い・知らない名前なら 1 周の終わり。
     通知の並び (notify_due の DUE_NOTICES) と違い、通知を作る監視全部の後や間に、自分の間隔で見に行く手順を置ける。
     コアの手順が落ちたらその周の残りは流さない。レイヤーの手順は 1 つが落ちてもほかの監視は止めない。流した手順の名前を返す"""
-    if impls is None:
-        impls = [layers.impl(kind) for kind in layers.KINDS]
-    layered = [fn for impl in impls if impl for fn in (getattr(impl, 'WATCH_STEPS', None) or ())]
+    layered = layer_steps(impls)
     names = {name for name, _ in steps}
     ran = []
 
@@ -974,6 +979,11 @@ if __name__ == '__main__':
                 run_watch_steps(watch_steps(data['children']))
         except Exception as e:
             print('sync error', e, flush=True)
+        WATCH_CLOCK.step('counts')
+        try:  # 数えるだけの重い手順は別のプロセスで流し、終わりを待たない
+            COUNTER.tick(time.time(), notify_coordinator)
+        except Exception as e:  # noqa: BLE001
+            print('counts error', e, flush=True)
         WATCH_CLOCK.step('stats')
         try:
             refresh_stats()

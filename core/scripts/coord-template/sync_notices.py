@@ -24,6 +24,7 @@ import coord_owner_words
 import coord_route
 import coord_common
 import coord_trials
+import sync_counts
 from coord_common import (OWNER_ASK_NOT_STARTED, owner_ask_event, DEFER_REASON, TODO_WAITING, TODO_WAITING_DUE_S, AUDIT_READ, answers_pending, owner_work_due, close_candidates, ledger_due_rows, new_audit_rows, HERE, LIVE as OUT, OWNER_ASKS, file_lock, child_handles, inbox_messages)
 
 import sync_live as _sync_live  # 差し替えられる名前 (テストが patch する) は、ここから引く
@@ -1423,7 +1424,7 @@ def notify_due(live_children=None):
     # コアの監視の並び (名前, 通知, 受ける担当)。名前はレイヤーの通知の置く所 (登録の関数の after) に使う
     core = [('due_notifications', m, receiver(m)) for m in due_notifications(state, notified, now_s, now_str)]
     core += [('owner_work_notification', m, None) for m in owner_work_notification(state, answers, notified, now_s, now_str)]
-    core += [('request_notifications', m, None) for m in request_notifications(notified, now_s)]
+    core += [('request_notifications', m, None) for m in sync_counts.take(_sync_live.DASH)]  # 要求の抜け・PR が入ったタスク。数えるのは別のプロセス
     core += [('wait_notifications', (subject, body), to if to in kids else None) for subject, body, to in wait_notifications(notified, now_s)]
     core += [('memory_notification', memory_notification(_sync_live.read_json(OUT, {}).get('containers'), notified, now_s), None),
              ('waiting_notification', waiting_notification(state, notified, now_s), None)]
@@ -1436,7 +1437,6 @@ def notify_due(live_children=None):
              ('chat_wait_notification', chat_wait_notification(notified, now_s), None),
              ('mover_notification', mover_notification(state, notified, now_s), None),
              ('request_daily_notification', request_daily_notification(notified, now_s), None),
-             ('collect_owner_words', collect_owner_words(notified, now_s), None),
              ('absorb_row_reports', absorb_row_reports(notified, now_s), None),
              ('shadow_routes', shadow_routes(notified, now_s), None),
              ('order_turns', order_turns(), None),
