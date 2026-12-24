@@ -30,6 +30,7 @@ def keys(free=PLENTY, container='ok', notified=None, now=NOW):
 
 
 class DiskAlerts(unittest.TestCase):
+    @mock.patch.object(sync_live.layers, 'value', new=lambda k, d=None: d)  # 目安はレイヤーの値で替わるので、既定で試す
     def test_thresholds(self):
         self.assertEqual(keys(free=30 * GB), [])
         self.assertEqual(keys(free=26 * GB), ['disk_low'])
