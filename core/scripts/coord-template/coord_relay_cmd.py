@@ -261,6 +261,7 @@ EMPTY_SECTION = re.compile(r'^[^\n]*ここから[^\n]*\n(?:[ \t　]*\n)*[-=*#>\s
 def send(a):
     text = a.text if a.text is not None else open(a.file, encoding='utf-8').read()
     # 読むのは 1 回だけ。--file /dev/stdin は 2 回目に空になる。この後は読んだ文を使う
+    text = coord_common.sendable(text)
     a.file, a.text = None, text
     if not text.strip():
         _coord.die('送る本文が空なので送らなかった。--text か、内容のあるファイルを --file に書く (標準入力から渡すなら、本文が届いているかを確認する)')

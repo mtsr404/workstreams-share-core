@@ -10,6 +10,7 @@ import coord_flow
 import coord_busy
 import coord_wake
 import coord_common
+import coord_events
 import coord_route
 import ledger_central
 from coord_common import (AUTO_HEADER, HERE, LIVE as OUT, file_lock, inbox_messages)
@@ -46,8 +47,10 @@ BUSY_INBOX_TIMEOUT_S = 20  # 定期チェックの 1 周を止めない。読め
 OUTBOX_REPLY_AFTER_S = 600
 
 
-def reply_outbox_while_busy(child, now_s=None, inbox=None, reply=None):
-    """作業中の担当の送信キューを、担当が窓口へ送った最新の質問・報告への返事で渡す。渡せたら True"""
+def reply_outbox_while_busy(child, now_s=None, inbox=None, reply=None, between=None):
+    """作業中の担当の送信キューを、担当が窓口へ送った最新の質問・報告への返事で渡す。渡せたら True。
+    質問・報告が無い担当へは、本人の答えと同じ送り方 (今のツールの呼び出しが終わった所で読まれる) で渡す。応答を終えて裏の処理を待つ担当は、
+    実行環境の状態が作業中のまま変わらず、手が空くのを待つと届かない"""
     now_s = time.time() if now_s is None else now_s
     rows = coord_common.peek_outbox(child)
     if not rows or now_s - (coord_common.item_time_s(rows[0], 'at') or now_s) < OUTBOX_REPLY_AFTER_S:
@@ -55,19 +58,21 @@ def reply_outbox_while_busy(child, now_s=None, inbox=None, reply=None):
     config = _sync_live.load_config() or {}
     handle = next((h for h, k in coord_common.child_handles(config).items() if k == child), None)
     messages, _ = (inbox or coord_common.inbox_messages)(config, 300, None, 30)
-    if not handle or not messages:
+    if not handle:
         return False
-    mine = [m for m in messages if coord_common.session_key(m.get('from_handle')) == coord_common.session_key(handle)
+    mine = [m for m in messages or [] if coord_common.session_key(m.get('from_handle')) == coord_common.session_key(handle)
             and m.get('to_handle') == runtime.run_handle(config.get('run_id')) and m.get('type') in ('question', 'status')]
-    if not mine:
-        return False
-    latest = max(mine, key=coord_common.message_time_s)
     me = coord_flow.coordinator_handle(config.get('run_id'))
     rules = coord_common.pending_rules_for(_sync_live.read_json(_sync_live.STATE, {}), child)  # coord.py send を通らないので、ここで添える
     body = coord_common.outbox_body(rows, rules)
-    ok, _ = (reply or runtime.reply)(config, latest['id'], body, me)
+    if mine:
+        ok, _ = (reply or runtime.reply)(config, max(mine, key=coord_common.message_time_s)['id'], body, me)
+    else:
+        code, _ = (between or runtime.send_between_steps)(config, config['children'][child], body, subject='作業中に届いた連絡', sender=me, tmp_dir=_sync_live.DASH)
+        ok = code == 0
     if ok:
         coord_common.drop_outbox(child, rows)  # 送れてから消す (送る途中で止まっても行は残る)
+        coord_events.add('coord_send', child=child, body=body[:500], auto=True, **({'via': 'reply'} if mine else {'between_steps': True}))  # coord.py send を通らないので、届けた記録をここで残す
         if rules:
             with file_lock(_sync_live.STATE):
                 state = _sync_live.read_json(_sync_live.STATE, {})
@@ -84,21 +89,54 @@ def flush_outbox(live=None, send=None):
                                                        capture_output=True, text=True, timeout=180).returncode)
     sent = []
     for child in coord_common.outbox_children():
-        if any((live.get(child) or {}).get(k) for k in ('gone', 'missing_since')):
-            continue  # 一覧に載っていない担当へは送れない (送ると送信キューに同じ文が増える)。載れば次の回に送る。無くなったままなら notify_gone_children が窓口へ通知する
-        if (live.get(child) or {}).get('working'):
-            # 作業を続けたまま窓口へ送り続ける担当は、手が空かず送信キューが出ない (届かないまま、移した仕事を重ねて作ってしまう)。送信キューが 10 分を過ぎたら、担当の最新の送りへの返事 (作業中でも届く) として渡す
-            if reply_outbox_while_busy(child):
+        try:  # 1 人への送りが例外で落ちても、名前の順で後ろの担当へは送る
+            if _flush_child(child, live, send):
                 sent.append(child)
-            continue
-        rows = coord_common.peek_outbox(child)
-        if not rows:
-            continue
-        if send(child, coord_common.outbox_body(rows)) != 0:
-            continue  # 送信キューに残したまま次の回にもう一度送る
-        coord_common.drop_outbox(child, rows)  # 送れてから消す (取り出した後の送りの途中で監視を入れ直すと、行が消える)
-        sent.append(child)
+        except Exception as e:  # noqa: BLE001
+            print(f'outbox error {child}', e, flush=True)
     return sent
+
+
+OUTBOX_STUCK_S = 1800
+_MD_HM = slice(5, 16)  # 'YYYY-MM-DD HH:MM' の月日と時分
+
+
+def notify_stuck_outbox(live=None, now_s=None, notify=None):
+    """送信キューに 30 分を超えて残った連絡を窓口へ通知する。同じ連絡では 1 回だけ。セッションの無い担当は notify_gone_children が通知する"""
+    live = _sync_live.read_json(OUT, {}).get('children', {}) if live is None else live
+    now_s = time.time() if now_s is None else now_s
+    path = os.path.join(_sync_live.DASH, 'outbox-stuck-notified.json')
+    told, keep, stuck = _sync_live.read_json(path, {}), {}, []
+    for child in coord_common.outbox_children():
+        rows = coord_common.peek_outbox(child)
+        state = live.get(child)
+        if not rows or state is None or state.get('gone') or now_s - (coord_common.item_time_s(rows[0], 'at') or now_s) < OUTBOX_STUCK_S:
+            continue
+        keep[child] = rows[0]['at']
+        if told.get(child) != rows[0]['at']:
+            stuck.append(f"- {child}: {len(rows)} 通、古い物は {rows[0]['at'][_MD_HM]} ({'作業中' if state.get('working') else '手が空いている'})")
+    if stuck and not (notify or _sync_live.notify_coordinator)(
+            f'OUTBOX-STUCK {len(stuck)} 人', '担当への連絡が、送信キューに 30 分を超えて残っている (届いていない)。\n' + '\n'.join(stuck)
+            + '\n内容は dashboard/child-outbox/<担当>.jsonl。急ぐ連絡は coord.py send --interrupt "<理由>" で送る。届かない理由は dashboard/sync_live.log の outbox error の行を見る'):
+        return []
+    if keep != told:
+        _sync_live.write_json_atomic(path, keep)
+    return stuck
+
+
+def _flush_child(child, live, send):
+    """担当 1 人の送信キューを流す。渡せたら True"""
+    state = live.get(child) or {}
+    if any(state.get(k) for k in ('gone', 'missing_since')):
+        return False  # 一覧に載っていない担当へは送れない (送ると送信キューに同じ文が増える)。載れば次の回に送る。無くなったままなら notify_gone_children が窓口へ通知する
+    if state.get('working'):
+        # 作業を続けたまま窓口へ送り続ける担当は、手が空かず送信キューが出ない (届かないまま、移した仕事を重ねて作ってしまう)。送信キューが 10 分を過ぎたら、作業中でも届く送り方で渡す
+        return reply_outbox_while_busy(child)
+    rows = coord_common.peek_outbox(child)
+    if not rows or send(child, coord_common.outbox_body(rows)) != 0:
+        return False  # 送れなければ送信キューに残したまま、次の回にもう一度送る
+    coord_common.drop_outbox(child, rows)  # 送れてから消す (取り出した後の送りの途中で監視を入れ直すと、行が消える)
+    return True
 
 
 def record_busy(now_s, inbox=None, unread_reports=None, send=None):

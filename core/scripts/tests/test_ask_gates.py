@@ -239,7 +239,7 @@ class Order(Base):
             g.set_order(pr='12', state='ask')  # 送っている間に、窓口が 12 の承認を取り直すと書いた
             return True
         g.turns_come(send, self.fail, lambda p: False, state, [{'question_id': 'a', 'choices': ['刷る']}], {'child-a'})
-        self.assertEqual(sorted(g.read_json(os.path.join(self.dir, g.TURN_TOLD), {})), ['a', 'start:11', 'turn:11'])
+        self.assertEqual(sorted(g.read_json(os.path.join(self.dir, g.TURN_TOLD), {})), ['a', 'sent:11', 'start:11', 'turn:11'])
 
     def test_pr_whose_last_answer_is_not_an_approval_is_skipped(self):
         rows = [{'pr': '11', 'state': 'wait'}]
@@ -344,9 +344,9 @@ class Order(Base):
             g.set_order(['11', '12'])
             self.assertEqual(self.turn({'ledger': ledger}, []), ['pr:11'])
             g.set_order(['12', '11'])  # 前の通知は忘れるが、入れ始めた時刻は残る
-            self.assertEqual([k for k in g.read_json(path, {}) if '11' in k], ['start:11'])
+            self.assertEqual(sorted(k for k in g.read_json(path, {}) if '11' in k), ['sent:11', 'start:11'])
             for minutes, is_draft, results, held in ((1, True, [], True), (20, False, ['fail', 'pending'], True), (20, False, ['pass'], True), (20, False, [], True),
-                                                     (20, False, ['fail', 'pass'], False), (20, True, [], False), (61, False, ['pending'], False)):
+                                                     (20, False, ['fail', 'pass'], False), (20, True, [], True), (31, True, [], False), (61, False, ['pending'], False)):
                 g.write_json_atomic(path, {'start:11': ago(minutes)})
                 checks[:], draft[0] = results, is_draft
                 self.assertEqual(self.turn({'ledger': ledger}, []), [] if held else ['pr:12'], (minutes, is_draft, results))
@@ -403,6 +403,121 @@ class Order(Base):
     def test_one_pr_still_goes_to_its_own_child_with_a_runner(self):
         self.batch([self.ROW('11'), self.ROW('12', sha='')], runner='child-b')
         self.assertEqual([(s[0], s[1]) for s in self.sent], [('child-a', '順番が来た: #11')])
+
+    def lower(self, *prs):
+        """並べ直して前の通知を忘れる (チケットの一覧はこのテストの物を読ませる)"""
+        g.write_json_atomic(os.path.join(self.dir, 'state.json'), {'questions': [{'id': f'i{p}', 'pr': p, 'approval': 'print'} for p in prs]})
+        with mock.patch.object(g, 'STATE', os.path.join(self.dir, 'state.json')), FakeLayers(project={'layer.json': {'ordered_approvals': ['print']}}):
+            for p in prs:
+                g._forget_turn(p)
+
+    def test_reordering_does_not_repeat_the_same_notice(self):
+        """1 本足すたびに並べ直すと、同じ組と同じ番の通知が 3〜4 回届いた"""
+        rows = [self.ROW('11'), self.ROW('12')]
+        self.batch(rows, runner='child-b')
+        self.assertEqual(len(self.sent), 2)
+        self.lower('11', '12')  # 並べ直すと、番が来た記録は忘れる
+        self.batch(rows, runner='child-b')
+        self.assertEqual(self.sent, [])
+        self.assertIsNone(g.turn_refusal(f"11:{'11' * 20} 12:{'12' * 20}", self.dir, lambda n: False))  # 送らなくても、渡した組は流せる
+        self.lower('11')
+        self.batch([self.ROW('11', sha='ab' * 20), self.ROW('12')], runner='child-b')  # 新しいコミット
+        self.assertEqual([s[1] for s in self.sent], ['まとめて入れる組の順番が来た: #11', 'まとめて入れる組に入った: #11'])
+        self.lower('11')
+        self.batch([self.ROW('11', sha='ab' * 20), self.ROW('12', sha='')], runner='child-b')  # 組から外れて 1 本になった
+        self.assertEqual([(s[0], s[1]) for s in self.sent], [('child-a', '順番が来た: #11')])
+
+    def test_a_child_that_was_refused_is_told_again(self):
+        """番の前だと断られた担当は次の通知を待つので、同じコミットでも送る"""
+        rows = [self.ROW('11', sha=''), self.ROW('12', sha='')]
+        self.batch(rows)
+        self.lower('11')
+        g.write_json_atomic(os.path.join(self.dir, g.ORDER), {'rows': rows[::-1]})
+        self.assertIn('まだ来ていない', g.turn_refusal('11', self.dir, lambda p: False))
+        self.batch(rows)
+        self.assertEqual([s[1] for s in self.sent], ['順番が来た: #11'])
+
+    def test_a_turn_that_comes_back_after_another_pr_is_told_again(self):
+        """通知の後に前へ入った PR が済んだときは、断られていなくても、番が戻ったと送る"""
+        rows = [self.ROW('11', sha=''), self.ROW('12', sha='')]
+        self.batch(rows[:1])
+        self.lower('11')
+        self.batch(rows[::-1])
+        self.assertEqual([s[1] for s in self.sent], ['順番が来た: #12'])
+        self.batch(rows[::-1], merged=['12'])
+        self.assertEqual([s[1] for s in self.sent], ['順番が来た: #11'])
+        self.lower('11')
+        self.batch(rows[:1])
+        self.assertEqual(self.sent, [])
+
+    def aged(self, minutes):
+        """通知の時刻を minutes 分前にする"""
+        path = os.path.join(self.dir, g.TURN_TOLD)
+        at = g.time.strftime('%Y-%m-%d %H:%M:%S', g.time.localtime(g.time.time() - minutes * 60))
+        g.write_json_atomic(path, {k: at if k.startswith('start:') else v for k, v in g.read_json(path, {}).items()})
+
+    def test_a_batch_not_started_yet_is_not_made_again_from_the_next_pr(self):
+        """渡した組が始まる前に次の PR が先頭になり、組を作り直して全員へ送り続けた"""
+        rows = [self.ROW(p, state='go') for p in ('11', '12', '13', '14', '15')]
+        self.batch(rows, runner='child-b')
+        self.assertIn(' '.join(f'{p}:{p * 20}' for p in ('11', '12', '13')) + '\n', self.sent[0][2])
+        self.aged(40)
+        self.assertEqual((self.batch(rows, runner='child-b'), self.sent), ([], []))
+        self.lower('11')
+        self.assertEqual((self.batch(rows, runner='child-b'), self.sent), ([], []))  # 並べ直しても同じ
+        self.batch([self.ROW('16', state='go', sha=''), *rows], runner='child-b')  # 渡した組の前に差し込んだ PR は、先に通知する
+        self.assertEqual([s[1] for s in self.sent], ['順番が来た: #16'])
+        self.aged(40)
+        rows[1]['sha'] = 'ab' * 20  # 組の中のコミットが変わったら、表の先頭から組み直す
+        self.batch(rows, runner='child-b')
+        self.assertEqual([s[1] for s in self.sent], ['まとめて入れる組の順番が来た: #11'])
+        self.assertIn(f"11:{'11' * 20} 12:{'ab' * 20} 13:{'13' * 20}\n", self.sent[0][2])
+        self.batch(rows, merged=['11', '12'], runner='child-b')  # 一部だけ入った
+        self.assertIn(' '.join(f'{p}:{p * 20}' for p in ('13', '14', '15')) + '\n', self.sent[0][2])
+
+    def test_a_batch_left_for_long_lets_the_others_go(self):
+        rows = [self.ROW(p, state='go') for p in ('11', '12', '13', '14', '15')]
+        self.batch(rows, runner='child-b')
+        self.aged(70)
+        self.batch(rows, runner='child-b')
+        self.assertEqual([s[1] for s in self.sent if 'まとめて入れる組の' in s[1]], ['まとめて入れる組の順番が来た: #14'])
+
+    def test_a_go_row_still_waits_for_its_after(self):
+        """表の先頭を待つはずの PR が、go と書いただけで先に通知された"""
+        rows = [self.ROW('11', state='go', sha=''), self.ROW('12', state='go', after='11'), self.ROW('13', state='go', sha='')]
+        self.assertEqual([[r['pr'] for r in g.ahead(p, rows, lambda n: False)] for p in ('11', '12', '13')], [[], ['11'], []])
+        self.assertEqual(g.ahead('12', rows, lambda n: n == '11'), [])
+
+    def test_nothing_is_told_while_the_branch_is_held(self):
+        """締めている間は始められないのに、5 分ごとに先頭が替わって組の全員へ送っていた。外れたら 1 回送る"""
+        rows, held = [self.ROW('11'), self.ROW('12')], ['刷り直しの確認中']
+        self.batch(rows, runner='child-b')
+        with mock.patch.object(g, 'merge_hold', side_effect=lambda pr: held[0]):
+            for _ in range(2):
+                self.assertEqual((self.batch(rows, runner='child-b'), self.sent), ([], []))
+            held[0] = ''
+            self.batch(rows, runner='child-b')
+            self.assertEqual(len(self.sent), 2)  # 締める前に通知した組も、始められるようになったのでもう一度送る
+            self.assertEqual((self.batch(rows, runner='child-b'), self.sent), ([], []))
+
+    def test_hold_is_read_from_the_layer(self):
+        with FakeLayers(project={'impl': "def MERGE_HOLD(pr):\n    return '確認中' if pr == '11' else 1 / 0\n"}):
+            self.assertEqual((g.merge_hold('11'), g.merge_hold('12')), ('確認中', ''))  # 読めなければ締めていないと数える
+        with FakeLayers():
+            self.assertEqual(g.merge_hold('11'), '')
+
+    def test_one_pr_is_put_after_another(self):
+        g.set_order(['11', '12', '13'])
+        g.set_order(pr='13', note='前の一言')
+        prs = lambda: [r['pr'] for r in g.order_rows()]  # noqa: E731
+        g.set_order(pr='#14', insert=('#14', '#11'), note='足した', sha='ab' * 20)
+        self.assertEqual((prs(), self.rows()['14']['note'], self.rows()['14'].get('after')), (['11', '14', '12', '13'], '足した', None))
+        g.set_order(pr='13', insert=('13', '11'))  # 表にある PR は動かし、行の内容は残す
+        self.assertEqual((prs(), self.rows()['13']['note']), (['11', '13', '14', '12'], '前の一言'))
+        for bad in (('15', '99'), ('11', '11')):
+            with self.assertRaises(ValueError):
+                g.set_order(pr=bad[0], insert=bad)
+        self.assertEqual(prs(), ['11', '13', '14', '12'])
 
     def test_a_missing_runner_goes_to_the_coordinator(self):
         """流す担当がいないとき、黙って先頭の PR の担当に流させない"""

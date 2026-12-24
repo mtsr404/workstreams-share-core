@@ -288,7 +288,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 | `PR_READY_CHECKS` | PR を ready にするコマンドの前のチェック ((PR の番号か None, コマンドを流すフォルダ) → 止める理由の文か None)。プロジェクトが ready の前に済ませると決めた手順の抜けを止める。フック coord-pr-ready-guard が呼ぶ | `coord_turn_rules.pr_ready_refusal` |
 | `WORKSPACE_SHAPE_CHECKS` | 担当の worktree の崩れ (製品の流れに固有のもの) を足す関数 ((worktree の行 (`runtime.workspace_rows` の形), ブランチの PR [{number, state, base}], `default_of(path)`) → [崩れの文]) | `coord_wake.shape_problems` |
 
-値 (`layers.impl_value(名前)` で読む。後のレイヤーが勝つ): `MOMENT_NAMES` (承認の時点の名前 → 文)・`WORK_STAGES` (作業の段階のタグ)・`SHARED_BRANCHES` (みんなで使うブランチ)・`BASE_BRANCH` (担当がブランチを切る元のブランチ。担当へ回す前に、済んでいそうなコミットを探すブランチでもある。無ければリポジトリの既定のブランチ)・`PR_WAIT_EXTRA` (タスクが PR を待つ言い方に足す正規表現)・`UNWRAPPED_LINE_HEADS` (本人に見せる文で折らない行の頭の正規表現)。
+値 (`layers.impl_value(名前)` で読む。後のレイヤーが勝つ): `MOMENT_NAMES` (承認の時点の名前 → 文)・`WORK_STAGES` (作業の段階のタグ)・`SHARED_BRANCHES` (みんなで使うブランチ)・`BASE_BRANCH` (担当がブランチを切る元のブランチ。担当へ回す前に、済んでいそうなコミットを探すブランチでもある。無ければリポジトリの既定のブランチ)・`PR_WAIT_EXTRA` (タスクが PR を待つ言い方に足す正規表現)・`UNWRAPPED_LINE_HEADS` (本人に見せる文で折らない行の頭の正規表現)・`MERGE_HOLD` (PR の番号 → 入れる先が今締められている理由の文か空、の関数。理由がある間、監視は PR の順番の通知を送らない)。
 
 アダプターの関数 (`sync_notices` が `layers.impl_value` で読むので、どのレイヤーに置いてもよい。後のレイヤーが勝ち、無ければその通知を出さない): `minutes_documents` (引数なし。議事録の保存先にある会議の議事録 [(日付, 題, 文書の id)]。読まれていない議事録の通知)・`today_calendar` (引数は日。その日の予定の題と時刻。入口の読み直しの通知に添える)。
 

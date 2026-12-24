@@ -107,7 +107,7 @@
 
 ## 担当への連絡
 
-- `coord.py send <担当> (--text … | --file …) [--interrupt "<理由>"]`。既定は待ち (担当が作業中なら手が空いたときに届く)。本人の答え (`--answer`・`--owner-words`・relay・自動で渡す答え) は、作業中の担当には実行環境の `send_between_steps` で送り、今のツールの呼び出しが終わった所で読まれる (送信キューに入れない。できなければふつうの送り)。今すぐ割り込んで届けるのは、安全・本番・今の事故で `--interrupt` を付けたときだけ (担当がしかけていた操作が止まることがある)。本文が空・「ここから」と「ここまで」の間が空・秘密の値があると送らない 担当の質問に答えるときは、質問の id への返信か `--re <質問の id>` で送る。担当の止まる前のフックは、この 2 つだけを質問への返事と数える (一斉連絡・別の件の連絡は数えない)。
+- `coord.py send <担当> (--text … | --file …) [--interrupt "<理由>"]`。既定は待ち (担当が作業中なら手が空いたときに届く)。本人の答え (`--answer`・`--owner-words`・relay・自動で渡す答え) は、作業中の担当には実行環境の `send_between_steps` で送り、今のツールの呼び出しが終わった所で読まれる (送信キューに入れない。できなければふつうの送り)。送信キューの連絡は、手が空けば 1 通にまとめて届き、作業中のまま 10 分たまれば作業中でも届く送り方で渡す。30 分を超えて残ると `OUTBOX-STUCK` が窓口に届く。今すぐ割り込んで届けるのは、安全・本番・今の事故で `--interrupt` を付けたときだけ (担当がしかけていた操作が止まることがある)。本文が空・「ここから」と「ここまで」の間が空・秘密の値があると送らない 担当の質問に答えるときは、質問の id への返信か `--re <質問の id>` で送る。担当の止まる前のフックは、この 2 つだけを質問への返事と数える (一斉連絡・別の件の連絡は数えない)。
 - 担当の question への返事は実行環境の返事の手段 (実行環境の手順の「返事する」)。片付けた質問は `send`/`relay` の `--re <msg id>` か `child-asks done <id>... --note …`
 - 送る文 (実行環境の送る手段と返事の本文・coord.py の文・coord-report・git commit -m・PR の本文) を二重引用符で囲むとき、中のバッククォートはシェルが実行する。単引用符か "$(cat <ファイル>)" で渡す (本文に書いた PR を作る・マージするコマンドが走ることがある。担当の送りのフックの backtick_refusal が止める)
 - 決まりの配布: `broadcast --text|--file [--to <担当>...] [--area <領域>...] [--urgent <理由>]`。次の連絡の先頭に添えて届く。2 時間添えられなければ、作業中の担当には sync_live がまとめて送る (届いた記録が付くまで、同じ担当へは 2 時間あける)。配り終えていない決まりは `broadcast --list`、取り下げは `broadcast --withdraw <id> --why "<理由>"` (もう届いた担当の名前が出る。state を直接書き換えない)
@@ -133,7 +133,7 @@
 
 ## 通知
 
-どれも窓口の inbox に届く。急ぎ (SERVER-DOWN・コンテナが応答しない通知 (件名は PC のアダプターの言葉 container_alert を大文字にした `<container_alert>-DOWN`。既定 CONTAINER-DOWN)・DISK-LOW・CHILD-ASK-CHECK-DOWN) のほかは 30 分に 1 通「まとめ N 件」で届く (全文は `dashboard/coord-digest-log.jsonl`)。本人の答え (ANSWER) は遅れない。
+どれも窓口の inbox に届く。急ぎ (SERVER-DOWN・コンテナが応答しない通知 (件名は PC のアダプターの言葉 container_alert を大文字にした `<container_alert>-DOWN`。既定 CONTAINER-DOWN)・DISK-LOW・CHILD-ASK-CHECK-DOWN・OUTBOX-STUCK) のほかは 30 分に 1 通「まとめ N 件」で届く (全文は `dashboard/coord-digest-log.jsonl`)。本人の答え (ANSWER) は遅れない。
 
 | 件名 | 意味 |
 |---|---|

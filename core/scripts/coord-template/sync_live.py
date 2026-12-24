@@ -641,7 +641,7 @@ COORD_DIGEST_S = 1800
 def urgent_subjects():
     """溜めずにすぐ送る通知の件名の頭。コンテナの通知の名前は PC のアダプターの言葉なので、使う時に読む"""
     return ('LOAD-HIGH', 'SYNC-SLOW', 'COMMENT-STALL', 'PROC-CRASHED', 'PROC-AFTER-REBOOT', 'SERVER-DOWN', f"{container_alert().upper()}-DOWN", 'DISK-LOW',
-            'CHILD-ASK-CHECK-DOWN', 'CHILD-GONE', 'CHAT-QUESTION', 'CHECK ',
+            'CHILD-ASK-CHECK-DOWN', 'CHILD-GONE', 'OUTBOX-STUCK', 'CHAT-QUESTION', 'CHECK ',
             'LEDGER-NEGLECT')  # 放置はまとめを待つと、本人が一覧で先に見つける  # 点検 (CHECK <id>) は時刻が決まっているので、まとめに入れると遅れる
 
 
@@ -792,6 +792,7 @@ from sync_watches import (  # noqa: E402,F401
     audit_watch,
     close_merged_pr_rows,
     flush_outbox,
+    notify_stuck_outbox,
     notify_unowned_prs,
     record_busy,
     reply_outbox_while_busy,
@@ -1008,6 +1009,7 @@ if __name__ == '__main__':
         WATCH_CLOCK.step('outbox')
         try:  # 作業中に預かった窓口の送りを、手が空いた担当へ 1 通にまとめて届ける
             flush_outbox()
+            notify_stuck_outbox()
         except Exception as e:
             print('outbox error', e, flush=True)
         WATCH_CLOCK.step('idle_children')

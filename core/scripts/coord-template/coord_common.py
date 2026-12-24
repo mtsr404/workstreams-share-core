@@ -2330,6 +2330,14 @@ def note_queued(child, live, dash=None):
         write_json_atomic(path, q)
 
 
+_CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+
+
+def sendable(text):
+    """担当へ送る文から、見えない制御文字 (改行とタブを除く) を除く。NUL が 1 つでもあるとコマンドの引数に渡せず、送りが例外で止まる"""
+    return _CONTROL.sub('', text)
+
+
 def hold_for_busy_child(child, text, live, dash=None, force=False):
     """作業中で、もう queued_max() 通積んである担当への送りなら、送信キューに足して True (force は送れなかった文を戻すとき)"""
     if not force and (not (live.get(child) or {}).get('working') or read_json(os.path.join(dash or DASH, 'child-queued.json'), {}).get(child, 0) < queued_max()):
@@ -2386,7 +2394,7 @@ def outbox_body(rows, rules=()):
     """送信キューの文をまとめた 1 通。決まり rules は頭の行の次に入れる (受け取る側は頭の行で、質問への返事と見分ける。coord_wake.OUTBOX_HEAD)"""
     head = f'窓口からです。作業中に届いた連絡 {len(rows)} 件をまとめて送る (古い順。後の文が前の文を言い直していれば後を取る)'
     items = '\n\n'.join(f"--- {i}. ({r.get('at', '')[_HM]})\n{r.get('text', '')}" for i, r in enumerate(rows, 1))
-    return head + '\n\n' + with_pending_rules(rules, items)
+    return sendable(head + '\n\n' + with_pending_rules(rules, items))
 
 
 def reset_queued_for_idle(live, dash=None):
