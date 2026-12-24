@@ -580,11 +580,18 @@ def ledger_due(a):
     import sync_notices
     state = _coord.read_json(_coord.STATE, {})
     rows = ledger_due_rows(state, _coord.NOW())
-    print(f'見直しの時刻が来た作業の記録: {len(rows)} 件')
+    done = [r for _, r in coord_movers.open_rows(state) if coord_movers.status_says_done(r)]  # 見直しの時刻の前でも、済んだと返した物は全部出す
+    rows = [(sec, r) for sec, r in rows if not coord_movers.status_says_done(r)]
+    print(f'見直しの時刻が来た作業の記録: {len(rows)} 件' + (f' (ほかに{layers.child_word()}が済んだと返した {len(done)} 件は下)' if done else ''))
     for sec, r in rows:
         held = sync_notices.child_row_waits_on_open_item(state, r, prs=sync_notices.row_pr_states(state, r))  # 答え待ちで担当へ送らないタスク。残りの作業がチケットと別の話なら、窓口が担当へ進めさせる
         print(f"  [{sec}] {r['id']} ({r.get('status')}): {r.get('what')} / 要るもの: {r.get('needs')}"
               + (f" / {layers.child_word()}へは送っていない: 本人のチケット {held} が開いている (残りの作業が別の話なら{layers.child_word()}に進めさせる)" if held else ''))
+    close, ask = coord_movers.close_candidate_lines([(r, None) for r in done], state, _coord.read_json(_coord.ANSWERS, []) if done else [])
+    for head, lines, how in (('閉じる候補', close, coord_movers.CLOSE_HOW), ('質問への返事を確認する', ask, coord_movers.ASK_HOW)):
+        if lines:
+            print(f'{head}: {len(lines)} 件。{how}')
+            print('\n'.join('  ' + x for x in lines))
     later = coord_decisions.due_later(coord_decisions.read_rows(_coord.DASH), _coord.NOW())
     if later:
         print(f'見直しの時刻が来た「後にする」本人の決定: {len(later)} 件 ({layers.child_word()}へ作る手順を聞くか、本人に時期を聞く)')

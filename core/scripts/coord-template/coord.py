@@ -841,14 +841,17 @@ def night_containers(skip):
 def add_owner_ask(what, source, chat_at=None):
     with StateEdit() as s:
         rows = s.setdefault('ledger', {}).setdefault(OWNER_ASKS, [])
-        row = owner_ask_row(what, source, time.time())
+        joined = coord_common.add_to_open_ask(rows, what, source, time.time())
+        row = joined or owner_ask_row(what, source, time.time())
         if chat_at:
             row['chat_at'] = chat_at
-        row.setdefault('mover', {'kind': 'coord', 'at': NOW()})
-        if any(r['id'] == row['id'] for r in rows):
-            row['id'] += f'-{len(rows)}'
-        rows.append(row)
-    print(f"本人の指摘の追跡に {row['id']} を足した (coord.py asks)")
+        if not joined:
+            row.setdefault('mover', {'kind': 'coord', 'at': NOW()})
+            if any(r['id'] == row['id'] for r in rows):
+                row['id'] += f'-{len(rows)}'
+            rows.append(row)
+    print(f"同じチケットの指摘の追跡 {row['id']} が開いているので、そこへ書き足した (coord.py asks)" if joined else
+          f"本人の指摘の追跡に {row['id']} を足した (coord.py asks)")
 
 
 def asks_edit(a):

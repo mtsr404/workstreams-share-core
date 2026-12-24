@@ -154,6 +154,20 @@ class LedgerDueForChildRows(unittest.TestCase):
             self.assertIn('F-legend', out.getvalue())
             self.assertIn('本人のチケット map-legend が開いている', out.getvalue())
 
+    def test_rows_reported_done_are_listed_apart_as_close_candidates(self):
+        done = child_row('F-legend', '03-02 09:10 kid: F-legend 済み: 凡例を描いた')
+        done['mover'].update(handed_at='2015-03-01 09:00', reported_at='2015-03-02 09:10')
+        state = {'ledger': {'found': [done, child_row('F-shelf', '続ける')]}}
+        out = io.StringIO()
+        with mock.patch.object(coord, 'read_json', side_effect=lambda p, d=None: state if p == coord.STATE else []), mock.patch.object(coord, 'NOW', return_value=NOW), \
+                mock.patch.object(coord_ledger_cmd.coord_decisions, 'read_rows', return_value=[]), contextlib.redirect_stdout(out):
+            coord_ledger_cmd.ledger_due(None)
+        head, _, tail = out.getvalue().partition('閉じる候補: 1 件')
+        self.assertIn('見直しの時刻が来た作業の記録: 1 件', head)
+        self.assertNotIn('凡例を描いた', head)
+        self.assertIn('凡例を描いた', tail)
+        self.assertIn('--verified', tail)
+
     def test_item_tied_to_another_row_or_back_with_the_ai_is_sent(self):
         rows = {'found': [child_row('F-legend', '続ける')]}
         self.assertEqual(self.due({'ledger': rows, 'todo': [dict(item('map-legend'), task='F-other', child='kid')]}), ['CHILD-LEDGER-DUE kid 1 件'])

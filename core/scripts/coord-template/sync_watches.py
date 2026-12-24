@@ -335,6 +335,20 @@ def neglect_titles(dash, rows, run=None, background=True):
 
 
 
+# 中央 (core/central の ledger.ts) が放置の理由に書く文。同じ文であることは test_ledger_tree.py が中央を動かして確認する
+STEPS_ALL_CLOSED = '分けた作業は全部終わったのに、このタスクが閉じていない'
+
+
+def waits_until_time(state, rows, now):
+    """分けた作業が全部閉じたという理由の放置のうち、外の出来事か人を待っていて、見直しの時刻がまだ先のタスクの id。
+    その時刻まで待つのが正しいので、時刻が来るまで通知だけを出さない (画面に出す放置の件数は変えない)"""
+    ledger = {str(r.get('id')): r for part in (state.get('ledger') or {}).values() if isinstance(part, list) for r in part if isinstance(r, dict)}
+    def waits(rid):
+        r = ledger.get(rid) or {}
+        return (r.get('mover') or {}).get('kind') in ('event', 'person') and str(r.get('revisit_at') or '') > now
+    return {str(r.get('id')) for r in rows if r.get('reason') == STEPS_ALL_CLOSED and waits(str(r.get('id')))}
+
+
 def watch_neglect(live_children, now_s=None, notify=None):
     """開いたタスクの放置 (進める人が動いている証拠が何も無いタスク) を毎分、中央に数えさせ、state.json の ledger_neglect に件数といちばん長いタスクを書く。
     担当が生きているか・本人の一覧に何が出ているかは、ここから中央に渡す。新しく放置になったタスクだけ窓口へ 1 通通知、
@@ -373,7 +387,8 @@ def watch_neglect(live_children, now_s=None, notify=None):
             state['updated_at'] = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s))
             write_state(state, 'sync_live:放置の検出')
     _sync_live.write_json_atomic(os.path.join(dash, 'neglect-count.json'), {'at': now, 'n': len(rows)})  # 放置の件数の記録 (coord_requests.record_quiet_history が読む)
-    new = found.get('fresh') or []
+    quiet = waits_until_time(state, rows, now)
+    new = [r for r in found.get('fresh') or [] if str(r.get('id')) not in quiet]  # 外したタスクは中央に「通知した」と書かないので、時刻が来たら新しい放置として出る
     # 通知した時刻を記録、30 分たっても放置のままなら、もう一度窓口を起こす (通知しても手が打たれないと、本人が一覧で見つけるまで残る)
     rewake_path = os.path.join(dash, 'neglect-rewake.json')
     open_ids = {str(r.get('id')) for r in rows}
@@ -382,7 +397,7 @@ def watch_neglect(live_children, now_s=None, notify=None):
     fresh_ids = {str(r.get('id')) for r in new}
     # 見直しの時刻がまだ先の待ちの放置 (中央の rewakeAfter) は、最初の 1 回だけ通知、見直しの時刻までは起こし直さない (窓口を重くしない)
     again = [r for r in rows if str(r.get('id')) not in fresh_ids and now_s - float(told.get(str(r.get('id')), 0)) >= NEGLECT_REWAKE_S
-             and not str(r.get('rewakeAfter') or '') > now]
+             and not str(r.get('rewakeAfter') or '') > now and str(r.get('id')) not in quiet]
     send = notify or _sync_live.deliver_to_steward  # 作業の記録の担当へのまとめに入れる (担当がいなければ窓口へ)
     # まとめに入れた通知は、まとめが出る時刻から 30 分を数える (届いてすぐに 2 回目の通知が重ならないように)
     told_s = now_s + (0 if notify else _sync_live.steward_digest_wait_s(now_s))

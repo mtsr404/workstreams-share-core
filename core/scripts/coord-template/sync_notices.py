@@ -263,7 +263,8 @@ def owner_asks_due(state, now_s, now_str):
     rows = (state.get('ledger') or {}).get(OWNER_ASKS, [])
     stale = sorted((r for r in rows if str(r.get('status') or '').startswith(OWNER_ASK_NOT_STARTED) and str(r.get('added_at') or '') <= cutoff),
                    key=lambda r: str(r.get('added_at') or ''))
-    working = [r for r in rows if not str(r.get('status') or '').startswith(OWNER_ASK_NOT_STARTED) and (not r.get('revisit_at') or r['revisit_at'] <= now_str)]
+    working = [r for r in rows if not str(r.get('status') or '').startswith(OWNER_ASK_NOT_STARTED) and (not r.get('revisit_at') or r['revisit_at'] <= now_str)
+               and not coord_movers.status_says_done(r)]  # 済んだと返したタスクは MOVER-DUE の閉じる候補に出す
     return stale, working
 
 
@@ -476,19 +477,33 @@ def mover_notification(state, notified, now_s, remind=None):
                and not coord_movers.answered(r, coord_movers.child_said(r['mover']['name'], _sync_live.DASH))]
         if due:
             (remind or (lambda: subprocess.run([sys.executable, os.path.join(HERE, 'coord.py'), 'ledger', 'remind'], capture_output=True, text=True, timeout=300, cwd=HERE)))()
-    stuck = [r for _, r in coord_movers.open_rows(state) if (r.get('mover') or {}).get('kind') == 'child'
-             and int(r['mover'].get('reminded') or 0) >= coord_movers.REMIND_LIMIT and coord_movers.overdue([r], now_s)]
-    miss = coord_movers.missing(state)
+    if now_s - notified.get('mover_s', 0) < coord_stalled.RENOTIFY_S:
+        return None  # 担当の報告と受付の記録を読むのは重いので、送る番でなければ読まない
+    held = [r for _, r in coord_movers.open_rows(state) if (r.get('mover') or {}).get('kind') == 'child']
+    said = {n: coord_movers.child_said(n, _sync_live.DASH) for n in dict.fromkeys(r['mover']['name'] for r in held)}
     # 担当が「<タスクの id> 済み」と返したタスク。窓口が確認して閉じないと、開いたまま残る
-    done = [r for _, r in coord_movers.open_rows(state) if (r.get('mover') or {}).get('kind') == 'child'
-            and coord_movers.said_done(r, coord_movers.child_said(r['mover']['name'], _sync_live.DASH))]
-    if not (stuck or miss or done) or now_s - notified.get('mover_s', 0) < coord_stalled.RENOTIFY_S:
+    # 報告を今の文へ転記した後に「続ける」と書いたか、窓口が今の文を書き直したタスクは、前の「済み」では候補にしない (見直しの通知のほうに出る)
+    done = [(r, text) for r in held if (text := coord_movers.done_text(r, said[r['mover']['name']])) is not None
+            and (coord_movers.status_says_done(r) or not r['mover'].get('reported_at'))]
+    done_ids = {r['id'] for r, _ in done}
+    stuck = [r for r in held if r['id'] not in done_ids and int(r['mover'].get('reminded') or 0) >= coord_movers.REMIND_LIMIT and coord_movers.overdue([r], now_s)]
+    miss = coord_movers.missing(state)
+    if not (stuck or miss or done):
         return None
     notified['mover_s'] = now_s
     lines = [f"動かない: {r['id']} (担当 {r['mover'].get('name')} に 2 回送り直した) {str(r.get('what'))[:50]}" for r in stuck[:15]]
-    lines += [f"済んだと返した: {r['id']} ({r['mover'].get('name')}) → 確認して ledger done {r['id']} --note \"<何で済んだか>\" --verified \"<何で確認したか>\"" for r in done[:15]]
-    if len(done) > 15:  # 担当へは送り直さないので、残りも id を全部出す
-        lines.append(f'済んだと返した残り {len(done) - 15} 件: ' + ' '.join(r['id'] for r in done[15:]))
+    # 担当へは送り直さないので、ここに出なければ誰も閉じない。初めて出すタスクは報告の文を付け、同じ報告の 2 回目からは id だけを全件出す (同じ文を何度も読ませない)
+    told = notified.get('close_told') or {}
+    fresh = [(r, text) for r, text in done if told.get(r['id']) != text[:coord_movers.DONE_TEXT_MAX]]
+    notified['close_told'] = {r['id']: text[:coord_movers.DONE_TEXT_MAX] for r, text in done}
+    close, ask = coord_movers.close_candidate_lines(fresh, state, _sync_live.read_json(_sync_live.ANSWERS, []) if fresh else [])
+    if close:
+        lines += [f'閉じる候補 {len(close)} 件。{coord_movers.CLOSE_HOW}'] + ['- ' + x for x in close]
+    if ask:
+        lines += [f'質問への返事を確認する {len(ask)} 件。{coord_movers.ASK_HOW}'] + ['- ' + x for x in ask]
+    if len(done) > len(fresh):
+        new_ids = {r['id'] for r, _ in fresh}
+        lines.append(f'前にも出した、済んだと返したタスク {len(done) - len(fresh)} 件 (報告の文と分け方は coord.py ledger due): ' + ' '.join(r['id'] for r, _ in done if r['id'] not in new_ids))
     if miss:
         lines.append(f"動かす人の無いタスク {len(miss)} 件: " + ' '.join(r['id'] for _, r in miss[:40]))
     return (f'MOVER-DUE 無し {len(miss)} 件・動かない {len(stuck)} 件・済んだと返した {len(done)} 件', '\n'.join(lines) + '\n'

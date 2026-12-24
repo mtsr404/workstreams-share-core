@@ -181,20 +181,57 @@ def child_said(child, dash):
 def answered(row, said):
     """持たせた後に、担当がタスクの id を書いて返したか"""
     since = str((row.get('mover') or {}).get('handed_at') or (row.get('mover') or {}).get('at') or '')[:16]
-    return any(row['id'] in text and at[:16] >= since for at, text in said)
+    return any(row['id'] in text and at[:16] >= since and after_reopened(row, at) for at, text in said)
+
+
+def after_reopened(row, at):
+    """時刻 at の報告が、済みと返した後に本人の指摘が書き足された時刻 (reopened_at) より後か。書き足されていなければ真"""
+    return not row.get('reopened_at') or str(at or '')[:16] > str(row['reopened_at'])[:16]
 
 
 def said_done(row, said):
+    return done_text(row, said) is not None
+
+
+def done_text(row, said):
+    """持たせた後の「<タスクの id> 済み」の報告のうち、いちばん新しい文。無ければ None"""
     since = str((row.get('mover') or {}).get('handed_at') or '')[:16]
-    return any(re.search(re.escape(row['id']) + r'\S{0,4}\s*済', text) and at[:16] >= since for at, text in said)
+    hits = [(at, text) for at, text in said
+            if re.search(re.escape(row['id']) + r'\S{0,4}\s*済', text) and at[:16] >= since and after_reopened(row, at)]
+    return max(hits)[1] if hits else None
 
 
 def status_says_done(row):
     """担当のタスクの今の文が「<タスクの id> 済み」の報告か (報告はスクリプトが今の文へ転記する)。
     後から「続ける」と書いたとき・窓口が今の文を書き直したときは、今の文が替わるので当たらない。報告の後に持たせ直したタスクにも当てない"""
     mover = row.get('mover') or {}
-    return mover.get('kind') == 'child' and str(mover.get('reported_at') or '')[:16] >= (str(mover.get('handed_at') or '')[:16] or '0') and bool(
+    return mover.get('kind') == 'child' and str(mover.get('reported_at') or '')[:16] >= (str(mover.get('handed_at') or '')[:16] or '0') \
+        and after_reopened(row, mover.get('reported_at')) and bool(
         re.search(re.escape(str(row.get('id'))) + r'\S{0,4}\s*済', str(row.get('status') or '')))
+
+
+DONE_TEXT_MAX = 200
+
+
+def close_candidate_lines(found, state, answers):
+    """担当が済んだと返したタスク [(タスク, 報告の文)] を並べる: (閉じる候補の行, 本人の質問への返事を確認する行)。
+    報告の文は候補に挙げる理由で、閉じる根拠ではない。閉じるには、確認した内容を ledger done --verified に書く"""
+    from coord_common import owner_question_left
+    close, ask = [], []
+    for r, text in found:
+        said = ' '.join(str(text or r.get('status') or '').split())
+        line = f"{r['id']} ({(r.get('mover') or {}).get('name')}): {said[:DONE_TEXT_MAX]}"
+        left = owner_question_left(r, state, answers)
+        if left:
+            ask.append(f'{line}\n    本人の質問: {left}')
+        else:
+            close.append(line)
+    return close, ask
+
+
+CLOSE_HOW = '1 件ずつ、報告の文でなく実物 (PR・画面・記録) で確認し、ledger done <タスクの id> --note "<何で済んだか>" --verified "<何で確認したか>" で閉じる'
+ASK_HOW = ('本人の質問への返事が記録に無い。どこで答えたかを確認し、答えていれば ledger set <タスクの id> --status に、今の文を残したまま'
+           '「質問への返事: <どこで答えたか>」を書き足す (書くと閉じる候補へ移る)。答えていなければ本人に答える')
 
 
 def waiting_on_child(state, child, now_s, said):

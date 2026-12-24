@@ -920,13 +920,10 @@ def todo_close_answered(a):
     print(f"答え済みの {len(closed)} 件を questions へ移した: {' '.join(closed)}")
 
 
-OWNER_ASKING = re.compile(r'[?？]|って(何|なん)|なんだ|どこ|どう(なって|いう|する)|教えて')
-
-
 def unanswered_owner_question(item, answers):
     """本人の最後の答えがコメントの質問で、その後に返事を書いていなければ、その質問の文 (無ければ None)"""
     c = coord_common.latest_comment(item.get('id'), answers)
-    if not c or not OWNER_ASKING.search(str(c.get('note') or '')):
+    if not c or not coord_common.OWNER_ASKING.search(str(c.get('note') or '')):
         return None
     mine = [x for x in answers if x.get('question_id') == item.get('id')]
     last = max(mine, key=lambda x: str(x.get('at') or ''))

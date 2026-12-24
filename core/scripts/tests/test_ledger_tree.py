@@ -211,6 +211,36 @@ class Neglect(FreshCentral, unittest.TestCase):
         self.assertIn('P [found] 分けた作業は全部終わったのに、このタスクが閉じていない', sent[0][1])
         self.assertEqual(cc.read_json(self.path, {})['ledger_neglect']['ids'], ['P'])
 
+    def notices(self, mover, now, known=('P', '2015-04-02 09:00')):
+        """子が全部閉じた親 P (進める人 mover、見直しは known の時刻) を監視に見せ、(通知, 画面に出す放置の id) を返す"""
+        rid, revisit = known
+        done = [{'id': 'C', 'parent': rid, 'section': 'found', 'closed_at': '2015-04-01 11:00', 'closed_how': 'verified', 'evidence': 'x'}]
+        if not os.path.exists(self.path):
+            self.found({'found': [{'id': rid, 'added_at': '2015-04-01 09:00', 'revisit_at': revisit, 'mover': mover}]}, done)
+        sent = []
+        with mock.patch.object(sync_live, 'STATE', self.path), mock.patch.object(sync_live, 'LOWERED', os.path.join(self.dir, 'l.json')), \
+                mock.patch.object(sync_live, 'load_config', return_value={'children': {'kid': 's'}}):
+            sync_live.watch_neglect({'kid': {}}, now_s=time.mktime(time.strptime(now, '%Y-%m-%d %H:%M')), notify=lambda s, b: sent.append(b) or True)
+        return sent, cc.read_json(self.path, {})['ledger_neglect']['ids']
+
+    def test_a_row_waiting_for_a_time_is_not_told_until_then_but_stays_in_the_count(self):
+        for mover in ({'kind': 'event', 'name': '棚の入れ替え'}, {'kind': 'person', 'name': '棚の係'}):
+            with self.subTest(mover['kind']):
+                if os.path.exists(self.path):
+                    self.setUp()
+                for now in ('2015-04-01 12:00', '2015-04-01 13:00', '2015-04-02 08:59'):  # 30 分ごとの起こし直しも出さない
+                    self.assertEqual(self.notices(mover, now), ([], ['P']))
+                sent, ids = self.notices(mover, '2015-04-02 09:01')
+                self.assertEqual((len(sent), ids), (1, ['P']))
+                self.assertIn('P [found] 分けた作業は全部終わったのに', sent[0])
+
+    def test_a_row_moved_by_a_child_or_the_coordinator_is_told_at_once(self):
+        for mover in ({'kind': 'child', 'name': 'kid'}, {'kind': 'coord'}):
+            with self.subTest(mover['kind']):
+                if os.path.exists(self.path):
+                    self.setUp()
+                self.assertEqual(len(self.notices(mover, '2015-04-01 12:00')[0]), 1)
+
 
 class Dashboard(unittest.TestCase):
     """サーバーがタスクの親を画面へ渡す (作業の記録の表そのものは画面に出さない)"""

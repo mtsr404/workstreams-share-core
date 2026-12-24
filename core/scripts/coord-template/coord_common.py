@@ -1044,6 +1044,48 @@ def mark_rules(state, child, rules):
             r['delivered'].append(child)
 
 
+def add_to_open_ask(rows, what, source, now_s):
+    """同じチケットの指摘 (source が同じ audit <チケット>) の追跡が開いていれば、新しく足さずにその 1 件へ書き足す。書き足したタスクか None。
+    担当が済んだと返した後の指摘なら、済みの扱いを外して見直しの時刻を決め直す (前の報告のまま閉じると、後の指摘が埋もれる)"""
+    import coord_movers
+    row = next((r for r in rows if str(source).startswith('audit ') and r.get('from') == source and str(r.get('id') or '').startswith('ask-')), None)
+    if row is None:
+        return None
+    now = time.strftime('%Y-%m-%d %H:%M', time.localtime(now_s))
+    was_done = coord_movers.status_says_done(row)
+    row['what'] = f"{row.get('what')} / {now[5:]} の指摘: {what}"
+    row.setdefault('added_words', []).append({'at': now, 'what': what})
+    if str((row.get('mover') or {}).get('reported_at') or ''):
+        row['reopened_at'] = now
+        row['mover'].pop('reminded', None)
+        row['revisit_at'] = time.strftime('%Y-%m-%d %H:%M', time.localtime(now_s + OWNER_ASK_FIRST_CHECK_S))
+    if was_done:
+        row['status_before'] = row.get('status')
+        row['status'] = f'作業中: {now[5:]} に同じチケットの指摘が足された (前の報告は status_before)'
+    return row
+
+
+QUESTION_ANSWERED = '質問への返事:'
+
+
+def owner_question_left(row, state, answers):
+    """本人の指摘の追跡のタスクで、元のチケットへの本人の最後のコメントが質問なのに、返事の記録が無ければその質問の文。無ければ None。
+    返事は、元のチケットか置き換えた先のチケットの返事の欄 (作業中の通知と定型の文は数えない)。窓口のチャットなどほかの所で答えたものは、
+    タスクの今の文に「質問への返事: <どこ>」と書いてあれば答えたとみなす"""
+    if QUESTION_ANSWERED in str(row.get('status') or ''):
+        return None
+    m = re.match(r'audit (\S+)', str(row.get('from') or ''))
+    asked = latest_comment(m.group(1), answers) if m else None
+    if not asked or not OWNER_ASKING.search(str(asked.get('note') or '')):
+        return None
+    items = {t.get('id'): t for k in ('questions', TODO_WAITING, 'todo') for t in state.get(k) or [] if isinstance(t, dict)}
+    for t in (items.get(i) or {} for i in item_versions(m.group(1), replaced_items(state))):
+        if str(t.get('reply_at') or '') >= str(asked.get('at') or '') and not is_progress_reply(t.get('reply')) and not template_reply(t.get('reply'), t):
+            return None
+    parts = [x.strip() for x in re.split(r'(?<=[。？?！!])|\n', str(asked.get('note'))) if x.strip()]
+    return ' '.join(' '.join(x for x in parts if OWNER_ASKING.search(x)).split())[:160]  # 質問の文だけをつなぐ (長いコメントでは後ろにある)
+
+
 def owner_ask_row(what, source, now_s):
     return {'id': 'ask-' + time.strftime('%m%d-%H%M%S', time.localtime(now_s)), 'what': what, 'from': source,
             'needs': f'結果を読んだら、埋める作業を{layers.child_word()}へ返すか、入るかを一覧で聞く', 'status': OWNER_ASK_NOT_STARTED,
@@ -1920,6 +1962,9 @@ def outgoing_rejection_counts(items, answers, classified, gate):
     for v in side.values():
         v['rate'] = f"チケット 1 件あたり {v['rejections'] / v['items']:.2f}" if v['items'] else 'チケットなし'
     return {'days': [(d, n[0], n[1]) for d, n in sorted(days.items())], **side}
+
+
+OWNER_ASKING = re.compile(r'[?？]|って(何|なん)|なんだ|どこ|どう(なって|いう|する)|教えて')
 
 
 def latest_comment(item_id, answers):

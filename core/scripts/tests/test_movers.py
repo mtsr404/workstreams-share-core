@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'coord-template'))
 from fakes import FakeLayers  # noqa: E402
 import coord  # noqa: E402
+import coord_common as cm_common  # noqa: E402
 import coord_movers as cm  # noqa: E402
 import coord_wake  # noqa: E402
 import sync_live  # noqa: E402
@@ -217,6 +218,28 @@ class MoverNotice(unittest.TestCase):
             subject, body = sync_live.mover_notification({'ledger': {'found': rows}}, {}, time.time(), remind=lambda: None)
         self.assertIn('済んだと返した 18 件', subject)
         self.assertTrue(all(r['id'] in body for r in rows), body)
+        self.assertEqual(body.count('済み: 数えた'), 18)  # 報告の文も全件に付く
+        self.assertIn('--verified', body)
+
+    def test_second_notice_names_the_same_reports_by_id_only(self):
+        rows = [{'id': f'row-{i}', 'what': '段階の数', 'mover': {'kind': 'child', 'name': 'child-a', 'handed_at': '2015-03-08 09:00'}} for i in range(2)]
+        said, notified = [(f'2015-03-09 09:0{i}', f'row-{i} 済み: 数えた') for i in range(2)], {}
+        def notice(now_s):
+            with FakeLayers(), mock.patch.object(cm, 'child_said', return_value=said):
+                return sync_live.mover_notification({'ledger': {'found': rows}}, notified, now_s, remind=lambda: None)[1]
+        now = time.time()
+        self.assertEqual(notice(now).count('済み: 数えた'), 2)
+        said.append(('2015-03-09 10:00', 'row-1 済み: 数え直した'))
+        body = notice(now + 4 * 3600)
+        self.assertIn('数え直した', body)
+        self.assertNotIn('row-0 済み', body)
+        self.assertIn('row-0', body)
+
+    def test_a_row_continued_after_its_done_report_is_not_a_candidate(self):
+        row = {'id': 'row-a', 'what': '段階の数', 'status': '03-09 10:00 child-a: row-a 続ける: 下の段',
+               'mover': {'kind': 'child', 'name': 'child-a', 'handed_at': '2015-03-08 09:00', 'reported_at': '2015-03-09 10:00'}}
+        with FakeLayers(), mock.patch.object(cm, 'child_said', return_value=[('2015-03-09 09:00', 'row-a 済み: 数えた')]):
+            self.assertIsNone(sync_live.mover_notification({'ledger': {'found': [row]}}, {}, time.time(), remind=lambda: None))
 
     def test_without_the_project_value_only_on_hold_is_skipped(self):
         state = {'ledger': {'unassigned': [{'id': 'row-a', 'what': '段階の数'}], 'on_hold': [{'id': 'hold-a'}], 'outside': [{'id': 'side-a'}]}}
@@ -225,6 +248,80 @@ class MoverNotice(unittest.TestCase):
         self.assertEqual(subject, 'MOVER-DUE 無し 2 件・動かない 0 件・済んだと返した 0 件')
         self.assertIn('side-a', body)
         self.assertNotIn('hold-a', body)
+
+
+def asked_row(rid='ask-0308-090000', **kw):
+    return {'id': rid, 'what': '凡例の色', 'from': 'audit item-q', 'status': f'03-09 09:00 child-a: {rid} 済み: 凡例を直した', 'revisit_at': '2015-03-08 11:00',
+            'mover': {'kind': 'child', 'name': 'child-a', 'handed_at': '2015-03-08 09:00', 'reported_at': '2015-03-09 09:00'}, **kw}
+
+
+class OwnerQuestionLeft(unittest.TestCase):
+    """済んだと返したタスクでも、本人の質問への返事が記録に無ければ閉じる候補に入れない"""
+    ANSWERS = [{'question_id': 'item-q', 'at': '2015-03-08 08:50', 'choices': [], 'note': 'なぜ色が 3 つなのか？'}]
+
+    def lines(self, row=None, answers=None, **state):
+        return cm.close_candidate_lines([(row or asked_row(), None)], state, self.ANSWERS if answers is None else answers)
+
+    def test_unanswered_question_is_set_apart(self):
+        close, ask = self.lines(questions=[{'id': 'item-q', 'title': '凡例'}])
+        self.assertEqual(close, [])
+        self.assertIn('なぜ色が 3 つなのか', ask[0])
+
+    def test_template_progress_and_older_replies_do_not_count(self):
+        for reply, at in (('作り直した: 凡例', '2015-03-08 09:30'), ('3 つは棚の段の数です', '2015-03-08 08:00')):
+            self.assertEqual(self.lines(questions=[{'id': 'item-q', 'title': '凡例', 'reply': reply, 'reply_at': at}])[0], [], reply)
+
+    def test_reply_on_the_item_or_on_its_replacement_counts(self):
+        said = {'title': '凡例', 'reply': '棚が 3 つあるからです', 'reply_at': '2015-03-08 09:30'}
+        self.assertEqual(len(self.lines(questions=[{'id': 'item-q', **said}])[0]), 1)
+        old = {'id': 'item-q', 'title': '凡例', 'closed_note': cm_common.REPLACED_NOTE.format('item-r')}
+        self.assertEqual(len(self.lines(questions=[old], todo=[{'id': 'item-r', **said}])[0]), 1)
+
+    def test_place_of_the_answer_written_on_the_row_counts(self):
+        row = asked_row()
+        row['status'] += ' / 質問への返事: 窓口のチャット 03-08 09:20'
+        self.assertEqual((len(self.lines(row)[0]), cm.status_says_done(row)), (1, True))
+
+    def test_the_question_is_shown_even_behind_a_long_comment(self):
+        note = '色は今のままでよい。' * 30 + '\n線はどうする？'
+        self.assertIn('線はどうする？', self.lines(answers=[dict(self.ANSWERS[0], note=note)])[1][0])
+
+    def test_a_comment_that_asks_nothing_is_a_close_candidate(self):
+        self.assertEqual(len(self.lines(answers=[dict(self.ANSWERS[0], note='色を減らして')])[0]), 1)
+
+
+class JoinOpenAsk(unittest.TestCase):
+    """同じチケットの指摘は開いている追跡へ書き足し、後の指摘を前の「済み」で閉じさせない"""
+    NOW_S = time.mktime(time.strptime('2015-03-09 10:00', '%Y-%m-%d %H:%M'))
+
+    def join(self, rows, source='audit item-q'):
+        return cm_common.add_to_open_ask(rows, '線の太さ', source, self.NOW_S)
+
+    def test_joined_words_undo_the_done_report_until_a_newer_one(self):
+        row = asked_row()
+        self.assertIs(self.join([row]), row)
+        self.assertIn('凡例の色', row['what'])
+        self.assertIn('線の太さ', row['what'])
+        said = [('2015-03-09 09:00', f"{row['id']} 済み: 凡例を直した")]
+        self.assertEqual((cm.status_says_done(row), cm.said_done(row, said), cm.answered(row, said)), (False, False, False))
+        self.assertGreater(row['revisit_at'], '2015-03-09 10:00')
+        said.append(('2015-03-09 10:30', f"{row['id']} 済み: 線も直した"))
+        self.assertEqual(cm.done_text(row, said), said[1][1])
+
+    def test_other_items_and_other_sources_get_their_own_row(self):
+        for source in ('audit item-q2', 'audit item', 'answers[3] item-q'):
+            self.assertIsNone(self.join([asked_row()], source), source)
+        self.assertIsNone(self.join([asked_row('F-legend')]))  # チケットの id が出るだけのほかのタスクには書き足さない
+
+
+class TrackCommand(Base):
+    def test_second_track_for_the_same_item_joins_and_another_item_adds(self):
+        with mock.patch.object(coord, 'AUDIT_LOG', os.path.join(self.dir, 'audit-log.jsonl')):
+            for item, words in (('item-q', '凡例の色'), ('item-q', '線の太さ'), ('item-r', '余白')):
+                self.run_cmd(coord.audit_log, item=item, kind='長い・重い', quote='x', by=None, at=None, track=words, withdraw=False, reason=None)
+        rows = self.read()['ledger']['owner_asks']
+        self.assertEqual([r['from'] for r in rows], ['audit item-q', 'audit item-r'])
+        self.assertIn('線の太さ', rows[0]['what'])
 
 
 class AbsorbRowReports(unittest.TestCase):
