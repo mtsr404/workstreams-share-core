@@ -501,23 +501,51 @@ def relay_footer(answer_idx, child):
             '記録の無い決定が残ると、窓口は設計・PR の承認を一覧に出せない')
 
 
-def search(rows, words, limit=10, reports=None, items=None):
-    """本人の過去の答え (全部の担当) から、語を全部含むものを新しい順に。担当が窓口に聞く前に、本人が前に決めたことを自分で引くため
-    (窓口が返す担当の質問の多くは、前の本人の答え・決定を引けば済む)"""
-    words = [w for w in (words or []) if w.strip()]
-    hits = []
+def _hits(rows, words):
+    """語を全部含む答えを新しい順に [[同じ答えの行]]。1 つの答えを何人もの担当へ渡すと担当ごとに行ができるので、答えの番号で 1 つにまとめる"""
+    words = [w.lower() for w in (words or []) if w.strip()]
+    hits = {}
     for r in rows:
         text = ' '.join(str(r.get(k) or '') for k in ('title', 'note', 'question_id')) + ' ' + ' '.join(r.get('choices') or [])
-        if words and all(w.lower() in text.lower() for w in words):
-            hits.append(r)
-    hits.sort(key=lambda r: str(r.get('answered_at') or ''), reverse=True)
+        n = r.get('answer_idx')
+        ids = {str(r.get('id')).lower(), str(n), f'd{n}'}  # 番号は全部が同じ時だけ。id には担当の名前があり、部分で比べるとその担当の決定が全部当たる
+        if words and all(w in ids or w in text.lower() for w in words):
+            hits.setdefault(r['id'] if r.get('answer_idx') is None else r['answer_idx'], []).append(r)
+    return sorted(hits.values(), key=lambda g: str(g[0].get('answered_at') or ''), reverse=True)
+
+
+def search(rows, words, limit=10, reports=None, items=None, rest=False):
+    """本人の過去の答え (全部の担当) から、語を全部含むものを新しい順に。担当が窓口に聞く前に、本人が前に決めたことを自分で引くため
+    (窓口が返す担当の質問の多くは、前の本人の答え・決定を引けば済む)。rest なら、出さなかった件数の行も付ける"""
     out = []
-    for r in hits[:limit]:
+    found = _hits(rows, words)
+    for same in found[:limit]:
+        r = same[0]
         said = ' / '.join(x for x in (' / '.join(c for c in (r.get('choices') or []) if c != 'コメント'), str(r.get('note') or '').strip()) if x)
-        out.append(f"{str(r.get('answered_at') or '')[:16]} {r.get('id')} 「{str(r.get('title') or '')[:60]}」 本人: {said[:300]}")
-        rep = report_line(r, reports, items or {})
-        if rep:
-            out.append(rep)
+        more = f' (ほか {len(same) - 1} 人の担当にも渡した)' if len(same) > 1 else ''
+        out.append(f"{str(r.get('answered_at') or '')[:16]} {r.get('id')}{more} 「{str(r.get('title') or '')[:60]}」 本人: {said[:300]}")
+        out += list(dict.fromkeys(x for x in (report_line(r, reports, items or {}) for r in same) if x))
+    if rest and len(found) > limit:
+        out.append(f'(ほか {len(found) - limit} 件。語を足して絞るか、--limit で増やす)')
+    return out
+
+
+def search_each(rows, words, limit=10):
+    """語を全部含む答えが無いときの、1 語ずつの検索。語ごとの件数と、当たった語の多い順 (同じなら新しい順) の題だけ。
+    1 語ずつの答えを全文で並べると、同じ答えが語の数だけ出て、当てはまらない答えの長い文を読むことになる"""
+    counts, hits = [], {}
+    for w in dict.fromkeys(w for w in words if w.strip()):
+        found = _hits(rows, [w])
+        counts.append(f'「{w}」{len(found)} 件')
+        for same in found:
+            hits.setdefault(same[0]['id'], (same[0], []))[1].append(w)
+    if not hits:
+        return []
+    ranked = sorted(sorted(hits.values(), key=lambda h: str(h[0].get('answered_at') or ''), reverse=True), key=lambda h: -len(h[1]))
+    out = ['1 語ずつの件数: ' + '・'.join(counts)]
+    out += [f"{str(r.get('answered_at') or '')[:16]} {r['id']} 「{str(r.get('title') or '')[:60]}」 ({'・'.join(ws)})" for r, ws in ranked[:limit]]
+    if len(ranked) > limit:
+        out.append(f'(ほか {len(ranked) - limit} 件)')
     return out
 
 

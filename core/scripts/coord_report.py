@@ -113,6 +113,13 @@ def written_text_errors(coord_dir, text):
         return []
 
 
+def words_help():
+    """help の最後に付ける、報告とチケットの文で止まる語と置き換え先の表 (レイヤーの値 WRITTEN_WORDS_HELP)。無ければ空。
+    表を見ずに書くと、止められた語を 1 つずつ直して何度も送り直す"""
+    fn = layers.guarded(layers.impl_value('WRITTEN_WORDS_HELP'), 'WRITTEN_WORDS_HELP')
+    return str(fn() or '') if callable(fn) else ''
+
+
 def append_report(coord_dir, child, text):
     folder = os.path.join(coord_dir, 'dashboard', 'reports')
     os.makedirs(folder, exist_ok=True)
@@ -343,7 +350,7 @@ def main():
             print(f'{found[2]} のカードの {field} を直した')
         return 0
     if len(sys.argv) != 2 or sys.argv[1] in ('-h', '--help'):
-        print(__doc__)
+        print('\n'.join(x for x in (__doc__, words_help()) if x))
         return 2
     text = sys.argv[1].strip()[:MAX_CHARS]
     if not text:

@@ -535,6 +535,8 @@ class DraftCheckedBeforeSending(WithRuntime):
             self.assertIsNotNone(go('./bin/merge-turn.sh 12 abc'))
             put('turn-told.json', {'turn:12': 'x'})
             self.assertIsNone(go('./bin/merge-turn.sh 12 abc'))
+            put('merge-order.json', {'rows': [{'pr': '12', 'state': 'wait', 'by': 'child-b'}]})
+            self.assertIn('入れるのは child-b', go('./bin/merge-turn.sh 12 abc'))
 
     def test_merged_state_is_read_fresh(self):
         import coord_ask_gates

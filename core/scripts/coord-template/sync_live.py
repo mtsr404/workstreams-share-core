@@ -1041,6 +1041,12 @@ if __name__ == '__main__':
             fill_item_models()
         except Exception as e:
             print('models error', e, flush=True)
+        WATCH_CLOCK.step('heads')
+        try:  # 入れる承認を聞くチケットに、見せたときの PR の頭を残す
+            import coord_approved
+            coord_approved.record_heads(STATE)
+        except Exception as e:
+            print('heads error', e, flush=True)
         WATCH_CLOCK.step('host')
         try:  # 担当の状態が取れないときこそ PC の異常を通知する
             notify_host()

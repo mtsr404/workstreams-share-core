@@ -3,7 +3,7 @@
 
   coord-decision list [--all]                     (自分への本人の決定。既定は記録の無いものだけ)
   coord-decision find <語>... [--limit N]         (全部の担当への本人の過去の答えを語で探す。窓口に聞く前に流す。
-                                                   語を全部含む答えが無ければ、1 語ずつの答えを並べる)
+                                                   語を全部含む答えが無ければ、1 語ずつの件数と題を並べる。決定の番号でも引ける)
   coord-decision mark <id> --in <ファイル:行> --quote "<その場所にある決定の一文>" [--revisit "YYYY-MM-DD HH:MM"]
                                                   (--in は入れた場所 (ファイル:行・PR の番号) だけ。その行・--quote・commit の文に本人の言葉の原文を写さない。
                                                    根拠は決定の番号 と言い換えた要約で書く。引用があると止める)
@@ -67,21 +67,18 @@ def main(argv=None):
         return 0
     if a.cmd == 'find':
         rows = rows + cd.answer_rows(dash, rows)  # 担当へ渡していない答え (窓口のチケットへの答え) も探す
-        hits = cd.search(rows, a.words, a.limit, reports, items)
+        hits = cd.search(rows, a.words, a.limit, reports, items, rest=True)
         if hits:
             print('\n'.join(hits))
             return 0
-        # 語を全部含む答えが無ければ、1 語ずつ探して並べる (語を全部含む答えが無くても、1 語ずつなら見つかることがある)
-        each = [(w, cd.search(rows, [w], a.limit, reports, items)) for w in a.words] if len(a.words) > 1 else []
-        for w, got in each:
-            if got:
-                print(f'--- 「{w}」だけを含む答え')
-                print('\n'.join(got))
-        if not any(got for _, got in each):
-            print(f"「{' '.join(a.words)}」を含む本人の答えは無い" + (' (1 語ずつでも無い)' if each else '')
-                  + f"。窓口に聞く質問に「探した決定: 無し ({' '.join(a.words)})」と書く")
+        # 語を全部含む答えが無ければ、1 語ずつ探して題だけを並べる (語を全部含む答えが無くても、1 語ずつなら見つかることがある)
+        each = cd.search_each(rows, a.words, a.limit) if len(a.words) > 1 else []
+        if each:
+            print('\n'.join(each))
+            print('(語を全部含む答えは無い。上は 1 語ずつの答えの題だけ。当てはまりそうなら、その番号 (d<番号>) で find を流して答えを読み、質問の「探した決定:」に書く)')
         else:
-            print(f"(語を全部含む答えは無い。上は 1 語ずつの答え。当てはまるかを読んで、質問の「探した決定:」に書く)")
+            print(f"「{' '.join(a.words)}」を含む本人の答えは無い" + (' (1 語ずつでも無い)' if len(a.words) > 1 else '')
+                  + f"。窓口に聞く質問に「探した決定: 無し ({' '.join(a.words)})」と書く")
         return 0
     mark, errors = cd.mark_from_args(a, cwd=os.getcwd())
     if errors:

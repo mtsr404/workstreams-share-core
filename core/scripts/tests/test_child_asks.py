@@ -186,6 +186,18 @@ class ChildStates(unittest.TestCase):
         states = coord_common.child_states({'children': {'a': 1, 'b': 2}}, live, NOW, tail_of=lambda k: None)
         self.assertEqual((states['a']['state'], states['b']['state']), ('作業中', '作業中'))
 
+    def test_no_time_of_the_last_move_is_not_counted_from_zero(self):
+        # 会話を要約した直後は、実行環境に最後の動きの時刻が無い
+        ago = lambda m: NOW - m * 60  # noqa: E731
+        live = {k: {'working': False, 'last_at_ms': None, 'direct_user_at_ms': None, 'last_text': 'x'} for k in 'abc'}
+        live['b']['last_report'] = {'at': time.strftime('%Y-%m-%d %H:%M', time.localtime(ago(90)))}
+        states = coord_common.child_states({'children': {'a': 1, 'b': 2, 'c': 3}}, live, NOW, tail_of=lambda k: ('user', '', ago(50)) if k == 'a' else None)
+        self.assertEqual([states[k]['state'] for k in 'abc'], ['手が空いて待っている', '手が空いて待っている', '状態が分からない'])
+        self.assertEqual((states['a']['since_s'], int(NOW - states['b']['since_s']) // 60, states['c']['since_s']), (ago(50), 90, None))
+        body = sync_live.child_idle_notification(states, [], {}, NOW)[1]
+        self.assertIn('50 分', body)
+        self.assertNotIn('c (', body)
+
     def test_transcript_tail(self):
         # 呼び出しだけの行はまだ作業の途中なので飛ばし、最後の本文を返す。記録の形はエージェントのアダプターが読む
         # (本物のエージェントの記録での同じ確認は、そのエージェントのアダプターのテストにある)

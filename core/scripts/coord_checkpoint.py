@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 
-from coord_report import find_child, runtime, layers
+from coord_report import find_child, runtime, layers, words_help
 
 FOLDER = os.path.join('.scratch', 'coord-points')  # .scratch は git に入れないフォルダ (担当が誤って commit しない)
 CHILD_SIDE_SKIP = ('id の欄が無い', 'task の欄が無い')  # id と task は窓口が取り込むときに付ける
@@ -352,7 +352,7 @@ def cmd_order(a, common, dash, root):
     """窓口が決めた順番の表を出す (読むだけ)。--check があれば、その PR を今入れてよいかだけを答える (よければ 0、まだなら理由を出して TURN_NOT_YET)"""
     import coord_ask_gates
     if a.check:
-        why = coord_ask_gates.turn_refusal(a.check, dash)
+        why = coord_ask_gates.turn_refusal(a.check, dash, me=coord_ask_gates.session_names(a.config, a.child_key), children=a.config.get('children') or {})
         print(why or f'{coord_ask_gates.pr_word(a.check)} は自分の番')
         return TURN_NOT_YET if why else 0
     print(coord_ask_gates.order_text(coord_ask_gates.order_rows()))
@@ -440,11 +440,12 @@ def cmd_pull(a, common, dash, root):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    argv = sys.argv[1:] if argv is None else list(argv)
+    p = argparse.ArgumentParser(description=__doc__, epilog=words_help().replace('%', '%%') if argv[:1] in (['-h'], ['--help']) else None,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='cmd', required=True)
     # 書く前の決まりは list の help の時だけ構築する。構築すると coord-template のチェック (と coord_common) を読み込み、後の load_common が
     # 窓口のフォルダの版を読めなくなる (config.json が引けず、計画のチェックが担当の側で plan_summary を書かなかった)
-    argv = sys.argv[1:] if argv is None else list(argv)
     list_help = bool(argv) and argv[0] == 'list' and any(x in ('-h', '--help') for x in argv[1:])
     x = sub.add_parser('list', epilog=writing_limits() if list_help else None, formatter_class=argparse.RawDescriptionHelpFormatter); x.add_argument('name')
     x.add_argument('--kind', choices=('question', 'action'), help='書くと一覧のチケットの下書きになる')

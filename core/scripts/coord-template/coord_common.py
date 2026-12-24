@@ -2017,7 +2017,7 @@ def latest_comment(item_id, answers):
 KEPT_ITEM_FIELDS = frozenset((
     'id', 'status', 'source', 'from_child', 'draft_fields', 'child', 'task', 'new_task', 'ledger_row', 'thread', 'models',
     'drafted_at', 'draft_at', 'published_at', 'revised_at', 'revised_fields', 'quoted_comment_at', 'edited_by_coord', 'detail_moved',
-    'reply', 'reply_at', 'reply_to', 'answers', 'answered_in', 'history',
+    'reply', 'reply_at', 'reply_to', 'answers', 'answered_in', 'history', 'pr_head',
     'waiting_since', 'waiting_reason', 'wait_reason', 'held', 'closed_note', 'reissue_of', 'reask_of', 'closes', 'keeps', 'keep_reason', 'keep_off_area'))
 
 

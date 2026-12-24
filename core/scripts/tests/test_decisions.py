@@ -212,8 +212,11 @@ class ChildCommand(unittest.TestCase):
         # 語を全部含む答えが無ければ、1 語ずつの答えを並べる (全部の語で 0 件、1 語ずつなら見つかる探し漏れがあった)
         code, msg = self.run_cmd('find', '縮尺', '無い語')
         self.assertEqual(code, 0)
-        self.assertIn('「縮尺」だけを含む答え', msg)
-        self.assertNotIn('「無い語」だけを含む答え', msg)
+        self.assertIn('1 語ずつの件数: 「縮尺」1 件・「無い語」0 件', msg)
+        self.assertIn('d0-child-a', msg)
+        self.assertNotIn('本人:', msg)  # 答えの文は出さず、題だけ
+        code, msg = self.run_cmd('find', 'd0')  # 題で見つけた決定を、番号で引き直して読む
+        self.assertIn('本人:', msg)
         code, msg = self.run_cmd('find', '無い語', 'もっと無い語')
         self.assertIn('1 語ずつでも無い', msg)
 
@@ -231,6 +234,20 @@ class ChildCommand(unittest.TestCase):
         self.assertIn('d0-child-a', msg)
         self.assertNotIn('a0 ', msg)
 
+
+    def test_find_shows_one_answer_once(self):
+        """同じ答えを何人もの担当へ渡しても 1 件にまとめ、1 語ずつの検索でも同じ答えを語の数だけ並べない"""
+        row = lambda i, child, title: {'id': f'd{i}-{child}', 'child': child, 'answer_idx': i, 'title': title, 'choices': ['決めた'], 'answered_at': f'2015-02-2{i} 10:00:00'}  # noqa: E731
+        rows = [row(1, 'child-a', '地図の色'), row(1, 'child-b', '地図の色'), row(2, 'child-a', '地図の幅')]
+        self.assertEqual([x.split(' 「')[0].split(' ', 2)[2] for x in cd.search(rows, ['地図'])], ['d2-child-a', 'd1-child-a (ほか 1 人の担当にも渡した)'])
+        self.assertIn('ほか 1 件', cd.search(rows, ['地図'], 1, rest=True)[-1])
+        self.assertEqual(len(cd.search(rows, ['地図'], 1)), 1)  # 送る時のチェックは答えの行だけを使う
+        self.assertEqual(cd.search(rows, ['child-a']), [])  # 担当の名前で、その担当の決定を全部は出さない
+        self.assertEqual((len(cd.search(rows, ['d1'])), len(cd.search(rows, ['2']))), (1, 1))
+        head, first, second = cd.search_each(rows, ['地図', '色'])
+        self.assertEqual(head, '1 語ずつの件数: 「地図」2 件・「色」1 件')
+        self.assertIn('d1-child-a 「地図の色」 (地図・色)', first)  # 当たった語の多い答えが先
+        self.assertIn('d2-child-a', second)
 
     def write_reports(self, *texts):
         os.makedirs(os.path.join(self.dash, 'reports'), exist_ok=True)

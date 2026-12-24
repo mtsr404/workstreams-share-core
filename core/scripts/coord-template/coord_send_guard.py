@@ -1017,7 +1017,8 @@ def merge_order_refusal(command, session_id, find, is_merged=None, cwd=None):
     if unclear:
         return UNCLEAR_MERGE
     import coord_ask_gates
-    return next((why for why in (coord_ask_gates.turn_refusal(pr, os.path.join(found[0], 'dashboard'), is_merged) for pr in prs) if why), None)
+    me, children = coord_ask_gates.session_names(found[1], found[2]), found[1].get('children') or {}
+    return next((why for why in (coord_ask_gates.turn_refusal(pr, os.path.join(found[0], 'dashboard'), is_merged, me, children) for pr in prs) if why), None)
 
 
 # ---- 窓口の画面と一覧 ----

@@ -217,6 +217,15 @@ class Order(Base):
             self.assertTrue(g.turn_refusal('11', self.dir, lambda p: False))
             self.assertEqual(self.turn(state, answers, merged=['12']), [name])
 
+    def test_the_refusal_lists_only_the_rows_ahead(self):
+        """順番の表が長くても、断りの文に出すのは前に並ぶ PR とこの PR の行だけ"""
+        g.set_order(['11', '12', '13', '14'])
+        said = g.turn_refusal('12', self.dir, lambda p: False)
+        self.assertIn('1. #11', said)
+        self.assertIn('2. #12', said)
+        self.assertNotIn('#13', said)
+        self.assertNotIn('#14', said)
+
     def test_a_comment_without_a_choice_never_passes_even_when_the_row_is_go(self):
         """選択の無い答えの PR は、表を go にしても入れられない。断りの文は、選択肢を付けたチケットの出し直しを案内する"""
         g.set_order(['11'])
@@ -292,6 +301,54 @@ class Order(Base):
         answers = [{'question_id': i['id'], 'choices': ['刷る'], 'at': '2015-04-13 06:00:00'} for i in items] if answers is None else answers
         with FakeLayers(project={'layer.json': {'ordered_approvals': ['print'], 'merge_batch': {'command': './press.sh', 'max': 3, **more}}}):
             return self.turn(state or {'questions': items}, answers, merged)
+
+    def test_only_the_named_child_may_start_a_merge(self):
+        """窓口に任された担当と、順番の通知を受けたタスクの担当の両方が、同じ PR を入れ始めた。入れる担当は表でいつも 1 人に決まる"""
+        both = {'child-a', 'child-b'}
+        items = {'questions': [{'id': 'i11', 'pr': '11', 'approval': 'print', 'child': 'child-a'}]}
+        yes = [{'question_id': 'i11', 'choices': ['刷る'], 'at': '2015-04-13 06:00:00'}]
+        g.write_json_atomic(os.path.join(self.dir, 'state.json'), items)
+        g.write_json_atomic(os.path.join(self.dir, 'answers.json'), yes)
+        stop = lambda *me: g.turn_refusal('11', self.dir, lambda n: False, set(me), both)  # noqa: E731
+        with mock.patch.object(g, 'load_config', return_value={'children': dict.fromkeys(both, 's')}), mock.patch.object(g, 'STATE', os.path.join(self.dir, 'state.json')):
+            g.set_order(['11'])
+            self.assertIsNone(stop('child-a'))  # 通知の前から、タスクの担当だけが入れられる
+            self.assertIn('入れるのは child-a', stop('child-b'))
+            self.assertEqual((self.turn(items, yes), [s[0] for s in self.sent]), (['i11'], ['child-a']))
+            self.assertIn('入れるのは child-a', stop('child-b'))  # 番の通知が出た後も同じ
+            with self.assertRaises(ValueError):
+                g.set_order(pr='11', by='gone')
+            g.set_order(pr='11', by='child-b')  # 通知した後に任せる人を変えた
+            self.assertIn('[入れる担当: child-b]', g.order_text(g.order_rows()))
+            self.assertIsNone(stop('child-b'))
+            self.assertIsNone(stop('child-a', 'child-b'))  # 2 つの担当を兼ねるセッション
+            self.assertIn('--by', stop('child-a'))
+            self.turn(items, yes)
+            self.assertEqual([(s[0], s[1]) for s in self.sent], [('child-b', '順番が来た: #11'), ('child-a', 'child-b が入れる: #11')])
+            self.assertEqual((self.turn(items, yes), self.sent), ([], []))
+            g.set_order(pr='11', by='no')
+            self.assertEqual((self.turn(items, yes), [s[0] for s in self.sent], stop('child-a')), (['i11'], ['child-a'], None))
+            g.set_order(pr='11', by='child-b')
+        rows = g.order_rows()
+        self.sent, self.told = [], []
+        g.turns_come(lambda *a: self.sent.append(a) or True, lambda *a: self.told.append(a) or True, lambda p: False, items, yes, {'child-a'})
+        self.assertIn('入れる担当 child-b が担当の一覧に無い', self.told[0][1])  # 任せた担当が閉じていた
+        self.assertEqual(rows[0]['by'], 'child-b')
+
+    def test_a_batch_is_started_only_by_its_runner(self):
+        rows = [self.ROW('11'), self.ROW('12')]
+        with mock.patch.object(g, 'STATE', os.path.join(self.dir, 'state.json')):
+            self.batch(rows, runner='child-b')
+            pairs = f"11:{'11' * 20} 12:{'12' * 20}"
+            with FakeLayers(project={'layer.json': {'merge_batch': {'command': './press.sh', 'runner': 'child-b'}}}):
+                stop = lambda pr, me: g.turn_refusal(pr, self.dir, lambda n: False, {me}, {'child-a', 'child-b'})  # noqa: E731
+                self.assertIn('流すのは child-b だけ', stop(pairs, 'child-a'))
+                self.assertIsNone(stop(pairs, 'child-b'))
+                self.assertIsNone(stop('11', 'child-b'))  # 先頭が組から外れたら、流す担当が続けて 1 本で入れる
+                self.assertIn('入れるのは child-b', stop('11', 'child-a'))
+        g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {})
+        self.batch([rows[0], {**rows[1], 'by': 'child-a'}], runner='child-b')  # ほかの担当に任せた PR は組に入れない
+        self.assertEqual([s[1] for s in self.sent], ['順番が来た: #11'])
 
     def test_waiting_prs_are_put_in_one_batch(self):
         row = lambda pr, **kw: {'pr': pr, 'state': 'wait', 'sha': pr * 20, **kw}  # noqa: E731
@@ -481,6 +538,74 @@ class Order(Base):
         self.aged(70)
         self.batch(rows, runner='child-b')
         self.assertEqual([s[1] for s in self.sent if 'まとめて入れる組の' in s[1]], ['まとめて入れる組の順番が来た: #14'])
+
+    def held(self, state):
+        g.write_json_atomic(os.path.join(self.dir, 'state.json'), state)
+        p = mock.patch.object(g, 'STATE', os.path.join(self.dir, 'state.json'))
+        p.start()
+        self.addCleanup(p.stop)
+        return state
+
+    def test_a_row_on_hold_is_not_told_or_put_in_and_does_not_stop_the_rest(self):
+        """PR でないこと (配布) を待つ行に、順番の通知が出て、前の承認のまま入れられた"""
+        state = self.held({'questions': [{'id': f'i{pr}', 'pr': pr, 'approval': 'print', 'child': 'child-a'} for pr in ('11', '12', '13')]})
+        yes = [{'question_id': f'i{pr}', 'choices': ['刷る'], 'at': '2015-04-13 06:00:01'} for pr in ('11', '12', '13')]
+        g.write_json_atomic(os.path.join(self.dir, 'answers.json'), yes)
+        g.set_order(['11', '12', '13'])
+        self.assertEqual(self.turn(state, yes), ['i11'])
+        g.set_order(pr='11', sha='a' * 40)
+        g.set_order(pr='11', state='hold', note='紙が届いてから')
+        g.set_order(pr='13', after='11')
+        self.assertIn('紙が届いてから', g.turn_refusal('11', self.dir, lambda p: False))  # 通知した後でも断る
+        self.assertEqual(self.turn(state, yes), ['i12'])
+        self.assertTrue(g.turn_refusal('13', self.dir, lambda p: False))  # after に書いた PR は待つ
+        self.assertEqual(g.order_rows()[0]['sha'], 'a' * 40)
+        g.set_order(pr='11', state='wait')
+        self.assertEqual(self.turn(state, yes, merged=['12']), ['i11'])  # 戻したら、もう一度通知する
+        self.assertIn('紙が届いてから', self.sent[0][2])
+
+    def test_a_row_to_be_asked_again_cannot_wait(self):
+        """note にだけ「聞き直す」と書いた wait の行が、前の承認のまま入れてよいと通知された"""
+        g.set_order(['11', '12'])
+        for state in (None, 'wait', 'go'):
+            with self.assertRaises(ValueError):
+                g.set_order(pr='12', state=state, note='11 に合わせて聞き直す')
+        self.assertNotIn('note', g.order_rows()[1])
+        g.set_order(pr='12', state='ask', note='11 に合わせて聞き直す', after='11')
+        g.set_order(pr='12', state='wait', note='合わせた')
+
+    def test_a_note_that_names_another_pr_than_after_is_warned(self):
+        """待つ相手を note だけで書き換え、after が前の相手のまま残っていたので、順番の通知が出た"""
+        rows = [self.ROW(n, sha='') for n in ('11', '12', '13', '14', '15')]
+        warned = lambda note, after=None, gone=(): g.note_after({**rows[4], 'note': note, 'after': after}, rows, lambda n: n in gone)  # noqa: E731
+        self.assertEqual(warned('#11 が入った後に 1 回だけ合わせる', '12'), ['11'])
+        self.assertEqual(warned('#11 の後', '11'), [])
+        self.assertEqual(warned('#11・#12 (青い棚)・#13 の後に 1 回だけ', '12'), ['11', '13'])
+        self.assertEqual(warned('#12 が倉庫に入った後'), ['12'])
+        self.assertEqual(warned('#11 の直後、#14 の前'), ['11'])
+        self.assertEqual(warned('#11 の後', gone=['11']), [])
+        self.assertEqual(warned('#99 の後。#12 とは衝突 0。#13 の前'), [])
+        rows[1]['after'] = '11'
+        self.assertEqual(warned('#11 の後', '12'), [])  # 12 が 11 を待つ
+        with mock.patch.object(g, 'merged', return_value=False):
+            line = g.note_after_lines([{**rows[4], 'note': '#13 の後', 'after': '12'}, *rows[:4]], '15')
+        self.assertEqual(len(line), 1)
+        self.assertIn('--pr 15 --after', line[0])
+
+    def test_child_is_told_to_ask_again_when_its_after_went_in(self):
+        g.set_order(['11', '12'])
+        g.set_order(pr='12', state='ask', note='11 に合わせて聞き直す', after='11')
+        state = self.held({'ledger': {'a': [{'id': 'P-12', 'pr': '#12', 'mover': {'kind': 'child', 'name': 'child-a'}}]}, 'questions': [{'id': 'old', 'pr': '12', 'approval': 'print'}]})
+        yes = [{'question_id': 'old', 'choices': ['刷る'], 'at': '2015-04-13 06:00:01'}]
+        self.turn(state, yes)
+        self.assertEqual([s for s in self.sent if '12' in s[1]], [])
+        self.turn(state, yes, merged=['11'])
+        self.assertEqual([(s[0], '前の承認では入れない' in s[2]) for s in self.sent], [('child-a', True)])
+        self.turn(state, yes, merged=['11'])
+        self.assertEqual(self.sent, [])  # 1 回だけ
+        g._forget_sent(['again:12'], self.dir)
+        self.turn({**state, 'todo': [{'id': 'new', 'pr': '12', 'approval': 'print'}]}, yes, merged=['11'])
+        self.assertEqual(self.sent, [])  # もうチケットを出している
 
     def test_a_go_row_still_waits_for_its_after(self):
         """表の先頭を待つはずの PR が、go と書いただけで先に通知された"""

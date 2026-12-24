@@ -199,6 +199,25 @@ class TaskText(Base):
             self.assertIn('coord-report task <タスクの id>', coord_movers.hand_text([{'id': 'F-colors-1', 'what': 'x'}], 'w-a'))
 
 
+class WordsHelp(unittest.TestCase):
+    def test_help_ends_with_the_words_of_the_layer(self):
+        """報告とチケットのどちらの help にも、レイヤーが置いた語の表が出る。レイヤーに無いとき・表の関数が落ちたときも help は出る"""
+        import coord_checkpoint
+        table = "def words():\n    return '止まる語: ひかえ→記録 100%'\nWRITTEN_WORDS_HELP = words\n"
+        for impl, shown in ((table, True), ('', False), ('def words():\n    raise ValueError\nWRITTEN_WORDS_HELP = words\n', False)):
+            with FakeLayers(personal={'impl': impl}):
+                for run in (lambda: self.report_help(), lambda: coord_checkpoint.main(['--help'])):
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
+                        run()
+                    self.assertGreater(len(out.getvalue()), 200)
+                    self.assertEqual('ひかえ→記録 100%' in out.getvalue(), shown)
+
+    def report_help(self):
+        with mock.patch.object(sys, 'argv', ['coord-report', '--help']):
+            coord_report.main()
+
+
 class EditCard(unittest.TestCase):
     """担当が自分のカードの段階・今・次を直す (「stage を直して」と窓口へ頼まずに済むように)"""
 

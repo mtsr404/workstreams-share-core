@@ -279,6 +279,14 @@ def transcript_tail_state(worktree_name, roots=None, now_s=None):
     return max(tails, key=lambda t: t[2]) if tails else None
 
 
+def report_s(report):
+    """担当の最後の報告 {'at': 'YYYY-MM-DD HH:MM'} の時刻 (秒)。読めなければ 0"""
+    try:
+        return time.mktime(time.strptime(str((report or {}).get('at') or '')[:16], '%Y-%m-%d %H:%M'))
+    except ValueError:
+        return 0
+
+
 def child_states(config, live_children, now_s, open_asks=(), tail_of=transcript_tail_state, state=None, busy=None):
     """担当ごとの状態: 作業中 / 手が空いて待っている / 窓口の返事待ち / 状態が分からない。実行環境の今の状態が取れない担当は会話記録の最後から出す。
     1 つの worktree の 2 つ目のセッションの止まりは sync_notices の PARALLEL-SESSION が見る。
@@ -297,6 +305,11 @@ def child_states(config, live_children, now_s, open_asks=(), tail_of=transcript_
             since = max(float(v.get('last_at_ms') or 0), float(v.get('direct_user_at_ms') or 0)) / 1000
             text, source = str(v.get('last_text') or ''), 'live'
             last_role = 'assistant' if float(v.get('last_at_ms') or 0) >= float(v.get('direct_user_at_ms') or 0) else 'user'
+            if not since:  # 会話を要約した直後などは、実行環境に最後の動きの時刻が無い。0 から数えず、会話記録か最後の報告の時刻を使う
+                since = (tail_of(child) or (None, '', 0))[2] or report_s(v.get('last_report'))
+            if not since:
+                out[child] = {'state': '状態が分からない', 'since_s': None, 'text': text, 'source': 'none'}
+                continue
         else:
             tail = tail_of(child)
             if not tail:
