@@ -190,6 +190,11 @@ def after_reopened(row, at):
     return not row.get('reopened_at') or str(at or '')[:16] > str(row['reopened_at'])[:16]
 
 
+def names_done(row, text):
+    """文に「<タスクの id> 済」があるか。id の続きが違う別のタスク (F-a に対する F-a-2) の済みは読まない"""
+    return bool(re.search(r'(?<![A-Za-z0-9_-])' + re.escape(str(row.get('id'))) + r'(?![A-Za-z0-9_-])\S{0,4}\s*済', str(text or '')))
+
+
 def said_done(row, said):
     return done_text(row, said) is not None
 
@@ -198,7 +203,7 @@ def done_text(row, said):
     """持たせた後の「<タスクの id> 済み」の報告のうち、いちばん新しい文。無ければ None"""
     since = str((row.get('mover') or {}).get('handed_at') or '')[:16]
     hits = [(at, text) for at, text in said
-            if re.search(re.escape(row['id']) + r'\S{0,4}\s*済', text) and at[:16] >= since and after_reopened(row, at)]
+            if names_done(row, text) and at[:16] >= since and after_reopened(row, at)]
     return max(hits)[1] if hits else None
 
 
@@ -207,8 +212,7 @@ def status_says_done(row):
     後から「続ける」と書いたとき・窓口が今の文を書き直したときは、今の文が替わるので当たらない。報告の後に持たせ直したタスクにも当てない"""
     mover = row.get('mover') or {}
     return mover.get('kind') == 'child' and str(mover.get('reported_at') or '')[:16] >= (str(mover.get('handed_at') or '')[:16] or '0') \
-        and after_reopened(row, mover.get('reported_at')) and bool(
-        re.search(re.escape(str(row.get('id'))) + r'\S{0,4}\s*済', str(row.get('status') or '')))
+        and after_reopened(row, mover.get('reported_at')) and names_done(row, row.get('status'))
 
 
 DONE_TEXT_MAX = 200

@@ -253,6 +253,12 @@ class EditCard(unittest.TestCase):
             self.assertIsNotNone(coord_report.edit_card('/coord', 'child-k', field, value, run=self.run_fake()))
         self.assertEqual(self.calls, [])
 
+    def test_the_child_can_clear_its_wait_but_not_the_other_fields(self):
+        self.assertIsNone(coord_report.edit_card('/coord', 'child-k', 'wait-until', ' ', run=self.run_fake()))
+        self.assertEqual(self.calls[-1][-4:], ['--field', 'wait_until', '--value', ''])
+        for field in ('stage', 'now', 'next'):
+            self.assertEqual(coord_report.edit_card('/coord', 'child-k', field, '', run=self.run_fake()), '値が空')
+
     def test_wait_until_goes_to_the_wait_until_field_with_a_time_and_what(self):
         """時刻を待って止まるときは wait-until に「<時刻> <何を待つか>」を書く (止まる前の検査と監視が読む)"""
         self.assertIsNone(coord_report.edit_card('/coord', 'child-k', 'wait-until', '2015-03-28 09:00 朝の確認', run=self.run_fake()))

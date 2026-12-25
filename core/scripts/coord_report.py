@@ -3,7 +3,7 @@
 
   coord-report "<何をした・次に何をする>"
   coord-report card stage|now|next|wait-until "<値>" [欄 "<値>" ...]   (自分のカードの欄を直す。1 回で並べてよい。窓口に「stage を直して」と頼まない)
-  coord-report card wait-until "<YYYY-MM-DD HH:MM> <何を待つか>"   (時刻まで待って止まる。止まる前の検査はその時刻まで止まってよいと読み、監視がその時刻に起こす)
+  coord-report card wait-until "<YYYY-MM-DD HH:MM> <何を待つか>"   (時刻まで待って止まる。止まる前の検査はその時刻まで止まってよいと読み、監視がその時刻に起こす。待つ物が無くなったら値を "" にして消す)
   coord-report step add "<何をするか>" [--parent <タスクか作業の id>]   (作業を分けて記録する。下位のエージェントに渡す作業ごとに 1 件)
   coord-report step done <id> --evidence "<何で確認したか>" / step drop <id> --why "<やめた理由>" / step list
   coord-report task <タスクの id>   (読むだけ。窓口が持たせたタスクの全文の欄・元の受信箱の 1 通の本文・その id を書いた commit を出す。
@@ -184,9 +184,11 @@ def edit_card(coord_dir, child, field, value, run=subprocess.run):
     (止まる前の検査と再開は stage を読むので、担当が直せないと窓口が直すのを待って再開させられ続ける)。題・バッジは窓口が決める"""
     if field not in CARD_FIELDS:
         return f'直せる欄は {" / ".join(CARD_FIELDS)} だけ (題・バッジは窓口が決める)'
-    if not str(value).strip():
+    if not str(value).strip() and field != 'wait-until':
         return '値が空'
-    if field == 'wait-until':
+    if field == 'wait-until' and not str(value).strip():
+        field = 'wait_until'  # 空は、待つ物が無くなった印。消せないと、止まる前の検査が古い時刻まで止まってよいと読む
+    elif field == 'wait-until':
         if not WAIT_UNTIL_VALUE.match(str(value)):
             return 'wait-until は "<YYYY-MM-DD HH:MM> <何を待つか>" の形 (例: "2015-03-28 09:00 本人の朝の確認")'
         import coord_item_checks
@@ -225,7 +227,7 @@ def send_to_other(coord_dir, config, child, to, text, run=subprocess.run):
     return r.returncode, ((r.stdout or '') + (r.stderr or '')).strip()
 
 
-CARD_USAGE = '使い方: coord-report card stage|now|next|wait-until "<値>" [欄 "<値>" ...] (wait-until の値は "<YYYY-MM-DD HH:MM> <何を待つか>")'
+CARD_USAGE = '使い方: coord-report card stage|now|next|wait-until "<値>" [欄 "<値>" ...] (wait-until の値は "<YYYY-MM-DD HH:MM> <何を待つか>"。"" で消す)'
 
 
 def card_pairs(argv):

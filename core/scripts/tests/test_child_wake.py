@@ -629,6 +629,20 @@ class ContinueWhileWaiting(unittest.TestCase):
         self.state['children'][0]['next'] = 'F-other: 計測の終わり待ち'
         self.assertIsNone(self.stop())
 
+    def test_a_task_reported_done_is_not_named_until_it_is_reopened(self):
+        rows = self.state['ledger']['unassigned']
+        rows[1]['mover']['handed_at'] = '2015-04-14 10:00'
+        said = [('2015-04-14 11:00', 'F-other 済み: 画面で見た')]
+        with mock.patch.object(coord_wake.coord_movers, 'child_said', lambda child, dash: said):
+            self.assertIsNone(self.stop())
+            rows[1]['reopened_at'] = '2015-04-14 12:00'  # 済みの後に指摘が足された
+            self.assertIn('F-other', self.stop())
+            rows[1].pop('reopened_at')
+            said[:] = [('2015-04-14 09:00', 'F-other 済み: 前の分')]  # 持たせる前の報告
+            self.assertIn('F-other', self.stop())
+            said[:] = [('2015-04-14 11:00', 'F-other-2 済み: 別のタスク')]
+            self.assertIn('F-other', self.stop())
+
     def test_a_question_to_the_coordinator_still_lets_it_stop(self):
         self.state['todo'] = []
         self.tail.update(asked=T0, text='尋ねた')

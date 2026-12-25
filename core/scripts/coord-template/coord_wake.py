@@ -477,7 +477,7 @@ def may_stop(state, answers, child, tail, open_asks=(), now_s=None):
 
 
 def rows_to_continue(state, answers, child, text):
-    """本人の答えを待つ間に続けられるタスク: その担当が持つ開いたタスクから、答えを待つチケットのタスク・保留・ほかを待つタスク・待つ PR のあるタスクと、
+    """本人の答えを待つ間に続けられるタスク: その担当が持つ開いたタスクから、答えを待つチケットのタスク・保留・ほかを待つタスク・待つ PR のあるタスク・済みと報告したタスクと、
     何を待つかを担当が書いたタスク (本文・カード・持たせた後の報告の、待ちを書いた行に id がある) を除いた物"""
     if not coord_movers:
         return []
@@ -485,7 +485,8 @@ def rows_to_continue(state, answers, child, text):
     asked = {str(t.get(k)) for t in listed_items(state, answers, child) + named_items(state, answers, text) for k in ('ledger_row', 'task') if t.get(k)}
     waits = coord_common.row_waits(state or {})
     wait = coord_lang.pattern('wait_context')
-    lines = [('9', ln) for ln in str(text or '').splitlines()] + coord_movers.child_said(child, DASH)
+    reports = coord_movers.child_said(child, DASH)
+    lines = [('9', ln) for ln in str(text or '').splitlines()] + reports
     skip = coord_movers.sections_without_mover()
     held = {str(r.get('id')) for sec, r in coord_movers.open_rows(state or {}) if sec in skip}
     out = []
@@ -493,6 +494,8 @@ def rows_to_continue(state, answers, child, text):
         rid = str(r.get('id'))
         if rid in asked or rid in waits or rid in held or r.get('blocked_by') or r.get('pr') or coord_common.pr_waits(r):
             continue
+        if coord_movers.said_done(r, reports) or coord_movers.status_says_done(r):
+            continue  # 済みと報告した後は、確認して閉じるのは窓口の作業
         named = re.compile(r'(?<![\w-])' + re.escape(rid) + r'(?![\w-])')
         since = str((r.get('mover') or {}).get('handed_at') or (r.get('mover') or {}).get('at') or '')[:16]
         if not any(named.search(ln) and wait.search(ln) for at, said in lines if at[:16] >= since for ln in said.splitlines()):
