@@ -770,7 +770,12 @@ def written_text_refusal(command, session_id, find):
     errors = common.written_text_errors(seen) if hasattr(common, 'written_text_errors') else []
     if hasattr(common, 'noted'):  # 窓口のコピーが古いと、まだ無い
         common.noted(errors, 'block')
-    return (errors[0] + '。本人の答えが要るなら下書きで質問を出す (質問を出しても、答えを待たずに進められる作業は進める)') if errors else None
+    if not errors:
+        return None
+    import coord_rewrite
+    words = len(set(coord_rewrite.rewrite(seen)[1]))
+    fix = f'。このうち {words} 語は、先に coord-report check --fix <本文のファイル> を流すと置き換わる' if words else ''
+    return errors[0] + fix + '。本人の答えが要るなら下書きで質問を出す (質問を出しても、答えを待たずに進められる作業は進める)'
 
 
 def number_refusal(command, session_id, find):

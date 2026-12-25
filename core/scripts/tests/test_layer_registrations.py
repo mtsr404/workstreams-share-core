@@ -173,7 +173,7 @@ class Registrations(unittest.TestCase):
     def test_every_registered_name_is_tried(self):
         names = {n for n in registered_names() if n.isupper()} - {'CTX_KEYS', 'MOMENT_NAMES', 'WORK_STAGES', 'SHARED_BRANCHES',
                                                                    'BASE_BRANCH', 'PR_WAIT_EXTRA', 'UNWRAPPED_LINE_HEADS', 'WORDS',
-                                                                   'MERGE_HOLD', 'WRITTEN_WORDS_HELP'}  # 例外を出したときは test_ask_gates・test_coord_report が試す
+                                                                   'MERGE_HOLD', 'WRITTEN_WORDS_HELP', 'WRITTEN_TEXT_REWRITE'}  # 例外を出したときは test_ask_gates・test_coord_report が試す
         self.assertEqual(sorted(names - set(READERS) - set(VALUES)), [], 'README の登録の名前に、試しの読み手が無い')
         self.assertEqual(sorted((set(READERS) | set(VALUES)) - names), [], 'README に無い名前を試している')
 

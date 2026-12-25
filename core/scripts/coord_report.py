@@ -8,8 +8,10 @@
   coord-report step done <id> --evidence "<何で確認したか>" / step drop <id> --why "<やめた理由>" / step list
   coord-report task <タスクの id>   (読むだけ。窓口が持たせたタスクの全文の欄・元の受信箱の 1 通の本文・その id を書いた commit を出す。
                                     手渡しの文は 1 行を 160 字で切るので、全文はここで読む)
-  coord-report check <送る文のファイル>   (送らずに見るだけ。窓口へ送る時と同じ文のチェックを全部流し、直すことを一度に出す。
-                                    送る時は 1 つずつ止まるので、長い文は先にこれで見る)
+  coord-report check [--fix] <送る文のファイル>   (送らずに見るだけ。窓口へ送る時と同じ文のチェックを全部流し、直すことを一度に出す。
+                                    送る時は 1 つずつ止まるので、長い文は先にこれで見る。
+                                    --fix は、置き換え先が 1 つに決まる言い換えをファイルの中で替えてから見る。
+                                    報告・card・to は、送る前に同じ置き換えを自動でする。「」・` `・> の行は替えない)
   coord-report to <担当の名前> "<伝えること>"   (ほかの担当へ直接送る。窓口の受信箱には入らない。相手の宛先が見えない別の機械の担当も同じに使う。
                                     結果の受け渡し・確認・同じ作業の調整に使い、仕事を増やす・持ち主を変える依頼は窓口に送る)
 
@@ -123,6 +125,25 @@ def words_help():
     表を見ずに書くと、止められた語を 1 つずつ直して何度も送り直す"""
     fn = layers.guarded(layers.impl_value('WRITTEN_WORDS_HELP'), 'WRITTEN_WORDS_HELP')
     return str(fn() or '') if callable(fn) else ''
+
+
+def reworded(text, out=None):
+    """送る前に言い換えを替えた文。替えた語は 1 行で出す (黙って替えると、書いた担当が自分の文と違うことに気づけない)"""
+    import coord_rewrite
+    new, pairs = coord_rewrite.rewrite(text)
+    if pairs:
+        print(coord_rewrite.note(pairs), file=out or sys.stderr)
+    return new
+
+
+def fix_file(path):
+    """送る本文のファイルの言い換えを、その場で替える"""
+    with open(os.path.expanduser(path), encoding='utf-8') as f:
+        text = f.read()
+    new = reworded(text, sys.stdout)
+    if new != text:
+        with open(os.path.expanduser(path), 'w', encoding='utf-8') as f:
+            f.write(new)
 
 
 def append_report(coord_dir, child, text):
@@ -335,22 +356,25 @@ def main():
         if not found:
             print(f'このセッションは窓口の{layers.child_word()}として登録されていない', file=sys.stderr)
             return 1
-        code, out = send_to_other(*found, sys.argv[2], sys.argv[3].strip())
+        code, out = send_to_other(*found, sys.argv[2], reworded(sys.argv[3].strip()))
         print(out, file=sys.stdout if code == 0 else sys.stderr)
         return code
     if len(sys.argv) >= 2 and sys.argv[1] == 'check':
-        if len(sys.argv) != 3:
-            print('使い方: coord-report check <送る文のファイル>', file=sys.stderr)
+        fix, files = '--fix' in sys.argv[2:], [x for x in sys.argv[2:] if x != '--fix']
+        if len(files) != 1:
+            print('使い方: coord-report check [--fix] <送る文のファイル>', file=sys.stderr)
             return 2
         found = find_child(runtime.session_id(), layers.registry_files())
         if not found:
             print(f'このセッションは窓口の{layers.child_word()}として登録されていない', file=sys.stderr)
             return 1
         import coord_send_guard
-        text = coord_send_guard.read_text_file(sys.argv[2])
-        if text is None:
-            print(f'{sys.argv[2]} を読めない', file=sys.stderr)
+        if coord_send_guard.read_text_file(files[0]) is None:
+            print(f'{files[0]} を読めない', file=sys.stderr)
             return 2
+        if fix:
+            fix_file(files[0])
+        text = coord_send_guard.read_text_file(files[0])
         errors = coord_send_guard.text_errors(found, text)
         print(f'直すこと {len(errors)} 件:\n' + '\n'.join(f'- {e}' for e in errors) if errors else '通る')
         return 1 if errors else 0
@@ -364,7 +388,7 @@ def main():
             print(f'このセッションは窓口の{layers.child_word()}として登録されていない', file=sys.stderr)
             return 1
         for field, value in pairs:
-            err = edit_card(found[0], found[2], field, value)
+            err = edit_card(found[0], found[2], field, reworded(value))
             if err:
                 print(f'{field}: {err}', file=sys.stderr)
                 return 2
@@ -382,6 +406,7 @@ def main():
         print(f'このセッションは窓口の{layers.child_word()}として登録されていない。{runtime.cmd("send")} で送る', file=sys.stderr)
         return 1
     coord_dir, config, child = found
+    text = reworded(text)
     errors = written_text_errors(coord_dir, text)
     if errors:
         print(errors[0] + '。書き直して残し直す', file=sys.stderr)
