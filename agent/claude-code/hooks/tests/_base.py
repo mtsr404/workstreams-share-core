@@ -10,11 +10,14 @@ HOOKS = os.path.dirname(HERE)
 SKILL = os.path.normpath(os.path.join(HOOKS, '..', '..', '..'))
 TEMPLATE = os.path.join(SKILL, 'scripts', 'coord-template')
 os.environ['WORKSTREAMS_SKILL'] = SKILL
-os.environ.setdefault('COORD_TRIALS_DIR', __import__('tempfile').mkdtemp(prefix='coord-test-trials-'))  # フックの試しの記録を本物に書かない
 for p in (os.path.join(SKILL, 'scripts'), TEMPLATE):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import own_tmp  # noqa: E402
+
+own_tmp.start()
+os.environ.setdefault('COORD_TRIALS_DIR', __import__('tempfile').mkdtemp(prefix='coord-test-trials-'))  # フックの試しの記録を本物に書かない
 import runtime  # noqa: E402
 
 

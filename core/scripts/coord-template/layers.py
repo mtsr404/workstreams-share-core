@@ -21,6 +21,10 @@ import json
 import os
 import sys
 
+if 'unittest' in sys.modules:  # テストの一時フォルダは、プロセスごとに 1 つにまとめて終わりに消す
+    import own_tmp
+    own_tmp.start()
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, 'config.json')
 KINDS = ('runtime', 'machine', 'codehost', 'agent', 'project', 'personal')

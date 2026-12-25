@@ -192,12 +192,12 @@ def deps(cfg, out):
 
 def run_tests(cfg, out, jobs, log):
     """組み立てたフォルダのコピーでテストを流す (テストがフォルダに残す物を、入れるフォルダに残さない)。落ちたファイルの数を返す"""
-    tmp = tempfile.mkdtemp(prefix='workstreams-test-')
+    tmp = tempfile.mkdtemp(prefix=f'ws-tmp-{os.getpid()}-')  # 強制終了で残っても、次のテストが消す名前 (own_tmp.py)
     try:
         root = os.path.join(tmp, 'skill')
         shutil.copytree(out, root, symlinks=True)
         files = sorted(glob.glob(os.path.join(root, '**', 'tests', 'test_*.py'), recursive=True))
-        env = {**os.environ, 'COORD_REGISTRY_DIR': tempfile.mkdtemp(dir=tmp), 'COORD_TRIALS_DIR': tempfile.mkdtemp(dir=tmp),
+        env = {**os.environ, 'TMPDIR': tmp, 'COORD_REGISTRY_DIR': tempfile.mkdtemp(dir=tmp), 'COORD_TRIALS_DIR': tempfile.mkdtemp(dir=tmp),
                'COORD_TOOL_NODE': node_bin(cfg), 'PYTHONDONTWRITEBYTECODE': '1'}
 
         def one(f):

@@ -12,7 +12,7 @@
     "format": "biome check --write .",
     "lint": "biome check .",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"test/**/*.test.ts\""
+    "test": "node --import ./test/support/own-tmp.ts --test \"test/**/*.test.ts\""
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",

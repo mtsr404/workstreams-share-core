@@ -21,6 +21,10 @@ import sys
 import tempfile
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'coord-template')
+sys.path.insert(0, TEMPLATE)
+import own_tmp  # noqa: E402
+
+own_tmp.start()  # レイヤーを読む前に作る一時フォルダも、終わりに消える所に入れる
 
 
 def _forget_layer_modules():

@@ -9,5 +9,5 @@ npx biome check .
 echo "== 型"
 npx tsc --noEmit
 echo "== テスト"
-node --test "test/**/*.test.ts"
+node --import ./test/support/own-tmp.ts --test "test/**/*.test.ts"
 echo "CHECK_OK"

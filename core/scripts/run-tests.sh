@@ -6,7 +6,7 @@
 set -euo pipefail
 REAL_HOME="$HOME"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TMP_HOME="$(mktemp -d)"
+. "$HERE/owned-tmp.sh"; owned_tmp; TMP_HOME="$OWNED_TMP"
 trap 'rm -rf "$TMP_HOME"' EXIT
 links="$(cd "$HERE/coord-template" && python3 -c 'import layers; print("\n".join(str(x) for x in layers.value("test_home_links", []) or []))')"
 while IFS= read -r rel; do

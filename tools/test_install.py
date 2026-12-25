@@ -13,6 +13,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PUBLIC = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(PUBLIC, 'core', 'scripts', 'coord-template'))
+import own_tmp  # noqa: E402
+
+own_tmp.start()  # 試しの組み立てが撮る画面なども、終わりに消える所に入れる
 
 
 def read(path):
