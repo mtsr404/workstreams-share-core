@@ -18,7 +18,7 @@
 足したコマンドや既にあるコマンドの既定は subcommand_parser(sub, '<コマンド>', '<下のコマンド>') で引いて set_defaults で替えられる。
 
 コアが読むレイヤーの値の鍵 (どのレイヤーの layer.json・values.d に置いてもよい。layers.value で使う時に読み、後のレイヤーが勝つ) と、
-窓口ごとの設定 (config.json) の鍵は、README の「コアの設定の鍵」に全部書いてある (鍵の一覧はそこの 1 か所だけに持つ)。
+窓口ごとの設定 (config.json) の鍵は、README の「コアの設定のキー」に全部書いてある (鍵の一覧はそこの 1 か所だけに持つ)。
 night_tidy_at・intake_times・priority_order のように同じ名前のレイヤーの値もあるものは、config の方を先に読む。
 git を使う (閉じる前の worktree の確認 worktree_facts が git status・git log を読む。git はコアの前提)。
 """
@@ -665,7 +665,7 @@ def intake(a):
            **({'minutes': [m for m in a.minutes]} if pairs else {})}
     with open(os.path.join(DASH, coord_common.INTAKE_LOG), 'a', encoding='utf-8') as f:
         f.write(json.dumps(row, ensure_ascii=False) + '\n')
-    print(f"入口の読み直しを記録した: 読んだ {len(reads)} 件・拾った {row['picked']} 件")
+    print(f"材料の読み直しを記録した: 読んだ {len(reads)} 件・拾った {row['picked']} 件")
 
 
 # ---- ledger ----

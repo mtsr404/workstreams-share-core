@@ -130,6 +130,17 @@ class StewardTakesTheReviewNotices(unittest.TestCase):
         self.assertEqual(len(self.flush(NOW_S + 1800)[0]), 1)
         self.assertEqual(self.flush(NOW_S + 9999), ([], []))  # 空なら送らない
 
+    def test_reason_of_a_refused_send_is_logged_and_told(self):
+        import subprocess
+        import sync_notices
+        import sync_watches
+        for code, err, why in ((1, '送らなかった:\n 文に使えない値がある', '送らなかった: 文に使えない値がある'), (3, '', '終わりの値 3')):
+            with mock.patch.object(sync_watches.subprocess, 'run', return_value=subprocess.CompletedProcess([], code, '', err)), mock.patch('builtins.print') as say:
+                self.assertFalse(sync_watches.send_to_child('keeper-a', 'MOVER-DUE 1 件', '行'))
+            self.assertIn(why, ' '.join(str(x) for x in say.call_args.args))
+            self.assertIn(f'理由: {why}', sync_notices.undelivered_notice(('MOVER-DUE 1 件', '行'), 'keeper-a')[1])
+        self.assertNotIn('理由: ', sync_notices.undelivered_notice(('MOVER-DUE 1 件', '行'), 'keeper-a')[1])  # 前の理由を次に使わない
+
     def test_digest_that_cannot_be_delivered_goes_to_the_coordinator(self):
         self.deliver(self.CONFIG)
         self.assertIn('keeper-a に届かず', self.flush(NOW_S, ok=False)[1][0][0])

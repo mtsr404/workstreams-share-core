@@ -1804,7 +1804,7 @@ CHILD_ASK_NOTE_MIN = 15
 CLOSED_STAGES = ('閉じた', '本人が消した')  # 閉じた担当のカードの段階の書き出し 
 
 
-# ---- 毎日の入口の読み直し (INTAKE-DUE) ----
+# ---- 毎日の材料の読み直し (INTAKE-DUE) ----
 # 入口を読むのは取り組みの始めの 1 回だけにしない (SKILL.md の入口の決まり)。毎日決まった時刻に、その日の入口 (議事録・チャット) を読み、地図に足したかを残す
 # 時刻はレイヤーの値 intake_times (config.json の intake_times で差し替えられる)
 INTAKE_LOG = 'intake.jsonl'

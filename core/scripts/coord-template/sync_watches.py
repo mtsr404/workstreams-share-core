@@ -29,10 +29,18 @@ def write_state(state, actor):
     return refused
 
 
+SEND_WHY = {}  # 自動の通知を送れなかった担当と、最後の理由。窓口へ回す文 (sync_notices.undelivered_notice) が読む
+
+
 def send_to_child(child, subject, body):
-    """窓口の設定の担当 child (作業の記録の担当・監査役など) へ、自動の通知 (件名と本文) を coord.py send で送る。送れたか"""
+    """窓口の設定の担当 child (作業の記録の担当・監査役など) へ、自動の通知 (件名と本文) を coord.py send で送る。送れたか。
+    送れなければ理由をログに出し、SEND_WHY に残す (理由が無いと、文の内容で断られたのか相手が止まっているのかを見分けられない)"""
     coord = os.path.join(HERE, 'coord.py')
     r = subprocess.run([sys.executable, coord, 'send', child, '--text', f'{AUTO_HEADER}\n{subject}\n{body}'], capture_output=True, text=True, timeout=150)
+    SEND_WHY.pop(child, None)
+    if r.returncode != 0:
+        SEND_WHY[child] = ' '.join((r.stderr or r.stdout or '').split())[-300:] or f'終わりの値 {r.returncode}。理由の出力が無い'
+        print(time.strftime('%Y-%m-%d %H:%M:%S'), f'send error {child} ({subject[:60]}): {SEND_WHY[child]}', flush=True)
     return r.returncode == 0
 
 

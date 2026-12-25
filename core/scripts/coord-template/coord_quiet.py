@@ -22,7 +22,8 @@ WORD_BACK_S = 2 * 24 * 3600  # 監視が見る言葉の古さ。見た言葉の 
 SEEN = 'requests-quiet-seen.json'
 WORD_CHARS = 300
 CHUNK = 200
-ANSWER_REF = re.compile(r'(?:answers\[|(?<![\w-])d)(\d{1,6})(?!\d)')
+ANSWER_REF = re.compile(r'(?:answers?\s?[\[:]?\s?|(?<![\w-])d|答え\s?)(\d{1,6})(?![\d/:])')
+TIME_REF = re.compile(r'(?<!\d)(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{2})(?!\d)')  # 「<月/日> <時:分> に … と答えた」のように、時刻で指した答え
 EVENT_REF = re.compile(r'(?<![\w-])ev-\d+')
 PR_REF = re.compile(r'(?<![\w#])([\w.-]*#\d+)')
 
@@ -65,6 +66,12 @@ def refs(evidence, dash, state, answers, now):
     other += [f"閉じたタスク {r['id']} ({r.get('closed_how')} {r.get('closed_at')}): {_line(r.get('what'), 200)} / 証拠: {_line(r.get('evidence'), 200)}"
               for r in _done_rows(state, ev)]
     return said, other
+
+
+def words_at(text, words, now, limit=6):
+    """文が「月/日 時:分」で指す時刻の、本人の言葉 [(時刻, 文)]。番号を書かずに時刻だけで答えを指す根拠があり、番号だけを引くと「その答えは無い」と判定した"""
+    marks = {f'{int(a):02d}-{int(b):02d} {int(h):02d}:{m}' for a, b, h, m in TIME_REF.findall(str(text or ''))}
+    return [(str(w.get('at')), str(w.get('text') or '')) for w in words if str(w.get('at') or '')[5:][:11] in marks and str(w.get('at')) <= now][:limit] if marks else []
 
 
 def quiet_fix(row, evidence, dash, state, words, pr, now_s):

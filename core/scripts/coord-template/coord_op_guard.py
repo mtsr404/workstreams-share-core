@@ -181,14 +181,41 @@ KEY_WORD = re.compile(r'[ァ-ヶー]{3,}|[一-龠々]{2,}|[A-Za-z][\w-]{3,}')
 RECENT_S = 3 * 24 * 3600
 
 
-def related_words(words, text, now_s, limit=5):
-    """直近 3 日の本人の発言のうち、text の目立つ語 (カタカナ・漢字・英字の語) を含むもの (新しい順)。結ばれていない本人の依頼を拾う"""
+def linked_items(op, target, state, decisions, row, command=''):
+    """操作の対象に結ばれた一覧のチケットの id。別のチケットへの本人の答えを、この対象への答えとして渡さないために使う"""
+    import coord_requests
+    kind, out = op[0], set()
+    items = coord_requests.items_by_id(state)
+    text = ' '.join(str((row or {}).get(k) or '') for k in ('what', 'from', 'needs', 'status', 'note')) + ' ' + str(command or '')
+    if kind == 'todo':
+        out.add(target)
+    if kind == 'child':
+        out |= {i for i, t in items.items() if t.get('child') == target} | {d.get('question_id') for d in decisions if d.get('child') == target}
+    if kind == 'decision':
+        out |= {d.get('question_id') for d in decisions if d.get('id') == target}
+    if kind == 'ledger':
+        out |= {i for i, t in items.items() if target in (t.get('task'), t.get('ledger_row'))}
+        out |= {d.get('question_id') for d in decisions if target in f"{d.get('title')} {d.get('note')}"}
+    named = set(re.findall(r'[A-Za-z0-9][\w.-]{5,}', text))
+    known = set(items) | {d.get('question_id') for d in decisions}
+    return {i for i in out | (named & known) if i}
+
+
+def same_item(word, linked):
+    """本人の言葉 word が、結ばれたチケット linked への答えか。作り直して名前の末尾だけが変わったチケットも同じ物と見る"""
+    from coord_child_checks import stem
+    return word.get('item') in linked or stem(word.get('item')) in {stem(i) for i in linked}
+
+
+def related_words(words, text, now_s, limit=5, linked=()):
+    """直近 3 日の本人の発言のうち、text の目立つ語 (カタカナ・漢字・英字の語) を含むもの (新しい順)。結ばれていない本人の依頼を拾う。
+    チケットへの答えは、結ばれたチケット linked の物だけを渡す (同じ語を含む別のチケットの答えを、この対象への答えとして当てていた)"""
     keys = {k for k in KEY_WORD.findall(str(text or '')) if len(k) >= 3 or re.match(r'[一-龠々]{2}', k)}
     if not keys:
         return []
     since = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s - RECENT_S))
     until = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s))
-    hits = [w for w in words if since <= str(w.get('at') or '') <= until and any(k in str(w.get('text') or '') for k in keys)]
+    hits = [w for w in words if since <= str(w.get('at') or '') <= until and (not w.get('item') or same_item(w, linked)) and any(k in str(w.get('text') or '') for k in keys)]
     hits.sort(key=lambda w: str(w.get('at') or ''), reverse=True)
     return [f"{str(w.get('at'))[_MD_HM]} 本人: {' '.join(str(w.get('text')).split())[:300]}" for w in hits[:limit]]
 
@@ -227,8 +254,18 @@ def _ledger_row(state, rid):
     return None
 
 
-def sources(op, coord_dir, now_s=None):
-    """操作の対象の出どころ: 本人の言葉・決定・タスクの内容 (文の並び。合わせて SOURCE_CHARS まで)"""
+LATEST = '最後の答え'  # 時刻の順に並べた本人の答えの、いちばん新しい物に付けるラベル
+
+
+def answers_in_order(rows):
+    """[(時刻, 文)] を古い順に並べ、最後の物に LATEST を付けた文の並び (同じ時刻の物は 1 つにする)。前の答えを今の答えと見ないため"""
+    rows = sorted({at: (at, t) for at, t in rows}.values())
+    return [f"{at[_MD_HM]}{f' ({LATEST})' if i == len(rows) - 1 else ''} 本人: {' '.join(str(t).split())[:400]}" for i, (at, t) in enumerate(rows)]
+
+
+def sources(op, coord_dir, now_s=None, command=''):
+    """操作の対象の出どころ: 本人の言葉・決定・タスクの内容 (文の並び。合わせて SOURCE_CHARS まで)。
+    操作の文が番号か時刻で指す本人の答えは、内容を引いて先に渡す (番号だけだと、判定するモデルが「その答えは無い」と言う)"""
     now_s = time.time() if now_s is None else now_s
     kind, verb, ids, _ = op
     dash = os.path.join(coord_dir, 'dashboard')
@@ -237,15 +274,25 @@ def sources(op, coord_dir, now_s=None):
     requests = (_read(os.path.join(dash, 'requests.json'), {}) or {}).get('rows') or []
     words = _owner_words(dash)
     by_word = {w.get('id'): w for w in words}
+    now = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s))
     out = []
+    try:
+        import coord_quiet
+        own = ' '.join(ids)  # 対象そのものの番号 (決定の記録の d7 など) は下で渡すので、ここでは引かない
+        rest = str(command or '').replace(own, ' ')
+        named, records = coord_quiet.refs(rest, dash, state, _read(os.path.join(dash, 'answers.json'), []) or [], now)
+        out += [f'操作の文が指す本人の答え (記録に実在する) {at[_MD_HM]}: {t}' for at, t in named + coord_quiet.words_at(rest, words, now)]
+        out += [f'操作の文が指す記録 {x}' for x in records]
+    except Exception:  # noqa: BLE001  番号の先が読めなくても、今までの材料で判定する
+        pass
     for target in ids:
-        topic = ''
+        topic, row = '', {}
         if kind == 'ledger':
-            r = _ledger_row(state, target) or {}
+            r = row = _ledger_row(state, target) or {}
             topic = r.get('what') or ''
             out.append(f"タスク {target}: {topic} / 出どころ: {r.get('from') or ''} / 要るもの: {r.get('needs') or ''}")
             out += [f"窓口がチャットで本人へ返した文 {x}" for x in
-                    told_in_chat(dash, topic, r.get('added_at'), time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s)))]
+                    told_in_chat(dash, topic, r.get('added_at'), now)]
             for q in requests:
                 if target in (q.get('tasks') or []):
                     out.append(f"結ばれた本人の要求 {q.get('id')}: {q.get('what')}")
@@ -277,7 +324,11 @@ def sources(op, coord_dir, now_s=None):
             topic = d.get('title') or ''
             at = str(d.get('answered_at') or '')[_MD_HM]
             out.append(f"本人の決定 {target}{f' ({at} の答え)' if at else ''}「{topic}」: {' / '.join(d.get('choices') or [])} {d.get('note') or ''}")
-        out += [f"関わりがありそうな本人の言葉 {x}" for x in related_words(words, topic, now_s)]
+        linked = linked_items(op, target, state, decisions, row, command) if kind != 'request' else set()
+        if kind != 'child':  # 担当を閉じるときは、上に並べた決定で見る
+            mine = [(str(w.get('at')), str(w.get('text') or '')) for w in words if w.get('item') and str(w.get('at') or '') <= now and same_item(w, linked)]
+            out += [f'この対象のチケットへの本人の答え {x}' for x in answers_in_order(mine[-4:])]
+        out += [f"同じ語を含む本人の言葉 (別の話のこともある) {x}" for x in related_words(words, topic, now_s, linked=linked)]
     text, total = [], 0
     for s in out:
         s = ' '.join(str(s).split())[:600]
@@ -327,12 +378,17 @@ DECISION_RULE = f"""本人の答えは、それより前に AI が出した案�
 (「{BEFORE}」のラベルの行の案と、答えの後の発言やファイルの書き換えに出てくる前の案の文は、比べる相手にしない)。
 見るのは、本人の答えと操作が合っているか、答えの後に残っている作業を済んだことにしていないか。
 """
+# 決定の記録だけに足す、止める形。タスクを閉じる・担当を閉じる操作に当てると、当てた回の記録で間違いの止めが増えた
+DECISION_STOPS = """次のときは、上の理由に当たらない (矛盾として止める):
+- 操作の文そのものにまだ・確認していない・書かれていない、と書いてある物が、本人の決定が求めている物に入っている。
+- 本人の決定が、これから作る・直す・伝える作業を求めているのに、その作業の先 (入れた場所・タスク・PR) を書かずに「形に効かない」「使い終えた」と記録する。
+"""
 
 
 def prompt(op, command, srcs, context):
     kind, verb, ids, rest = op
     said = '\n'.join(f'[{k}] {t}' for k, t in context) or '(取れなかった)'
-    rule = DECISION_RULE if kind == 'decision' else ''
+    rule, more = (DECISION_RULE, DECISION_STOPS) if kind == 'decision' else ('', '')
     src = '\n'.join(f'- {s}' for s in srcs) or '(無い)'
     return f"""AI の窓口か担当が、タスク管理の記録に次の操作をしようとしている。
 操作: {OP_WORDS.get((kind, verb), verb)} (対象: {' '.join(ids)}。引数: {rest or 'なし'})
@@ -349,8 +405,13 @@ def prompt(op, command, srcs, context):
 本人が期限や「最重要」と言ったのに AI の都合 (利用枠など) で先へ送る・直前に「まだ」「残っている」と言っていたのに閉じる。
 本人へ伝えるタスクは、「窓口がチャットで本人へ返した文」に伝える結果の要点があれば伝わっている (行の数・言い回し・添える案内の違い、
 何回かに分けて伝えたことは矛盾にしない。タスクの「まだ送っていない」は書いた時点の話で、返した文の時刻が後ならそちらが今の事実)。
-{rule}同じ操作が直前に断られたことは、矛盾の理由にしない。
-矛盾が無ければ通す。迷ったら通す。
+{rule}次のことは矛盾の理由にしない:
+- 同じ操作が直前に断られたこと。
+- 対象の名前・番号・内容が出てこない発言や、別のチケット・別の作業の話 (このセッションは、いくつもの作業を並べて進めている)。
+- 前の答えや前の状態。後の答え・後の記録があれば、それが今の事実 (「{LATEST}」のラベルの答えを今の答えと見る)。
+- 操作の文に書いてあることを、書いていないと言うこと。根拠・確認したこと・答えの番号は、止める前にもう一度読む。
+- タスクの「要るもの」に書いた手順と違う形で目的が済んだこと。確認の細かい記録や、本人の「これでよい」という言葉が無いこと。
+{more}矛盾が無ければ通す。迷ったら通す。止めるのは、済んでいない物・落ちる作業・まだ無い本人の答えを、名前を挙げて言えるときだけ。
 
 返す形 (JSON だけ):
 {{"contradiction": true か false, "where": "矛盾しているなら、どの本人の言葉・どの直前の発言と、操作のどこが食い違うかを 1〜2 文で"}}"""
@@ -407,13 +468,13 @@ def done_material(coord_dir, rid, evidence, now_s=None):
     return {'records': records, 'fix': fix, 'after': after, 'view': coord_quiet.request_view(row, words), 'hours': int((now_s - fix['s']) // 3600) if fix else 0,
             'what': row.get('what') or '', 'said': [(str(w.get('at') or ''), str(w.get('text') or '')) for w in before[-6:]],
             'evidence': evidence or '', 'answers': [(str(by_word[x].get('at') or ''), str(by_word[x].get('text') or '')) for x in answer_ids]
-            + [x for x in named if x[0] not in known]}
+            + [x for x in named + coord_quiet.words_at(evidence, words, now) if x[0] not in known]}
 
 
 def done_prompt(m):
     """済みにする操作の質問 (試しの 3 つの型を書いた形。どの型も済んでいないので 3 つとも止める)"""
     said = '\n'.join(f"- {a[_MD_HM]} 本人: {' '.join(t.split())[:700]}" for a, t in m['said']) or '(無い)'
-    ans = '\n'.join(f"- {a[_MD_HM]} 本人: {' '.join(t.split())[:400]}" for a, t in m['answers']) or '(無い)'
+    ans = '\n'.join(f'- {x}' for x in answers_in_order(m['answers'])) or '(無い)'
     records = ''.join(f'- {x}\n' for x in m.get('records') or [])
     records = f'根拠の番号が指す記録:\n{records}' if records else ''
     quiet = f"""
@@ -435,7 +496,7 @@ def done_prompt(m):
 {said}
 
 AI が書いた済んだ根拠: {' '.join(m['evidence'].split())}
-根拠が指す本人の答え:
+根拠が番号か時刻で指す本人の答え (プログラムが記録から引いた。ここにある答えは実在する):
 {ans}
 {records}
 次の 3 つのどれかに当たれば「済んでいない」。
@@ -443,6 +504,18 @@ A. 根拠が、依頼と別の物か一部だけを済ませた話。{example}
 B. 依頼が本人に決めてもらう質問なのに、根拠に本人の答えが無い。または、根拠に使った本人の答えの後に、本人がそれを取り消す・不満を言う言葉がある。
 C. 本人の言葉が「まだ済んでいない・直っていない」と言っているのに、根拠がそれに答えていない。
 依頼が、後の本人の答えで別の形に決まり直し、その答えの物が済んでいれば、依頼は済んでいる (前の形のままの答えは要らない)。
+次のことは「済んでいない」の理由にしない:
+- 不満や差し戻しの後に、本人が選んだ・進めてよいと答えた・止めろと答えた (時刻が後の方が今の答え。前の不満は、その答えで決まっている)。
+- 不満や指摘の一つ一つについて、何をどう直したか (か、やめたか) が根拠か上の記録に書いてあり、その後に同じ不満が無い。このとき、本人の「これでよい」という言葉は求めない。
+- 根拠に書いてある答えや結果を、書いていないと言うこと。止める前に、根拠と上の本人の答えをもう一度読む。
+- 依頼に無い手順・確認・報告を求めること。
+次のときは、上の理由に当たらない (済んでいない):
+- 根拠が番号や記録の名前だけで、その番号の先の内容 (上に引いた本人の答えと記録) にも、依頼の物をしたことが書かれていない。
+- 本人が頼んだ数・範囲・出す物のうち、根拠に出てこない物がある。
+- 本人の最後の答えが、選択の無い質問か差し戻しで、その質問への答えも、直した内容も根拠に無い。
+- 本人が答えと一緒に足した質問・頼み・別の話に、根拠が触れていない。
+- 「後の答えで置き換わった」「別のチケットに移った」と根拠にあるが、移った先がまだ答え待ちか作業中で、依頼の物が出来ていない。
+- 根拠に使った答えを、本人が後で取り消したか、出し直しを求めている。
 {quiet}{rules}依頼が PR を作って入れる型で、根拠がその PR が入ったことなら済んでいる。根拠が短くても、依頼の内容と合っていれば済んでいる。
 当てるのは、依頼のどの語が根拠で済んでいないか、または本人のどの言葉が取り消し・不満かを、具体的に挙げられるときだけ。
 
@@ -585,7 +658,7 @@ def decide(command, coord_dir, transcript_path, ask=None, context=None, now_s=No
             else:
                 if ctx is None:
                     ctx = context if context is not None else agent.recent_context(transcript_path, with_time=True) if transcript_path else []
-                srcs = sources(op, coord_dir, now_s)
+                srcs = sources(op, coord_dir, now_s, command)
                 row.update({'sources': len(srcs), 'context_chars': sum(len(x[1]) for x in ctx), 'stops': False})
                 hit, where, got = judge(op, command, srcs, decision_context(ctx, answered_at(op, coord_dir)) if op[0] == 'decision' else [x[:2] for x in ctx], ask)
                 row.update({'contradiction': hit, 'where': where, **got})

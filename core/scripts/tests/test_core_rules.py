@@ -27,7 +27,7 @@ tests/ と、組み立てでアダプターが入る coord-template/layers/ は�
    呼び名は layers.child_word()・layers.parent_word() (値 role_words。既定「担当」「窓口」) で構築、文を見分ける正規表現も同じ語から使う時に作る。
    別の意味の語 (タスクの親子・worktree の親・子プロセスなど) は KO_OK・KO_STR_OK・KO_STR_FUNCS で許す
 8. コアが読む config.json の鍵 (`cfg.get('<鍵>')`・`config['<鍵>']`・`load_config().get('<鍵>')`) と `layers.value('<鍵>')` の鍵は、
-   README の「コアの設定の鍵」(窓口の設定の鍵と前の版との互換を含む) に全部ある
+   README の「コアの設定のキー」(窓口の設定の鍵と前の版との互換を含む) に全部ある
 """
 import ast
 import os
@@ -856,10 +856,10 @@ def read_keys(path):
 
 
 def setting_names():
-    """README の「コアの設定の鍵」(窓口の設定の鍵・前の版との互換を含む) に `鍵` で書いた名前"""
+    """README の「コアの設定のキー」(窓口の設定の鍵・前の版との互換を含む) に `鍵` で書いた名前"""
     with open(README, encoding='utf-8') as f:
         text = f.read()
-    start = text.index('### コアの設定の鍵')
+    start = text.index('### コアの設定のキー')
     end = text.index('### 登録できる名前', start)
     return set(re.findall(r'`([^`]+)`', text[start:end]))
 
@@ -869,7 +869,7 @@ class SettingKeys(unittest.TestCase):
         listed = setting_names()
         hits = sorted({f'{rel(p)}:{ln} {kind} {key}' for p in core_files() for kind, key, ln in read_keys(p)
                        if key not in listed and not key.startswith('_')})
-        self.assertEqual(hits, [], 'コアが読む鍵が README の「コアの設定の鍵」に無い')
+        self.assertEqual(hits, [], 'コアが読む鍵が README の「コアの設定のキー」に無い')
 
     def test_check_finds_reads(self):
         import tempfile

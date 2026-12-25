@@ -1,4 +1,4 @@
-"""止める検査と注意だけの検査 (検査の名前で決める。AI の判定で止める検査は置かない)"""
+"""止めるチェックと注意だけの検査 (検査の名前で決める。AI の判定で止める検査は置かない)"""
 import os
 import sys
 import unittest
@@ -23,6 +23,14 @@ ITEM_ERRORS = (in_english,)
 
 
 class Split(unittest.TestCase):
+    def test_word_ending_in_sk_is_not_a_key(self):
+        import coord_item_checks as checks
+        tail = 'a1b2c3d4' * 4
+        for name in ('F-disk-cleanup-of-old-build-files-0309', 'task-list-for-the-new-shelf-order', 'RISK-review-of-the-whole-plan-0309'):
+            self.assertEqual(checks.secret_errors(f'- [found] {name}: 状態'), [], name)
+        for text in ('sk-' + tail, 'KEY=sk-' + tail, '(sk-' + tail + ')', '値はsk-' + tail, 'my_sk-' + tail, 'sk-' + 'proj-' + tail, 'xsk-' + 'ant-' + tail):
+            self.assertEqual(len(checks.secret_errors(text)), 1, text[:8])
+
     def test_secret_and_broken_shape_block_and_the_rest_warn(self):
         with FakeLayers():
             block, warn = cc.split_gate(cc.item_errors({**ITEM, 'decide': '', 'why': f'鍵は {SECRET}', 'options': []}) + cf.tag('mechanism_how_errors', ['注意だけ']))

@@ -72,7 +72,7 @@ bin/ws daemon --home <フォルダ> [--port <ポート>] [--stale-days <日数>]
 
 中央の場所は `WS_URL` か `WS_HOME`、トークンは `WS_TOKEN`・`WS_TOKEN_FILE`・`WS_HOME` の `ledger.token` のどれか、作業の記録は `--book` か `WS_LEDGER_BOOK`。
 
-## 検査
+## チェック
 
 ```
 npm test          # テスト (Node.js だけで走る)

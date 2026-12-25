@@ -34,7 +34,7 @@
 - 担当のチケットを取り込む: `todo add --id <id> --task <担当> --from-child <担当の .scratch/coord-points/<名前>.json>` (引数で書いた欄が勝つ)
 - 直す: `./coord.py todo edit <id> --field <欄> --value <値>`。説明・選択肢・図などを一緒に差し替えるときは `--set-file <{"欄": 値, ...} の JSON>` で、差し替えた後のチケットにチェックを 1 回掛ける (1 欄ずつだと、まだ古い別の欄で止まり、コマンドの外の書き換えに逃げることになる)
 - 出す: `./coord.py todo publish <id> [--at <順位>]`。decide は why の先頭に出る。同じ担当のほかの開いたチケットがあれば、全部を `--closes <id>...` (このチケットで置き換わるので閉じる) か `--keeps <id>... --keep-reason "<矛盾せず両方に答えが要る理由>"` に振り分ける (片方を選ぶと片方が無用になる矛盾した質問を並べて置かないため)。振り分けが無いと注意を出し、同じチケットの古い案は置き換えとして閉じる
-- 足す・出す・直すときに流れるチェック (何が止め、何が注意するか) は下の「止める検査と注意」
+- 足す・出す・直すときに流れるチェック (何が止め、何が注意するか) は下の「止めるチェックと注意」
 - 返事: `todo edit <id> --field reply --value …`。「調査させています」のような予告の返事は本人に見えない待ち (todo_waiting) へ移り、答えを書き直すと一覧に戻る。答えなのに予告に見えるときは `--show`。待ちが 2 時間たつと `TODO-WAITING-DUE`
 - 本人がコメントを返したチケット: ダッシュボードが答えを受けた時点で待ち (todo_waiting) へ移る (選択の付いた答えでは移らない)。返事 (reply) を書くと一覧へ戻る。返事のほかに何を求めるか (本文の作り直しなど) はレイヤーが決める (登録 `REMAKE_ERRORS`)
 - 並び: 本人が付けた高・中・低 → 重要さ・期限 → 今の並び (優先の種類は分類で、並びを決めない)。`todo move <id> --at N`・`todo priority <種類> <id>… [--due]`・`todo priority --missing`
@@ -47,7 +47,7 @@
 - 本人がログインしているブラウザで開く先 (ログインが要る外のサイトの画面): open に `{"kind":"browser","label":"<サイト> のログイン画面を開く","url":"https://…"}`。押すと本人のブラウザ (config.json の browser_profile、無ければレイヤーの値 browser_profile。ブラウザの種類は PC の手順) を立ち上げて開く。ブラウザが閉じていても開く (ボタン 1 つで開けるように)。http・https の URL だけ。ほかの URL (kind url) は本人の画面で開く (実行環境の手順の「本人の画面で開く」)
 - 本人の作業に、ボタンで済む操作を足せる: `acts` = `[{"kind":"copy","path":…,"label":…}, {"kind":"tell","child":…,"text":…,"label":…}]`
 
-## 試しの検査 (coord_trials)
+## 試しのチェック (coord_trials)
 
 スキルに足すチェック・フック・監視は、期限付きの試しにする。足したままにすると、チェックが増え続けて手が遅くなり、外す道も無くなるため。
 
@@ -61,7 +61,7 @@
 - 数え方: 記録 (`runs-YYYYMM.jsonl`) は月に数十万行になるので、一覧のページ・期限の下書き・見直しは、記録を (日, 名前) ごとに数えた索引 (同じフォルダの `index-YYYYMM.json`) から数える。索引は前に読んだ所から後ろの行だけを読んで足し、記録が縮んだら作り直す
 - 入っている全部のチェックのページ (ダッシュボードの `checks.html`): 試しだけでなく、スキル・リポジトリのフック・CI・個人のフックの全部を 1 件 1 行で並べ、30 日の回数と最後に当たった日を出す。`coord_checks.py` が登録とコードと記録から 1 日 1 回作る (手で書く一覧は無い)。「何が起きたら」は関数の docstring (CI は step の上のコメント) の最初の 1 文なので、チェックを足すときはそこに何が起きたら当たるかを書く
 
-## 止める検査と注意
+## 止めるチェックと注意
 
 コアのチェックの一覧はこのセクションだけに書く (ほかの文書はここを指す)。止めるチェックに当たると、何を直せば通るかを出して止まる。注意は文を出すだけで止めない。止めたもの・注意したものは `dashboard/publish-blocks.jsonl` に残り、`todo publish-blocks` が理由の名前 (`CHECK_MARKS`・`REASON_LABELS`) で数える。
 
@@ -95,7 +95,7 @@
 
 タスク (`ledger add`・`set`)・担当のカード・応答の終わり (フック)・担当が窓口へ送る文 (担当の送りのフック) を、書いて残す文のチェック (`WRITTEN_TEXT_ERRORS`) で止める (チケットの文では注意)。コアはこの並びに何も置かない (レイヤーが登録する)
 
-### レイヤーの検査
+### レイヤーのチェック
 
 実行環境・PC・コードホスト・エージェント・プロジェクト・個人のレイヤーが `impl.py` に登録したチェック (`ITEM_ERRORS`・`PUBLISH_ERRORS`・`ITEM_WARNINGS`・`WRITTEN_TEXT_ERRORS`・`RELAY_TEXT_ERRORS`・`OPEN_QUESTION_ERRORS`・`REJECTED_ITEM_ERRORS`・`CHILD_DRAFT_ERRORS`。名前の一覧は README の「登録できる名前」) は、コアのチェックの後に、レイヤーの順に流れる。止めるか注意かは上と同じく文の頭で分かれる。持ち主の好みや製品の決まりから来たチェックはこちらにある。何を止めるかと、その値は、そのレイヤーの決まり (`layers/<種類>/rules/tooling.md`)
 
@@ -149,7 +149,7 @@
 | `DRAFT-DUE` | 下書きのまま 30 分。`todo publish` か `todo close` |
 | `TODO-WAITING-DUE`・`OWNER-WORK-DUE`・`ANSWER-PENDING-DUE`・`CHECK` | 待ちのチケット・本人の作業・未処理の答え・点検の時刻 |
 | `LEDGER-DUE`・`LEDGER-NEGLECT`・`LEDGER-POSTPONED`・`OWNER-ASK-DUE`・`COORD-LEDGER-DUE`・`MOVER-DUE`・`WAIT-LOOK` | 作業の記録・本人の指摘・待つものの見直し。作業の記録の担当 (config の `ledger_steward`) が受ける。いなければ窓口 |
-| `INTAKE-DUE` | 毎日の入口の読み直しがまだ |
+| `INTAKE-DUE` | 毎日の材料の読み直しがまだ |
 | `TOPIC-RAISE`・`TOPIC-INCLUDE`・`TOPIC-RESEARCH`・`TOPIC-BUNDLE`・`TOPIC-COMMENT`・`TOPIC-UNDO` `<月>/<日> のトピック <番号>` | 本人が「議事録のトピック」で押した・コメントした・取り消した。コマンドの番号は `<日付>/<番号>` (例 `2015-03-30/8`。本人や一覧に見せる文での書き方は coordinator-rules.md の「本人への報告」)。作業にしたら `coord.py topics routed <番号>... --to "<先>"` (まとめたら `--bundle "<まとめの名前>"`)、詳細調査の結果は `coord.py topics result <番号> --text "…" --by "<担当>"` (要点は 1 行に 1 つ、改行で区切る)、コメントへの答えは `coord.py topics reply <番号> --text "…" --by "<書いた人>"` (返すまでそのトピックは本人の画面から隠れる) |
 | `NIGHT-TIDY-REPORT <日付>` | 夜の整理 (references/night-tidy.md) の結果。本文の `todo add --from-child` で結果のチケットを出し、担当が下書きした件は点検して出す |
 | `SERVER-RESTARTED` / `SERVER-DOWN` | ダッシュボードを再起動した / 起こせなかった |
@@ -160,9 +160,9 @@
 
 本人の答え・担当のセッションでの本人の発言・自動の通知・inbox の送り文と、窓口から担当への連絡を `dashboard/events.jsonl` に記録だけする (記録を読むコマンドは無い)。
 
-## 順番待ちの列と再起動
+## 順番待ちのキューと再起動
 
-- 列: 監視が毎分 `dashboard/coord-queue.json` に書く。内容は自動で渡せなかった本人の答え (いつも先頭)・片付いていない担当の質問 (同じ担当の同じチケットは最新の案だけ。古い案は済みとして扱う)・30 分を過ぎた下書き。通知 (status) は入れない。config の `coord_queue` が `live` なら (前の案との互換。README の「コアの設定の鍵」)、窓口が応答を終えるたびに、応答を終えたときのフック (レイヤーの決まり) が先頭の 1 件を渡す (同じ件は 2 回まで)。済みは一覧に出した・`--re`・`reply_to`・`child-asks done` で見分ける。内容は `./coord.py queue`
+- 列: 監視が毎分 `dashboard/coord-queue.json` に書く。内容は自動で渡せなかった本人の答え (いつも先頭)・片付いていない担当の質問 (同じ担当の同じチケットは最新の案だけ。古い案は済みとして扱う)・30 分を過ぎた下書き。通知 (status) は入れない。config の `coord_queue` が `live` なら (前の案との互換。README の「コアの設定のキー」)、窓口が応答を終えるたびに、応答を終えたときのフック (レイヤーの決まり) が先頭の 1 件を渡す (同じ件は 2 回まで)。済みは一覧に出した・`--re`・`reply_to`・`child-asks done` で見分ける。内容は `./coord.py queue`
 - 要約: `./coord.py brief` が `dashboard/brief.md` を書く (進行中の操作 = 出しかけのチケットと最後の止まり・チケットの保存先・担当ごとの質問・本人の直近の原文・承認の範囲・列の先頭)。会話の中だけで決まったことは `dashboard/brief-notes.md` に窓口が書く。`resume` も進行中の操作を出す
 - 再起動: `./coord.py restart --to <打ち込む先> --confirm` が要約を書いて、会話を消すコマンド (レイヤーの決まり) を送る。セッションの始めのフックが要約を決まりより先に戻す
 - 本人の答えは担当へその場で届け、窓口に借りに行かせない (指示が担当に届くまで何分も待たせない・窓口に集中させない)
@@ -249,7 +249,7 @@ coord.py などは窓口ごとのコピー。`scripts/update-coord.sh <coord の
 
 ## 人に送る文の裏付け
 - 本人が人に貼る・送る文を渡す作業のチケットは、文をファイルに置き、acts に `{"kind": "copy", "label": "文を写す", "path": "<文のファイル>", "done": "写した"}` を付ける。open で開かせるだけでは貼れない。無いときに止めるかはレイヤーの決まり
-- 人に送る文のチケットは、sources_read (原文で読んだ範囲)・facts_table (`| 事実 | 出典 | 確かさ |` の表のパス)・cross_check (経緯を知らない item_reader の突き合わせ、食い違い 0 件) が無いと出す前のチェックが注意を出す (「止める検査と注意」)。窓口のチケットの突き合わせは `coord.py outgoing crosscheck <id>`、担当は `coord-checkpoint crosscheck <名前>`。文か表が変わったら流し直し、2 回目の案からは why の 1 行目に「前の案の誤り: …」。差し戻しの数の前後は `coord.py outgoing stats`
+- 人に送る文のチケットは、sources_read (原文で読んだ範囲)・facts_table (`| 事実 | 出典 | 確かさ |` の表のパス)・cross_check (経緯を知らない item_reader の突き合わせ、食い違い 0 件) が無いと出す前のチェックが注意を出す (「止めるチェックと注意」)。窓口のチケットの突き合わせは `coord.py outgoing crosscheck <id>`、担当は `coord-checkpoint crosscheck <名前>`。文か表が変わったら流し直し、2 回目の案からは why の 1 行目に「前の案の誤り: …」。差し戻しの数の前後は `coord.py outgoing stats`
 
 ## 本人の発言の記録 (coord.py words)
 - 窓口・担当・監査役の会話に本人が書いた言葉と、ダッシュボードの答えに添えた文を、監視が `dashboard/owner-words.jsonl` に 1 本で残す (`coord_owner_words.py`)。発言ごとに id `w-<16 進 10 桁>` (発言の元の id の sha1 の頭) が付く
@@ -310,6 +310,6 @@ coord.py などは窓口ごとのコピー。`scripts/update-coord.sh <coord の
 - 答え待ちの担当の会話の要約: 本人の答え待ちに入った担当 (開いたチケットがあり、カードの段階か今が待ちを書く) が手を空けて 5 分たつと、監視がエージェントの要約のコマンド (インターフェース `agent.compact_command`) をインターフェース `runtime.send_command` で送る (`coord_compact.py`)。作業中・バックグラウンドの作業・worktree のプロセス・待つと書いた PR のチェック・本人が担当のセッションで話した 30 分・文脈 (インターフェース `agent.context_size`) 12 万トークン未満は送らない。同じ待ち (開いたチケットの id の組) で 1 回、1 周で 2 人まで。送れなければ 3 回まで送り直す。記録は events の child_compact と dashboard/compact-state.json。要約の後に担当へ何を戻すかはエージェントのアダプターのフック
 - 定期チェック: 担当が一覧にチケットを出しているのに、カードの段階がまだ作業中 (着手・調査・実装・作り…) で、チケットの id も待ちも書いていない担当を拾う (`card_working_while_item_open`。担当にカードをチケットの答え待ちへ書き換えさせる)
 - CHILD-IDLE-DUE: 本人の一覧に開いたチケットを持ち、カードにその待ち (「待ち」かチケットの id) を書いた担当は出さない (`waits_on_open_owner_item`。本人の答えを待っているだけの担当を監査役に見せても「カードどおり」で終わる)
-- 担当の止まる前の検査: 本人の決定の記録に、見直しの時刻がまだ来ていない「後で (later)」のフラグがあれば止まってよい (`coord_wake.later_marks`。本人が後に回すと決めて「後で」のフラグを付けた担当が、抜けるために同じ質問を作り直さない)
+- 担当の止まる前のチェック: 本人の決定の記録に、見直しの時刻がまだ来ていない「後で (later)」のフラグがあれば止まってよい (`coord_wake.later_marks`。本人が後に回すと決めて「後で」のフラグを付けた担当が、抜けるために同じ質問を作り直さない)
 - 本人の発言の送信先が決定の記録 (`d<番号>-<担当>`) なら、記録のフラグで閉じたかを決める (`coord_owner_words.decision_closed`。フラグが無い・後でなら開いている)
 - 閉じたチケットへのコメントを渡す文には、返事の欄に書けないので、作り直したチケットで出すか窓口へ「本人へチャットで返して」と送る案内を添える (`closed_item_comment_note`)

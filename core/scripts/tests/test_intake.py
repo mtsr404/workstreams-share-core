@@ -1,4 +1,4 @@
-"""毎日の入口の読み直し (INTAKE-DUE・coord.py intake) のテスト。窓口は言われる前に、議事録・朝の連絡を読んで作業に分ける"""
+"""毎日の材料の読み直し (INTAKE-DUE・coord.py intake) のテスト。窓口は言われる前に、議事録・朝の連絡を読んで作業に分ける"""
 import argparse
 import contextlib
 import io

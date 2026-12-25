@@ -248,6 +248,49 @@ class Entry(unittest.TestCase):
             f.write('壊れた記録')
         self.assertFalse([x for x in coord_op_guard.sources(('ledger', 'done', ['F-1'], ''), self.coord_dir, now_s) if 'チャットで本人へ返した文' in x])
 
+    def write_task_with_two_tickets(self):
+        """タスク F-1 に結ばれたチケット shelf-a と、同じ語 (本棚の配置) を含む別のチケット floor-b。どちらにも本人の答えがある"""
+        dash = os.path.join(self.coord_dir, 'dashboard')
+        state = {'ledger': {'found': [{'id': 'F-1', 'what': '本棚の配置を直す', 'from': '一覧のチケット shelf-a'}]},
+                 'todo': [{'id': 'shelf-a-0102', 'title': '本棚の配置', 'task': 'F-1'}, {'id': 'floor-b', 'title': '床と本棚の配置', 'task': 'F-2'}]}
+        words = [('w-1', 'shelf-a-0102', '03:17:41', '本棚の配置はこれだと狭い'), ('w-2', 'shelf-a-0103', '05:17:41', '本棚の配置はこの形で進める'),
+                 ('w-3', 'floor-b', '06:17:41', '本棚の配置の名札を隠す'), ('w-4', None, '04:17:41', '本棚の配置を見たい')]
+        with open(os.path.join(dash, 'state.json'), 'w') as f:
+            json.dump(state, f, ensure_ascii=False)
+        with open(os.path.join(dash, 'answers.json'), 'w') as f:
+            json.dump([{'at': '2030-01-02 03:17:41', 'question_id': 'floor-b', 'choices': ['白い床'], 'note': ''}], f, ensure_ascii=False)
+        with open(os.path.join(dash, 'owner-words.jsonl'), 'w') as f:
+            for i, item, at, text in words:
+                f.write(json.dumps({'id': i, 'at': f'2030-01-02 {at}', 'text': text, **({'item': item} if item else {})}, ensure_ascii=False) + '\n')
+        return time.mktime(time.strptime('2030-01-02 08:17:41', '%Y-%m-%d %H:%M:%S'))
+
+    def test_answers_to_another_ticket_are_not_given_as_answers_to_this_task(self):
+        """同じ語を含む別のチケットへの本人の答えは渡さない。結ばれたチケット (名前の末尾だけが変わった作り直しも) の答えは、古い順に並べて最後の物にラベルを付ける"""
+        got = coord_op_guard.sources(('ledger', 'done', ['F-1'], ''), self.coord_dir, self.write_task_with_two_tickets())
+        text = '\n'.join(got)
+        self.assertNotIn('名札を隠す', text)
+        self.assertIn('本棚の配置を見たい', text)  # チケットに付かない言葉 (チャット) は、今までどおり渡す
+        mine = [x for x in got if x.startswith('この対象のチケットへの本人の答え')]
+        self.assertEqual([('狭い' in x, coord_op_guard.LATEST in x) for x in mine], [(True, False), (False, True)])
+
+    def test_the_answer_named_in_the_command_is_looked_up(self):
+        """操作の文が番号か時刻で指す本人の答えは、内容を引いて渡す。まだ来ていない時刻の答えは渡さない"""
+        now_s = self.write_task_with_two_tickets()
+        for note, want in (('答え 0 のとおり', '白い床'), ('01/02 06:17 の答えのとおり', '名札を隠す')):
+            got = coord_op_guard.sources(('ledger', 'done', ['F-1'], ''), self.coord_dir, now_s, f"coord ledger done F-1 --note '{note}'")
+            self.assertTrue([x for x in got if x.startswith('操作の文が指す本人の答え') and want in x], note)
+        got = coord_op_guard.sources(('ledger', 'done', ['F-1'], ''), self.coord_dir, now_s - 3 * 3600, "coord ledger done F-1 --note '01/02 06:17 の答えのとおり'")
+        self.assertNotIn('名札を隠す', '\n'.join(got))
+
+    def test_done_shows_the_answer_the_evidence_points_to_by_time(self):
+        """済みにする根拠が時刻だけで本人の答えを指していても、その答えを引いて、最後の答えとして渡す"""
+        self.write_request([{'id': 'w-1', 'at': '2030-01-02 03:17:41', 'text': '甲は本番でも見たい'}])
+        with open(os.path.join(self.coord_dir, 'dashboard', 'owner-words.jsonl'), 'a') as f:
+            f.write(json.dumps({'id': 'w-9', 'at': '2030-01-02 05:17:41', 'item': 'shelf-a', 'text': '赤い棚を左に寄せる'}, ensure_ascii=False) + '\n')
+        now_s = time.mktime(time.strptime('2030-01-03 03:17:41', '%Y-%m-%d %H:%M:%S'))
+        text = coord_op_guard.done_prompt(coord_op_guard.done_material(self.coord_dir, 'r-1', '1/2 05:17 に本人が決めた', now_s))
+        self.assertIn(f'({coord_op_guard.LATEST}) 本人: 赤い棚を左に寄せる', text)
+
     def test_the_line_for_chat_matches_is_worked_out_once_however_long_the_chat_is(self):
         """重なりの線は返事の行の数によらず 1 回だけ出す (行ごとに出し直すと、返事が増えるほど閉じる操作が 2 乗で遅くなる)。返事が 1 つも無くても落ちない"""
         dash = os.path.join(self.coord_dir, 'dashboard')

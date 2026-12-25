@@ -33,8 +33,9 @@ from coord_media import VIDEO_FILE
 
 
 # ---- 一覧のチケットと送る文に残すチェック ----
-# 秘密の値 (キー・トークン・パスワード)。画面と担当の会話に残るので、見つけたら書かせない
-SECRET_VALUE = re.compile(r'sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|'
+# 秘密の値 (キー・トークン・パスワード)。画面と担当の会話に残るので、見つけたら書かせない。
+# 「sk-」は、英数字の続きなら数えない (名前が sk で終わる語の入ったタスクの id を値と読み、その行の入った通知が毎回送れなかった)
+SECRET_VALUE = re.compile(r'(?:sk-(?:ant|proj)-|(?<![A-Za-z0-9])sk-)[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|'
                           r'xox[abposr]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_-]{35}|'
                           r'(?:password|passwd|パスワード|secret|token|api[_-]?key)\s*[:=：]\s*[A-Za-z0-9_\-+/=!@#$%^&*.]{12,}', re.I)
 

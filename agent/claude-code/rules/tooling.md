@@ -3,7 +3,7 @@
 ## フォルダ
 - セッションの中だけの 1 回だけの予約は CronCreate (点検の予定 scheduled_checks に写る)
 
-## 順番待ちの列と再起動
+## 順番待ちのキューと再起動
 - 再起動で送る会話を消すコマンドは `/clear`
 - 窓口が応答を終えるたびに列の先頭を渡すフックは coord-queue-stop.py (Stop)。始め直し・圧縮の後に要約と窓口の決まりの要点を戻すフックは coord-after-compact.py (SessionStart の compact・clear・startup)
 

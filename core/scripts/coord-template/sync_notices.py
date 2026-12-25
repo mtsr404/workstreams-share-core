@@ -1172,9 +1172,12 @@ def compact_waiting_children(config, state, live_children, now_s, agents=None, s
 
 def undelivered_notice(notice, child):
     """担当へ届かなかった通知を窓口へ回すときの (件名, 本文)。件名の頭で届かなかったことを示し、窓口が最初の 1 回で動けるようにする"""
+    import sync_watches
     subject, body = notice
+    why = sync_watches.SEND_WHY.pop(child, '')
     return (f'{child} に届かず: {subject}',
-            f'{child} へ送れなかったので窓口へ回した。{child} の{runtime.word("session_place")}が動いているかを見て送り直すか、窓口が代わりに見る。\n\n{body}')
+            f'{child} へ送れなかったので窓口へ回した。' + (f'理由: {why}。' if why else '')
+            + f'理由が文の内容なら、直して送り直す。そうでなければ {child} の{runtime.word("session_place")}が動いているかを見て送り直すか、窓口が代わりに見る。\n\n{body}')
 
 
 # 作業の記録と本人の要求の見直しの通知。窓口でなく作業の記録の担当 (config の ledger_steward) が受け、本人の判断が要る物だけを窓口へ送る
@@ -1406,7 +1409,7 @@ def notify_due(live_children=None):
     except Exception as e:  # noqa: BLE001  決まりを送れなくても監視は止めない
         print('rules flush error', e, flush=True)
     # (通知, 受ける担当)。受ける担当が無いか送れなければ窓口へ。窓口は担当の連絡と本人の答えで手が埋まるので、
-    # 作業の記録の見直しは作業の記録の担当、使わなくなった担当・一覧の監査・使用量・手の空いた担当は監査役、入口の読み直しは読む係が受ける
+    # 作業の記録の見直しは作業の記録の担当、使わなくなった担当・一覧の監査・使用量・手の空いた担当は監査役、材料の読み直しは読む係が受ける
     # 担当が持つ点検は、その担当へ直に届ける (窓口を経由しない。窓口だけに鳴ると、担当へ回さず時刻を逃す)。
     # 予約は窓口の予定に置き、時刻にその担当を再開させる
     check_owner = {c.get('id'): c.get('owner') for c in state.get('scheduled_checks') or []}
@@ -1530,7 +1533,7 @@ def _intake_worker(config):
 
 
 def intake_notification(config, notified, now_s, now_tm, rows=None, calendar=None):
-    """毎日の入口の読み直しの時刻 (config の intake_times、既定は coord_common.intake_times()) を過ぎて記録が無ければ通知する (件名, 本文)。
+    """毎日の材料の読み直しの時刻 (config の intake_times、既定は coord_common.intake_times()) を過ぎて記録が無ければ通知する (件名, 本文)。
     同じ時刻の分は 1 時間ごとに鳴らし直す。初めて入れた日は、その時点で過ぎた時刻を鳴らさない"""
     rows = coord_common.intake_rows() if rows is None else rows
     times = tuple(config.get('intake_times') or coord_common.intake_times())
@@ -1544,8 +1547,8 @@ def intake_notification(config, notified, now_s, now_tm, rows=None, calendar=Non
     sources = config.get('intake_sources') or layers.value('intake_sources') or ['前の読み直しから後に入った材料 (会議の議事録・本人とのやりとり)']
     cal = calendar(time.strftime('%Y-%m-%d', now_tm)) if calendar else ''
     return (f'INTAKE-DUE {slot[-5:]}',
-            f'{slot[-5:]} の入口の読み直しがまだ。前の読み直しから後の材料を原文で読み、やること・決めたこと・宿題・懸念を拾って地図{layers.note("intake_notification_map")}と作業の記録に足す。'
-            f"拾い直しは別の読み手 ({agent.word('subagent', '下位のエージェント')}) にもさせる (SKILL.md の「1. 入口を読む」「2. 地図を作る」)。\n読むもの:\n- " + '\n- '.join(sources)
+            f'{slot[-5:]} の材料の読み直しがまだ。前の読み直しから後の材料を原文で読み、やること・決めたこと・宿題・懸念を拾って地図{layers.note("intake_notification_map")}と作業の記録に足す。'
+            f"拾い直しは別の読み手 ({agent.word('subagent', '下位のエージェント')}) にもさせる (SKILL.md の「1. 材料を読む」「2. 地図を作る」)。\n読むもの:\n- " + '\n- '.join(sources)
             + (f'\n今日の予定:\n{cal}' if cal else '')
             + (f"\n済んだら窓口へ 1 通で、読んだもの・足した件数・会議ごとの「<議事録の URL>=<突き合わせの表 .md>」を通知する (窓口が intake done で記録する{layers.note('intake_notification')})"
                if config.get('intake_steward') else f"\n済んだら {os.path.join(HERE, 'coord.py')} intake done --read \"<読んだもの>\" ... --picked <足した件数> --map <地図>"))
