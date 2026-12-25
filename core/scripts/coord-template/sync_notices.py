@@ -1020,13 +1020,23 @@ def waits_until_card_field(state, child, now_s):
     return bool(until) and coord_wake.until_s(until[0]) > now_s
 
 
+MARKED_WAITING = '手が空いたので窓口のスクリプトが書いた'  # mark_idle_cards_waiting が書いた段階を見分ける文
+MARKED_IDS = re.compile(r'待ち: チケット (\S+) の本人の答え')
+
+
+def answered_mark(card, listed):
+    """窓口のスクリプトが「待ち: チケット <id> の本人の答え」と書いたカードで、そのチケットが全部一覧から無くなっていれば、無くなった id の文。ほかは空。
+    書いた後に消していなかったので、答えの出たチケットの「本人の答え待ち」がカードに残り続けた"""
+    stage = str(card.get('stage') or '')
+    m = MARKED_IDS.match(stage) if MARKED_WAITING in stage and card.get('phase') != 'done' else None
+    return m.group(1) if m and not listed & set(m.group(1).split('・')) else ''
+
+
 def mark_idle_cards_waiting(states, now_s, state_path=None):
     """手が空いて 30 分を過ぎ、自分の出したチケットが一覧に開いているのに、カードが待ちを書いていない担当の段階を
     「待ち: チケット <id> の本人の答え」に書き換える (相手が本人の答えしか無いので、窓口のスクリプトが書ける)。書き換えた担当の名前を返す。
-    監査役が CHILD-IDLE-DUE を受けて、同じ書き換えを 1 日に何度も手でしていた"""
+    監査役が CHILD-IDLE-DUE を受けて、同じ書き換えを 1 日に何度も手でしていた。前に書いた待ちのチケットが一覧から無くなっていれば、待ちを外す"""
     idle = [k for k, st in states.items() if st.get('state') == '手が空いて待っている']
-    if not idle:
-        return []
     path, done = state_path or _sync_live.STATE, []
     with file_lock(path):
         s = _sync_live.read_json(path, {})
@@ -1034,12 +1044,18 @@ def mark_idle_cards_waiting(states, now_s, state_path=None):
         for i in s.get('todo') or []:
             if isinstance(i, dict) and i.get('status', 'open') == 'open' and i.get('id'):
                 open_by.setdefault(i.get('child') or i.get('task'), []).append(str(i['id']))
+        listed = {str(i.get('id')) for k in ('todo', coord_common.TODO_WAITING) for i in s.get(k) or [] if isinstance(i, dict) and i.get('status', 'open') == 'open'}
         for c in s.get('children') or []:
             k, ids = c.get('key'), open_by.get(c.get('key'))
+            gone = answered_mark(c, listed)
+            if gone:
+                c['stage'], c['phase'] = f'チケット {gone} は一覧に無い (答えが出たか、下げた。窓口のスクリプトが書いた。今の段階は担当が書く)', 'working'
+                done.append(k)
             if k not in idle or not ids or waits_on_open_owner_item(s, k):
                 continue
-            c['stage'], c['phase'] = f"待ち: チケット {'・'.join(ids[:3])} の本人の答え (手が空いたので窓口のスクリプトが書いた。作業を続けるなら担当が直す)", 'human_waiting'
-            done.append(k)
+            c['stage'], c['phase'] = f"待ち: チケット {'・'.join(ids[:3])} の本人の答え ({MARKED_WAITING}。作業を続けるなら担当が直す)", 'human_waiting'
+            if k not in done:
+                done.append(k)
         if done:
             s['updated_at'] = time.strftime('%Y-%m-%d %H:%M')
             _sync_live.write_json_atomic(path, s)

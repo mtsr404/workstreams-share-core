@@ -99,6 +99,19 @@ class MarkIdleCardsWaiting(unittest.TestCase):
         self.assertEqual(done, [])
         self.assertEqual(out['w'][0], '実装')
 
+    def test_mark_is_taken_off_when_its_items_left_the_list(self):
+        """自分で書いた待ちは、チケットが一覧から無くなったら外す (作業中の担当のカードも)。担当が書いた段階と、まだ開いているチケットの待ちは触らない"""
+        idle = {'a': {'state': '手が空いて待っている'}}
+        _, cards = self.run_mark([{'key': 'a', 'stage': 'PR'}], [{'id': i, 'status': 'open', 'child': 'a'} for i in ('x-1', 'x-2')], idle)
+        card = {'key': 'a', 'stage': cards['a'][0], 'phase': cards['a'][1]}
+        self.assertEqual(self.run_mark([card], [{'id': 'x-2', 'status': 'open', 'child': 'a'}], {})[0], [])
+        done, out = self.run_mark([card, {'key': 'b', 'stage': '待ち: チケット x-1 の本人の答え'}], [], {'a': {'state': '作業中'}})
+        self.assertEqual((done, out['a'][1], out['b'][0]), (['a'], 'working', '待ち: チケット x-1 の本人の答え'))
+        self.assertNotIn('待ち', out['a'][0])
+        self.assertEqual(self.run_mark([{**card, 'stage': out['a'][0]}], [], {})[0], [])  # 2 回は書き換えない
+        _, out = self.run_mark([card], [{'id': 'x-3', 'status': 'open', 'child': 'a'}], idle)  # 次のチケットを待つなら、その待ちになる
+        self.assertTrue(out['a'][0].startswith('待ち: チケット x-3 の本人の答え'))
+
 
 if __name__ == '__main__':
     unittest.main()
