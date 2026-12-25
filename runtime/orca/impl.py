@@ -1467,6 +1467,15 @@ def current_dispatch(cfg, r, runner=None):
     return None
 
 
+TO_RUN = re.compile(r'(\borchestration send) --to run:\S+')
+
+
+def far_text(body):
+    """別の機械の担当に渡す文。案内の送り方から窓口の Run の宛先を外す。向こうの Orca はこの Run を知らないので、書いてあるとおりに送ると
+    run_not_found で届かない。担当が宛先を書かずに送れば、Orca が窓口へ届ける"""
+    return TO_RUN.sub(r'\1', str(body))
+
+
 def remote_send(cfg, r, body, queue=True, tmp_dir=None, runner=None):
     """別の機械の担当へ orchestration send --to dispatch:<id> --type handoff で送る (件名は本文の最初の行)。queue でなければ --interrupt。
     本文はファイルで渡す。(終わりの値, 出力の文)。成否は終わりの値と --json の答えの ok で決める"""
@@ -1474,7 +1483,8 @@ def remote_send(cfg, r, body, queue=True, tmp_dir=None, runner=None):
     r = {**r, 'dispatch': current_dispatch(cfg, r, runner) or r.get('dispatch')}
     if not r.get('dispatch'):
         return 1, f"{r['child']} の Dispatch の id が config の child_hosts に無いので送れない"
-    subject = next((ln.strip() for ln in str(body).splitlines() if ln.strip()), '')[:60] or f"{r['child']} へ"
+    body = far_text(body)
+    subject = next((ln.strip() for ln in body.splitlines() if ln.strip()), '')[:60] or f"{r['child']} へ"
     fd, body_file = tempfile.mkstemp(prefix='coord-send-', suffix='.txt', dir=tmp_dir)
     with os.fdopen(fd, 'w', encoding='utf-8') as f:
         f.write(body)
@@ -1502,7 +1512,7 @@ def queue_turn(cfg, sid, body, runner=None):
     chat = _chat_id(_agent_of(rows, r))
     if not chat:
         return None, f"{r['host']} の一覧が読めない" if rows is None else 'チャットの形の担当でない'
-    code, out, err = _run([cli(cfg), 'agent', 'send', '--id', f'orca_session_id:{chat}', '--text', body, '--environment', r['host'], '--json'], runner, 90)
+    code, out, err = _run([cli(cfg), 'agent', 'send', '--id', f'orca_session_id:{chat}', '--text', far_text(body), '--environment', r['host'], '--json'], runner, 90)
     ok, _, why = _answer(code, out)
     return (0, out.strip()) if ok else (code or 1, why or (out + err).strip())
 

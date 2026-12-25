@@ -106,6 +106,26 @@ class RemoteRouting(unittest.TestCase):
         FakeOrca().patch(self)
         self.assertIsNone(impl.queue_turn(CFG, TERM, 'x')[0])  # 端末の形の担当
 
+    def test_far_child_is_not_told_to_write_to_a_run_its_server_does_not_know(self):
+        how = '返事は orca orchestration send --to run:run_1a2b --type status --subject "x" で送る'
+        plain = '返事は orca orchestration send --type status --subject "x" で送る'
+        ps = far_ps(address=None)
+        ps['result']['worktrees'][1]['agents'] = [{'paneKey': 'structured-agent-session-aaaa0000-0000-4000-8000-00000000000f:1', 'state': 'working', 'address': TERM}]
+        fake = FakeOrca(ps=ps).patch(self)
+        impl.queue_turn(CFG, TERM, how)
+        sent = fake.made(['agent', 'send'])[0]
+        self.assertEqual(sent[sent.index('--text') + 1], plain)
+        bodies = []
+
+        def run(argv, runner=None, timeout=None):
+            if '--body-file' in argv:
+                with open(argv[argv.index('--body-file') + 1], encoding='utf-8') as f:
+                    bodies.append(f.read())
+            return 0, '{"ok":true}', ''
+        with mock.patch.object(impl, '_run', run):
+            impl.remote_send(CFG, impl.remote_children(CFG)[impl.session_key(TERM)], how)
+        self.assertEqual(bodies, [plain])
+
     def test_remote_children_reads_child_hosts(self):
         r = impl.remote_children(CFG)
         self.assertEqual(list(r), [impl.session_key(TERM)])

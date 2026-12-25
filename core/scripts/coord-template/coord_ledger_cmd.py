@@ -9,6 +9,7 @@ import layers
 import runtime
 import codehost
 import coord_movers
+import coord_requests
 import coord_decisions
 import ledger_central
 from coord_common import OWNER_WORK_SECTION, TODO_WAITING, ledger_due_rows
@@ -36,8 +37,7 @@ def long_wait_error(row_ids, revisit, mover, now_s=None):
         return None
     if left <= LONG_WAIT_S:
         return None
-    rows = (_coord.read_json(os.path.join(_coord.DASH, 'requests.json'), {}) or {}).get('rows') or []
-    tied = sorted({rid for q in rows if q.get('state') == 'open' for rid in row_ids if f'ledger:{rid}' in (q.get('tasks') or [])})
+    tied = sorted(coord_requests.tied_rows(_coord.DASH) & set(row_ids))
     if not tied:
         return None
     return (f'本人の依頼に結ばれたタスク ({" ".join(tied)}) を {str(revisit)[:16]} まで ({left / 3600:.0f} 時間) 先へ送らない。'

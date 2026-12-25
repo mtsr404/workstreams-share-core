@@ -130,6 +130,15 @@ class StewardTakesTheReviewNotices(unittest.TestCase):
         self.assertEqual(len(self.flush(NOW_S + 1800)[0]), 1)
         self.assertEqual(self.flush(NOW_S + 9999), ([], []))  # 空なら送らない
 
+    def test_card_wait_of_a_child_with_one_task_slows_its_notice_to_once_a_day(self):
+        def rows(n):
+            return [dict(row(f'item-{i}'), mover={'kind': 'child', 'name': 'child-a'}) for i in range(n)]
+        for n, until, hours, sent in ((1, '2099-03-19 08:20 棚の寸法の返事', 4, 0), (1, '2099-03-19 08:20 棚の寸法の返事', 25, 1), (1, '1969-03-19 08:20 棚の寸法の返事', 4, 1),
+                                      (1, '', 4, 1), (2, '2099-03-19 08:20 棚の寸法の返事', 4, 1)):  # 2 つ持つ担当の待ちは、どちらの物か分からない
+            state = {'ledger': {'found': rows(n)}, 'children': [{'key': 'child-a', 'wait_until': until}]}
+            out = sync_live.due_notifications(state, {'ledger_child_s:child-a': NOW_S - hours * 3600}, NOW_S, NOW)
+            self.assertEqual(len(out), sent, (n, until, hours))
+
     def test_reason_of_a_refused_send_is_logged_and_told(self):
         import subprocess
         import sync_notices

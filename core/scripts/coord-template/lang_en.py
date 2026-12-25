@@ -4,6 +4,8 @@ PHRASES = {
     'scheduled_wake': r'(?i)\bscheduled (?:a )?wake|\bwill wake (?:up )?at\b',
     'deadline': r'(?i)\b(?:(?P<month>\d{1,2})/(?P<day>\d{1,2})\s+|(?P<next>tomorrow)\s+|(?P<today>today)\s+)?by\s+(?P<hour>[01]?\d|2[0-3]):(?P<minute>[0-5]\d)\b',
     'wait_reason_line': r'(?im)^[ \t]*wait reason[ \t]*:[ \t]*(\S.*)$',
+    'next_look_before': r'(?i)\bnext\b[^.\n]{0,40}?$',
+    'next_look_after': r'(?i)^\s*(?:I will |to )?(?:look|check|review)',
     'wait_party': r'(?i)\b(?:owner|customer|client|vendor|meeting|release|deploy(?:ment)?|maintenance|billing|deadline|holiday|data|records?|measurements?|answer|reply|review by \w+)\b',
     'wait': r'(?i)\bwait(?:ing)? (?:for|on)\b|\bonce .{1,40} (?:finishes|returns|lands)\b',
     'wait_on_coordinator': r'(?i)\b(?:you|your|owner|coordinator|approval|decision|answer)\b',

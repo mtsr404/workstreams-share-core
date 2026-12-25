@@ -219,7 +219,10 @@ def due_notifications(state, notified, now_s, now_str, pr=None):
         groups.setdefault(key, []).append((sec, r))
     for (kind, name), due in sorted(groups.items()):
         stamp = {'steward': 'ledger_s', 'coord': 'ledger_coord_s'}.get(kind) or f'ledger_child_s:{name}'
-        if now_s - notified.get(stamp, 0) < LEDGER_RENOTIFY_S:
+        # カードの wait-until に先の時刻を書いた担当で、持つタスクがこの 1 つだけなら、その待ちはこのタスクの物なので 1 日 1 回にする
+        # (2 つ以上持つ担当のカードの待ちは、どのタスクの物か分からない。タスクごとの待ちは報告の「次は <日時>」で決まる)
+        alone = kind == 'child' and waits_until_card_field(state, name, now_s) and len(coord_movers.rows_of_child(state, name)) == 1
+        if now_s - notified.get(stamp, 0) < (TURN_RENOTIFY_S if alone else LEDGER_RENOTIFY_S):
             continue
         notified[stamp] = now_s
         sent_pr.update({r['id']: pr_now[r['id']] for _, r in due if r['id'] in pr_now})
@@ -229,7 +232,7 @@ def due_notifications(state, notified, now_s, now_str, pr=None):
         subject = {'steward': f'LEDGER-DUE {len(due)} 件', 'coord': f'COORD-LEDGER-DUE {len(due)} 件'}.get(kind) or f'CHILD-LEDGER-DUE {name} {len(due)} 件'
         # 担当のローカルに coord.py は無いので、担当へは担当が打つコマンドで書く (coord.py ledger done と書いて探させる往復があった)
         how = (f"1 件ずつ、済んだら {layers.skill_path('scripts', 'coord-report')} \"<タスクの id> 済み: <何で済んだか>\"。"
-               f"本人の判断が要るなら材料を揃えて質問で窓口へ、続けるなら次に何をいつするかを coord-report に書く。"
+               f"本人の判断が要るなら材料を揃えて質問で窓口へ、続けるなら次に何をいつするかを coord-report に書く (「次は <月/日 時:分> に見る」と書くと、その時刻まで通知しない。4 時間より先なら、何を待つかも書く)。"
                f"引き受けられないならタスクの id を書いて質問で窓口へ返す") if kind == 'child' else \
               '1 件ずつ、本人の判断が要るなら材料を揃えて一覧へ、済んだら coord.py ledger done、待つなら ledger set --revisit で次の時刻を決める (4 時間より先は --why に待つ理由)。全件は coord.py ledger due'
         out.append((subject, '\n'.join(lines) + more + '\n' + how))
@@ -520,7 +523,7 @@ def absorb_row_reports(notified, now_s):
             state = _sync_live.read_json(_sync_live.STATE, {})
             seen = _sync_live.read_json(coord_common.REPORTS_READ, {})
             reports = {name: coord_common.read_reports(name) for name in seen.keys() | set(coord_common.unread_reports())}
-            _, new_seen, touched = coord_movers.absorb_row_reports(state, reports, seen)
+            _, new_seen, touched = coord_movers.absorb_row_reports(state, reports, seen, now_s=now_s, tied=coord_requests.tied_rows(_sync_live.DASH))
             if touched or any(n != seen.get(c, 0) for c, n in new_seen.items()):
                 _sync_live.write_state(state, 'sync_live:担当のタスクの報告')
                 _sync_live.write_json_atomic(coord_common.REPORTS_READ, new_seen)

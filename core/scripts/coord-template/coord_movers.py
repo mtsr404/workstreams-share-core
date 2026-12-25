@@ -276,11 +276,46 @@ def newer_than_status(row, at):
     return at[_MD_HM] >= head
 
 
-def absorb_row_reports(state, reports, seen):
+REPORT_DATE = re.compile(r'(?<![\d/-])(?:(\d{4})[-/])?(1[0-2]|0?[1-9])[-/](3[01]|[12]\d|0?[1-9])\s+([01]?\d|2[0-3]):([0-5]\d)(?!\d)')
+REASON_FREE_S = 4 * 3600  # ここまでの先の時刻は、待つ理由が無くてもよい (coord_ledger_cmd と同じ)
+OWNER_TIED_S = 24 * 3600  # 本人の依頼に結ばれたタスクを、担当が自分で先へ送れる長さ (coord_ledger_cmd.long_wait_error と同じ)
+
+
+def next_look(text, now_s, tied=False):
+    """担当の報告に書いた「次に見る時刻」のうち、これから来る最も近い物 'YYYY-MM-DD HH:MM'。無ければ None。
+    4 時間より先なのに待つ相手 (人・会議・たまるデータなど) が書いていなければ None (今までどおり期限の通知を送る)。
+    本人の依頼に結ばれたタスク (tied) は、24 時間より先へは送らない (それより待たせるかは本人が決める)"""
+    import coord_item_checks
+    import coord_lang
+    text, times = str(text or ''), []
+    before, after = coord_lang.pattern('next_look_before'), coord_lang.pattern('next_look_after')
+    for m in REPORT_DATE.finditer(text):
+        if not before.search(text[max(0, m.start() - 48):m.start()]) and not after.search(text[m.end():m.end() + 48]):
+            continue
+        year, month, day, hour, minute = m.groups()
+        try:
+            at = time.mktime(time.strptime(f'{year or time.localtime(now_s).tm_year}-{month}-{day} {hour}:{minute}', '%Y-%m-%d %H:%M'))
+            if not year and at < now_s - 180 * 86400:  # 年の終わりに書いた翌年の日付
+                at = time.mktime(time.strptime(f'{time.localtime(now_s).tm_year + 1}-{month}-{day} {hour}:{minute}', '%Y-%m-%d %H:%M'))
+        except ValueError:
+            continue
+        if at > now_s:
+            times.append(at)
+    if not times:
+        return None
+    at = min(times)
+    if at - now_s > REASON_FREE_S and not coord_item_checks.wait_reason_given(text):
+        return None
+    return _fmt(min(at, now_s + OWNER_TIED_S) if tied else at)
+
+
+def absorb_row_reports(state, reports, seen, now_s=None, tied=()):
     """担当が自分の持つタスクの id で始めた進みの報告を、そのタスクの状態に転記する。ほかの報告が間にあっても、後ろのタスクの報告まで見る
     (そこで止めると、窓口がその報告を読むまで、担当が「続ける」と書いてもタスクの今の文が古いまま残る)。
     読んだ扱いにするのは、未読の先頭から続くタスクの報告だけ。ほかの報告から後ろは、転記したものも窓口が読む分として残す。
     どこまで見たかはタスクの mover.report_pos (報告の番号) に残し、同じ報告を 2 度転記しない。
+    now_s があれば、報告に書いた次に見る時刻を、見直しの時刻にする。前は状態の文だけを書き換えていたので、担当が「次は 2 週間後」と返しても、
+    過ぎた見直しの時刻が残り、期限の通知が 3 時間ごとに届き続けた。tied は本人の依頼に結ばれたタスクの id (next_look)
     返す: (転記した [(担当, タスクの id)], 新しい既読の位置, タスクを書き換えたか)"""
     done, new_seen, touched = [], dict(seen), False
     rows = {}
@@ -307,6 +342,9 @@ def absorb_row_reports(state, reports, seen):
                 text = ' '.join(str(rep.get('text') or '').split())
                 row['status'] = f"{str(rep.get('at'))[_MD_HM]} {child}: {text[:400]}"
                 row['mover']['reported_at'] = rep.get('at')
+                look = next_look(rep.get('text'), now_s, row['id'] in tied) if now_s else None
+                if look:
+                    row['revisit_at'] = look
                 done.append((child, row['id']))
         new_seen[child] = pos
     return done, new_seen, touched

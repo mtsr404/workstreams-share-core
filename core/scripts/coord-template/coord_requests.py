@@ -77,6 +77,12 @@ def _shape(d):
     return {'since': d.get('since') or '', 'rows': d.get('rows') or [], 'none': d.get('none') or {}, 'no_request': d.get('no_request') or {}}
 
 
+def tied_rows(dash=None):
+    """本人の開いた要求に結ばれた、作業の記録のタスクの id"""
+    rows = (coord_common.read_json(os.path.join(dash or DASH, 'requests.json'), {}) or {}).get('rows') or []
+    return {str(t).split(':', 1)[1] for q in rows if q.get('state') == 'open' for t in q.get('tasks') or [] if str(t).startswith('ledger:')}
+
+
 def load(path=None):
     return _shape(read_json(path or REQUESTS, {}) or {})
 

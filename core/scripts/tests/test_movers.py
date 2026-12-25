@@ -335,6 +335,31 @@ class AbsorbRowReports(unittest.TestCase):
         done, seen, touched = cm.absorb_row_reports(s, {'child-m': items}, {'child-m': pos})
         return done, seen['child-m'], touched
 
+    NOW = time.mktime((2015, 4, 12, 10, 0, 0, 0, 0, -1))
+
+    def test_next_look_written_in_a_report(self):
+        look = lambda text, tied=False: cm.next_look(text, self.NOW, tied)  # noqa: E731
+        for text, at in (('row-m 続ける: 次は 04/12 12:30 に見る', '2015-04-12 12:30'), ('次の見直しは 2015-04-12 13:00', '2015-04-12 13:00'),
+                         ('棚が空くのを待つ。4/12 11:00 に見直す', '2015-04-12 11:00'), ('次は 2015-05-20 10:00。取引先の返事を待つ', '2015-05-20 10:00'),
+                         ('次: (1) 4/12 12:00 に棚を見る (2) 次は 2015-05-20 10:00', '2015-04-12 12:00'),
+                         ('次は 4/14 10:00', None),  # 4 時間より先なのに、待つ相手が無い
+                         ('次は 4/12 09:00', None), ('4/12 13:00 に入った', None), ('次は棚を数える', None), ('次は 2015-02-30 10:00', None)):
+            self.assertEqual(look(text), at, text)
+        self.assertEqual(look('次は 2015-05-20 10:00。取引先の返事を待つ', True), '2015-04-13 10:00')  # 本人の依頼に結ばれたタスクは 24 時間まで
+        end = time.mktime((2015, 12, 31, 22, 0, 0, 0, 0, -1))
+        self.assertEqual(cm.next_look('次は 1/1 01:00', end), '2016-01-01 01:00')
+
+    def test_report_moves_the_next_look_of_its_own_row_only(self):
+        s = self.state()
+        for r in s['ledger']['found']:
+            r['revisit_at'] = '2015-04-12 09:00'
+        items = [{'at': '2015-04-12 10:00', 'text': 'row-m 続ける: 次は 4/12 13:00 に見る'}]
+        cm.absorb_row_reports(s, {'child-m': items}, {'child-m': 0}, now_s=self.NOW)
+        self.assertEqual([r['revisit_at'] for r in s['ledger']['found']], ['2015-04-12 13:00', '2015-04-12 09:00'])
+        items.append({'at': '2015-04-12 10:05', 'text': 'row-m 途中: 半分を数えた'})  # 時刻の無い報告は、決めた時刻を変えない
+        cm.absorb_row_reports(s, {'child-m': items}, {'child-m': 1}, now_s=self.NOW)
+        self.assertEqual(s['ledger']['found'][0]['revisit_at'], '2015-04-12 13:00')
+
     def test_reports_behind_another_report_are_absorbed_but_stay_unread(self):
         s = self.state()
         items = [{'at': '2015-04-12 10:00', 'text': '前に読んだ報告'},
