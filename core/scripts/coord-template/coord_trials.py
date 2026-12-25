@@ -313,6 +313,13 @@ def record_hook(name, decision, ms, sample=''):
         record({'t': 'hook', 'check': name, 'decision': decision, 'ms': ms, 'sample': str(sample or '')[:300]})
 
 
+def record_judge(name, stopped, ms, sample=''):
+    """操作のコマンドの中で流す判定の 1 回。止めたかを、見た回と一緒に残す。
+    同じ名前のフックが会話の記録の場所を残すだけで何も止めないとき、フックの行だけを数えると止めた回数がいつも 0 になる"""
+    if tracked(name):
+        record({'t': 'judge', 'check': name, 'stopped': bool(stopped), 'ms': ms, 'sample': str(sample or '')[:300] if stopped else ''})
+
+
 # ---- 集める ----
 
 def read_rows(since, until):
@@ -401,6 +408,12 @@ def _add_row(days, r):
         if r.get('fired'):
             a['llm_outs'] += 1
             _keep(a['llm_samples'], r.get('sample'))
+    elif t == 'judge':
+        a['j_runs'] = a.get('j_runs', 0) + 1
+        a['j_stops'] = a.get('j_stops', 0) + bool(r.get('stopped'))
+        if r.get('stopped'):
+            _keep(a.setdefault('j_samples', []), r.get('sample'))
+        _count_ms(a.setdefault('j_ms', {}), r.get('ms'))
     elif t == 'tokens':
         a['tok_calls'] += 1
         a['tokens'] += int(r.get('tokens') or 0)
@@ -469,12 +482,16 @@ def summary_indexed(name, since, until, days, kind=None):
     kind = kind or kind_of(name)
     n_days = max(1, (until - since).days + 1)
     aggs = [v[name] for _, v in sorted(days.items()) if name in v]
-    tot = lambda k: sum(a[k] for a in aggs)  # noqa: E731
+    tot = lambda k: sum(a.get(k, 0) for a in aggs)  # noqa: E731
+    judged_runs = tot('j_runs')  # 判定の行があれば、同じ名前のフックの行 (止めない) は数えない
     ms = {}
     for a in aggs:
-        for k, c in a['hook_ms' if kind == 'hook' else 'ms_ms'].items():
+        for k, c in a.get('j_ms' if judged_runs else 'hook_ms' if kind == 'hook' else 'ms_ms', {}).items():
             ms[k] = ms.get(k, 0) + c
-    if kind == 'hook':
+    if judged_runs:
+        s = {'runs': judged_runs, 'blocks': tot('j_stops'), 'warns': 0, 'passes': 0}
+        samples = [x for a in aggs for x in a.get('j_samples', [])]
+    elif kind == 'hook':
         s = {'runs': tot('hook_runs'), 'blocks': tot('hook_blocks'), 'warns': tot('hook_warns'), 'passes': 0}
         samples = [x for a in aggs for x in a['hook_samples']]
     else:
@@ -492,7 +509,7 @@ def summary_indexed(name, since, until, days, kind=None):
 
 def summary(name, since, until, rows=None, kind=None, days=None):
     """名前 name の since〜until の数: 検めた回数・止めた・注意した・通した・時間・トークン・例。
-    検めた回数と時間は、フックはフックの行、ほかはチェックごとの ms の行 (measured) で数える。
+    検めた回数と時間は、判定の行 (record_judge) があればその行、無ければフックはフックの行、ほかはチェックごとの ms の行 (measured) で数える。
     rows (記録の行) を渡さなければ索引から数える (days に索引を渡せば読み直さない)"""
     if rows is None:
         return summary_indexed(name, since, until, indexed(since, until) if days is None else
@@ -501,7 +518,12 @@ def summary(name, since, until, rows=None, kind=None, days=None):
     days = max(1, (until - since).days + 1)
     mine = [r for r in rows if r.get('check') == name]
     fired = [r['fired'][name] for r in rows if r.get('t') == 'gate' and name in (r.get('fired') or {})]
-    if kind == 'hook':
+    judges = [r for r in mine if r.get('t') == 'judge']
+    if judges:
+        runs, stops = judges, [r for r in judges if r.get('stopped')]
+        s = {'runs': len(runs), 'blocks': len(stops), 'warns': 0, 'passes': 0}
+        samples = [r.get('sample') for r in stops]
+    elif kind == 'hook':
         runs = [r for r in mine if r.get('t') == 'hook']
         stops = [r for r in runs if r.get('decision') in ('deny', 'block')]
         s = {'runs': len(runs), 'blocks': len(stops), 'warns': sum(1 for r in runs if r.get('decision') == 'context'), 'passes': 0}
@@ -549,7 +571,7 @@ def report_text(name, e, s, review=False):
         lines.append(f'| {HARM_WORDS[k]} | {s.get(k) if s.get(k) is not None else "-"} | {(e.get("harms") or {}).get(k, "")} |')
     lines += ['', '許容を超えたもの: ' + ('、'.join(f'{HARM_WORDS.get(k, k)} {v} > {lim}' for k, v, lim in over) if over else '無し'), '',
               f'## 止めた・注意した例 (新しい {SAMPLES} 件)', '']
-    lines += [f'{i}. {t}' for i, t in enumerate(s['samples'], 1)] or ['(期間中に 1 回も出ていない。効き目を確認できないので、残しても判断の材料は増えない)']
+    lines += [f'{i}. {t}' for i, t in enumerate(s['samples'], 1)] or ['(期間中の記録が 1 回も無い。止めた所と記録する所が違うと、止めていても 0 になる。止める所の記録を見てから決める)']
     return '\n'.join(lines) + '\n'
 
 
@@ -642,7 +664,7 @@ def _write_once(draft, owner, make):
 
 def _first_plan(e, s):
     """期限の一覧に書く、数だけから出した案。正しく止めたかは数では分からないので、出す前に記録を読んで直す"""
-    return '外す (1 回も出ていない)' if not s['blocks'] + s['warns'] else '直すか外す (許容を超えた)' if harms_over(e, s) else '残す'
+    return '記録が入っているかを確認してから決める (1 回も記録が無い)' if not s['blocks'] + s['warns'] else '直すか外す (許容を超えた)' if harms_over(e, s) else '残す'
 
 
 def _group_path(out_dir, until):

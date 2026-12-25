@@ -82,6 +82,8 @@ TIMEOUT_S = 60
 SOURCE_CHARS = 3000
 LOG = 'op-guard.jsonl'
 SESSIONS = 'op-sessions.json'
+# 効果検証で数える名前。止めるのはここ (操作のコマンドの中) で、フック coord-op-guard は会話の記録の場所を残すだけなので、ここから記録する
+TRIAL_DONE, TRIAL_CLASH = 'coord-op-guard', 'op_guard_close_stops'
 _MD_HM = slice(5, 16)  # 'YYYY-MM-DD HH:MM' の月日と時分
 
 # 呼び出しの頭 (行の頭・; && || | ( の後)。python3 で呼ぶ形も見る
@@ -535,6 +537,15 @@ def _log(coord_dir, row):
         pass
 
 
+def _count(op, row, stopped):
+    """止める操作の 1 回を、効果検証の記録に残す。書けなくても操作の結果は変えない"""
+    try:
+        import coord_trials
+        coord_trials.record_judge(TRIAL_DONE if (op[0], op[1]) in STOPS else TRIAL_CLASH, stopped, row['ms'], f"{row['op']} {' '.join(op[2])}: {row.get('where') or ''}")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def decide(command, coord_dir, transcript_path, ask=None, context=None, now_s=None, log=True):
     """止める理由 (無ければ None)。対象の操作が無ければ何もしない。止めるのは STOPS の操作と、レイヤーの値 op_guard_stop_ops の操作の
     食い違いだけで、ほかは記録だけ。記録の行には操作の文の指紋 (cmd) と 1 回の時間 (ms) を残す (止めた後の書き直しを数える材料)"""
@@ -587,6 +598,8 @@ def decide(command, coord_dir, transcript_path, ask=None, context=None, now_s=No
         row['ms'] = int((time.time() - started) * 1000)
         if log:
             _log(coord_dir, row)
+            if (op[0], op[1]) in STOPS | extra:
+                _count(op, row, bad or clash)
         if bad:
             reasons.append(f"{OP_WORDS.get((op[0], op[1]), op[1])} ({' '.join(op[2])}): {where}")
         if clash:

@@ -252,6 +252,8 @@ class Cli(unittest.TestCase):
         self.assertEqual(item_reader.length_errors({'why': why}), [])
         self.assertEqual(item_reader.plain_blocks('一行目\n二行目\n\nなぜ今: 三\n四'), [6, 7])
         self.assertTrue(item_reader.length_errors({'why': 'あ' * 201}))
+        table = '| 帯 | 幅 |\n|---|---|\n' + ('| ' + '凡例' * 30 + ' | 二 |\n') * 6  # 表の行は平文の塊に数えない
+        self.assertEqual(item_reader.length_errors({'why': '見出しの文。\n' + table}), [])
 
     def test_unexplained_name_is_recorded_not_blocking(self):
         """呼び名の確認 (狭い質問) がチケットの文にある呼び名を当てても止めず、注意で出して記録する。チケットに無い語を引いた答えは当てない"""

@@ -202,7 +202,7 @@ class Trials(unittest.TestCase):
     def test_no_samples_says_so(self):
         t, _, _ = self.layers()
         s = t.summary('trial_errors', D(2099, 3, 10), D(2099, 3, 24), [])
-        self.assertIn('1 回も出ていない', t.report_text('trial_errors', t.trials()['trial_errors'], s))
+        self.assertIn('止めていても 0 になる', t.report_text('trial_errors', t.trials()['trial_errors'], s))
 
     def test_due_drafts_once_and_skip_external(self):
         t, _, _ = self.layers(trials={'trial_errors': entry(), 'outside': entry(kind='external', until='2099-03-20')})
@@ -228,7 +228,7 @@ class Trials(unittest.TestCase):
             self.assertEqual((draft['names'], len(draft['item']['options'])), (['other_errors', 'trial_errors'], 3))
             with open(draft['item']['evidence'][0], encoding='utf-8') as f:
                 report = f.read()
-            self.assertIn('| 別の止め | 0 | 0 | 0 | 外す (1 回も出ていない) |', report)
+            self.assertIn('| 別の止め | 0 | 0 | 0 | 記録が入っているかを確認してから決める (1 回も記録が無い) |', report)
             self.assertIn('| 試しの止め |', report)
             with mock.patch.object(t, 'trials', return_value={'trial_errors': entry()}):  # 残りが 1 件でも聞き直さない
                 self.assertEqual([p for _, p in t.write_drafts(out)], [path])
@@ -266,6 +266,20 @@ class Trials(unittest.TestCase):
         t.record_hook('trial-hook', 'deny', 20, 'だめ')
         s = t.summary('trial-hook', t.today(), t.today())
         self.assertEqual((s['runs'], s['blocks'], s['samples']), (2, 1, ['だめ']))
+
+    def test_judge_rows_replace_the_rows_of_a_hook_that_never_stops(self):
+        # 操作のコマンドの中で止める判定: 同じ名前のフックは何も止めないので、フックの行だけを数えると止めた回数が 0 になる
+        t, _, _ = self.layers(trials={'trial-hook': entry(kind='hook')}, baseline=('old_warnings', 'trial_errors'))
+        on = t.today()
+        t.record_hook('trial-hook', None, 5)
+        self.assertEqual(t.summary('trial-hook', on, on)['blocks'], 0)  # 索引を、判定の行が無い形で先に作る
+        t.record_judge('trial-hook', False, 700, '通した')
+        t.record_judge('trial-hook', True, 900, '食い違う')
+        s = t.summary('trial-hook', on, on)
+        self.assertEqual((s['runs'], s['blocks'], s['ms_p95'], s['samples']), (2, 1, 900, ['食い違う']))
+        self.assertEqual(s, t.summary('trial-hook', on, on, self.rows(t)))
+        t.record_judge('no-such-trial', True, 1)
+        self.assertNotIn('no-such-trial', [r.get('check') for r in self.rows(t)])
 
     def test_index_reads_only_new_rows_and_matches_the_rows(self):
         # 試しの一覧は記録を (日, 名前) ごとに数えた索引から出す。足された行だけを読み、数は記録の行から数えたものと同じ

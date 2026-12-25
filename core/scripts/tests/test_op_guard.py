@@ -285,6 +285,28 @@ class Entry(unittest.TestCase):
         self.assertIsNone(coord_op_guard.entry('coord', ['ledger', 'hand', 'F-1', '--to', 'w'], self.coord_dir, ask=self.ask, session='sess-a'))
         self.assertFalse(self.log()[-1]['stops'])
 
+    def test_every_stop_is_counted_for_the_trial(self):
+        """止めた回と通した回を、効果検証の名前で残す。止める操作でない物 (記録だけ) と、判定を呼べなかった回の止めは数えない"""
+        import coord_trials
+        coord_op_guard.remember(self.coord_dir, 'sess-a', self.transcript)
+        self.write_request([{'id': 'w-1', 'at': '2030-01-02 03:17:41', 'text': '甲は本番でも見たい'}])
+        self.extra = {('ledger', 'done')}
+        with mock.patch.object(coord_trials, 'record_judge') as rec, FakeLayers(personal={'layer.json': {'op_guard_model': '軽い'}}):
+            def run(answer, *argv):
+                self.answer = answer
+                coord_op_guard.entry('coord', list(argv), self.coord_dir, ask=self.ask, session='sess-a')
+            run('{"contradiction": true, "where": "まだ"}', 'ledger', 'done', 'F-1', '--note', 'x')
+            run('{"contradiction": false, "where": ""}', 'ledger', 'done', 'F-1', '--note', 'y')
+            run('{"contradiction": true, "where": "z"}', 'ledger', 'hand', 'F-1', '--to', 'w')
+            run('{"not_done": true, "which": "A", "where": "本番"}', 'request', 'done', 'r-1', '--evidence', '#12')
+            run(ValueError('x'), 'request', 'done', 'r-1', '--evidence', '#12')
+            self.assertEqual([c.args[:2] for c in rec.call_args_list],
+                             [('op_guard_close_stops', True), ('op_guard_close_stops', False), ('coord-op-guard', True), ('coord-op-guard', False)])
+            self.assertIn('まだ', rec.call_args_list[0].args[3])
+            rec.side_effect = OSError('書けない')  # 記録が書けなくても、止める結果は変えない
+            self.answer = '{"contradiction": true, "where": "まだ"}'
+            self.assertIn('まだ', coord_op_guard.entry('coord', ['ledger', 'done', 'F-1', '--note', 'x'], self.coord_dir, ask=self.ask, session='sess-a'))
+
     def test_done_is_stopped_only_when_both_stages_say_not_done(self):
         """要求を済みにする操作は、1 段階目が止めると答えたときだけ 2 段階目が読み、両方が止めると答えたら止める"""
         coord_op_guard.remember(self.coord_dir, 'sess-a', self.transcript)

@@ -103,7 +103,7 @@ def prompt(item, context=None):
 # 空行・見出し・箇条書き・太字の頭 (名前とコロンで始まる行) で区切られない塊の字数で止める
 BLOCK_MAX = 200  # 読みにくいと差し戻された版の多くが超え、そのまま選ばれた版の多くが超えない線
 LEAD = re.compile(r'^([^\s:：/]{1,12})[:：]\s*\S')  # 画面が太字の頭として描く行 (dashboard の mdLite と同じ形)
-BREAK = re.compile(r'^(#{1,4}\s|[-・]\s|\d+[.)．]\s)')
+BREAK = re.compile(r'^(#{1,4}\s|[-・]\s|\d+[.)．]\s|\|)')  # 表の行も区切り (表は画面で罫線の付いた表になる)
 
 
 def owner_text(item):
@@ -114,7 +114,7 @@ def owner_text(item):
 
 
 def plain_blocks(text):
-    """区切りの無い平文の塊の字数の並び。空行・見出し・箇条書き・番号つきの行で切り、太字の頭の行は新しい塊の始まり"""
+    """区切りの無い平文の塊の字数の並び。空行・見出し・箇条書き・番号つきの行・表の行で切り、太字の頭の行は新しい塊の始まり"""
     out, cur = [], 0
     for line in str(text or '').split('\n'):
         t = line.strip()
