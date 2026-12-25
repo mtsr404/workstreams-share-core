@@ -158,6 +158,43 @@ class Heads(Base):
         self.assertEqual(self.record([{**shown, 'reply_at': '2015-04-13 09:00:00'}], lambda n: B)[1], {'q': {'11': B}})  # コメントに答えて見せ直した
         self.assertEqual(self.record([self.item()], lambda n: None)[0], [])  # 読めなければ次の回
 
+    def test_a_replaced_ticket_points_to_the_head_of_the_new_content(self):
+        '''差し替えの前の頭が残ると、新しい内容への承認で古い頭が通り、新しい頭は断られる'''
+        first = self.item(published_at='2015-04-12 09:00:00', **self.heads(A))
+        self.assertEqual(ca.wanted(first), [])
+        again = {**first, 'replaced_at': '2015-04-12 09:00:01'}
+        self.assertEqual(len(ca.wanted(again)), 1)
+        self.assertIsNotNone(self.why(B, self.item(**self.heads(B, '2015-04-13 06:00:01'))))  # 差し替えの前の答えは、新しい頭を指さない
+
+    def shown_again(self, item, head, **kw):
+        g.write_json_atomic(self.path('state.json'), {'todo': [{**item, **kw}]})
+        ca.record_heads(self.path('state.json'), head)
+        with open(self.path('state.json'), encoding='utf-8') as f:
+            return json.load(f)['todo'][0]
+
+    def test_a_push_after_the_replacement_is_not_what_was_shown(self):
+        first = self.item(**self.heads(A))
+        shown = self.shown_again(first, lambda n: B, replaced_at='2015-04-12 09:00:01')
+        shown = self.shown_again(shown, lambda n: C)  # 差し替えの後に担当が push した
+        self.assertEqual([self.why(s, shown) is None for s in (A, B, C)], [False, True, False])
+        # 頭を記録する前に答えたときは、前の内容の頭も通さない
+        self.assertIsNotNone(self.why(A, {**first, 'replaced_at': '2015-04-12 09:00:01'}))
+
+    def test_a_replacement_after_the_answer_does_not_move_the_approval(self):
+        late = {'replaced_at': '2015-04-13 06:00:01'}
+        first = self.item(**self.heads(A))
+        self.assertIsNone(self.why(A, {**first, **late}))  # 差し替えてから頭を記録するまでの間
+        shown = self.shown_again(first, lambda n: B, **late)
+        shown = self.shown_again(shown, lambda n: C, replaced_at='2015-04-13 07:00:01')  # 2 回続けて差し替えた
+        self.assertEqual([self.why(s, shown) is None for s in (A, B, C)], [True, False, False])
+        yes = {'question_id': 'q', 'choices': ['印刷に回す'], 'at': '2015-04-12 10:00:00'}
+        no = {'question_id': 'q', 'choices': ['コメント'], 'note': '回さない', 'at': '2015-04-13 08:00:01'}
+        self.assertIsNotNone(self.why(A, shown, answers=[yes, no]))  # 差し替えた物を見て断ったら、前の承認でも入れない
+
+    def test_an_old_approval_does_not_pass_after_a_reply(self):
+        shown = self.shown_again(self.item(**self.heads(A)), lambda n: B, reply_at='2015-04-13 06:00:01')
+        self.assertEqual([self.why(s, shown) is None for s in (A, B)], [False, False])
+
     def test_a_draft_cannot_write_the_record(self):
         import coord_common
         self.assertNotIn('pr_head', coord_common.draft_content({'title': 'x', 'pr_head': {'heads': {'11': B}}}))

@@ -19,6 +19,7 @@ import coord_trials
 import layers
 import os
 import re
+import sys
 import tempfile
 import time
 
@@ -172,7 +173,9 @@ def route(ev, state=None, config=None, check=None):
                 and t.get('kind') == 'question']
         text = _text(item.get('title'), item.get('decide'), item.get('why'))
         # 自分のチケットの差し替えには掛けない (もう一覧に出した話で、理由の文にほかの担当の範囲の語があるだけで窓口に回っていた)
-        over = [] if revises_own_item(m.group(1), ev.get('child'), state) else overlapping_children(text, ev.get('child'), config.get('child_areas'), state)
+        # 同じ話の答えの無いチケットの差し替えにも掛けない (出した担当が別でも、足さずに 1 枚のまま直す)
+        revises = revises_own_item(m.group(1), ev.get('child'), state) or open_twin(path, item, ev.get('child'), state)
+        over = [] if revises else overlapping_children(text, ev.get('child'), config.get('child_areas'), state)
         if over:
             return 'coord', 'ほかの担当の範囲にかかる: ' + ', '.join(over), {'draft': path}
         return 'list', 'チェックを通る。担当の言葉のまま一覧へ' + (f' (同じ担当の開いた質問 {len(same)} 件は担当が閉じるか置き換える)' if same else ''), {'draft': path, 'same_child_open': same}
@@ -194,7 +197,6 @@ def _publish_check(item):
     spec = importlib.util.spec_from_file_location('coord_checkpoint', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'coord_checkpoint.py'))
     if not os.path.isfile(spec.origin):
         spec = importlib.util.spec_from_file_location('coord_checkpoint', layers.skill_path('scripts', 'coord_checkpoint.py'))
-    import sys
     scripts = os.path.dirname(spec.origin)
     if scripts not in sys.path:  # coord_checkpoint は隣の coord_report を読む
         sys.path.append(scripts)
@@ -216,7 +218,6 @@ def draft_item_id(path, existing):
 def run_coord(args):
     """窓口のフォルダの coord.py を呼ぶ (チェック・一覧へ出す・担当へ送るは coord.py のコマンドをそのまま使う)。(終わりの番号, 出力)"""
     import subprocess
-    import sys
     r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'coord.py')] + list(args),
                        capture_output=True, text=True, timeout=600, env={**os.environ, 'COORD_ROUTE_SEND': '1'})
     return r.returncode, (r.stdout + r.stderr).strip()
@@ -256,6 +257,79 @@ def revises_own_item(draft, child, state):
                for k in ('todo', TODO_WAITING_KEY) for t in state.get(k) or [])
 
 
+# 下書きの item に書く欄。値は理由。書いてあれば、同じ id か同じ PR の開いたチケットがあっても差し替えず、別の 1 枚として足す
+SEPARATE = '別の話'
+
+
+def separate_reason(item, other=None):
+    """別の話だという理由。別の話の欄か、チケット other を keeps に挙げた keep_reason の「別の話: <理由>」。無ければ空"""
+    said = str((item or {}).get(SEPARATE) or '').strip()
+    if said or not other or other not in ((item or {}).get('keeps') or []):
+        return said
+    kept = re.match(SEPARATE + r'\s*[:：]\s*(\S.*)', str(item.get('keep_reason') or ''), re.S)
+    return kept.group(1).strip() if kept else ''
+
+
+def approval_kinds(item):
+    """チケットの承認の種類の集合。1 つの承認の 2 通りの書き方 (レイヤーの値 approval_aliases) はそろえ、承認の要らない none は除く"""
+    import coord_checkpoints
+    alias = layers.value('approval_aliases') or {}
+    return {alias.get(x, x) for x in coord_checkpoints.approvals_of(item)} - {'none'}
+
+
+def awaits_answer(t, answers):
+    """出した後か、返事を書いて出し直した後に、本人の答えもコメントも無いチケットか"""
+    since = max(str(t.get('published_at') or ''), str(t.get('reply_at') or ''))
+    return not any(a.get('question_id') == t.get('id') and str(a.get('at') or '') > since for a in answers or [])
+
+
+def open_twin(draft, item, child, state, answers=None):
+    """下書きと同じ話の、一覧に出ていて答えの無いチケット。どの担当の物でもよい。無ければ None。
+    同じ話: id (下書きのファイル名) が同じか、PR と承認の種類がどちらも同じ。id が同じでも、両方に PR が書いてあって違えば別の話と見る。
+    同じ PR でも承認の種類が違えば別の質問。答えのあるチケットの後の承認の取り直しは当てない (新しい 1 枚として足す)。
+    担当で絞ると、同じ PR の話を 2 人の担当が出したときに 2 枚が並ぶ"""
+    import coord_common
+    if separate_reason(item):
+        return None
+    answers = read_json(coord_common.ANSWERS, []) if answers is None else answers
+    stem, prs, kinds = draft_item_id(draft, set()), set(coord_common.pr_field_refs(item.get('pr'))), approval_kinds(item)
+    named, same_pr = [], []
+    for t in state.get('todo') or []:
+        if t.get('status', 'open') != 'open' or not awaits_answer(t, answers) or separate_reason(item, t.get('id')):
+            continue
+        theirs = set(coord_common.pr_field_refs(t.get('pr')))
+        if t.get('id') == stem and not (prs and theirs and prs != theirs):
+            named.append(t)
+        elif prs and prs == theirs and kinds and kinds == approval_kinds(t):
+            same_pr.append(t)
+    # 同じ PR の物が 2 枚以上あれば、自分の物、次に新しく出した物
+    same_pr.sort(key=lambda t: (t.get('child') == child, str(t.get('published_at') or '')), reverse=True)
+    return next(iter(named + same_pr), None)
+
+
+def item_to_replace(draft, item, child, state, answers=None):
+    """下書きが差し替える先 (欄の名前, チケット)。順: この下書きから出した自分のチケット → 同じ担当の同じ id か題 → 同じ話の答えの無いチケット (どの担当の物でもよい)"""
+    import coord_common
+    tasks, path = coord_common.child_open_task_ids(state, child), os.path.abspath(draft)
+    own = next(((k, t) for k in ('todo', TODO_WAITING_KEY) for t in state.get(k) or []
+                if t.get('status', 'open') == 'open' and t.get('from_child') == path and coord_common.belongs_to_child(t, child, tasks)), None)
+    if own or separate_reason(item):
+        return own
+    hit = replace_target(draft, item, child, state)
+    if hit:
+        return hit
+    twin = open_twin(draft, item, child, state, answers)
+    if twin and twin.get('id') in (item.get('closes') or []) and coord_common.belongs_to_child(twin, child, tasks):
+        return None  # 自分の前のチケットを閉じて、新しい名前で出す (窓口か本人がそう言ったとき)
+    return ('todo', twin) if twin else None
+
+
+def owner_of(t, config):
+    """チケットの答えが届く担当。担当の欄が無ければ、task が担当の名前のときだけ"""
+    kids = (config or {}).get('children') or {}
+    return t.get('child') or (t.get('task') if t.get('task') in kids else None)
+
+
 def _same_field(name, new, old):
     """欄の内容が同じか。open の worktree は取り込むときに窓口が絶対パスを補うので、比べない"""
     if name == 'open' and isinstance(new, list) and isinstance(old, list):
@@ -266,10 +340,25 @@ def _same_field(name, new, old):
 
 def replace_item(target, item, row, run, reply, answered=lambda: None):
     """差し替え: 内容が同じなら何もしない (a)。違えば下書きの欄を全部、1 回の todo edit で置き換え、待ちにあれば一覧へ戻す (b)。
-    残すのは coord_common.KEPT_ITEM_FIELDS と、窓口が足した欄だけ。チェックは todo edit が今どおり掛け、止まれば 1 つも変わらない"""
+    残すのは coord_common.KEPT_ITEM_FIELDS と、窓口が足した欄だけ。チェックは todo edit が今どおり掛け、止まれば 1 つも変わらない。
+    前に出したのが別の担当なら、答えが新しい担当へ届くように担当の欄も替え、前の担当へ 1 行で伝える"""
     import coord_common
     where, old = target
-    iid = old['id']
+    iid, child = old['id'], row.get('child')
+    config = load_config() or {}
+    before = owner_of(old, config)
+    path, named = os.path.abspath(row['draft']), draft_item_id(row['draft'], set())
+    moved = bool(child and before and before != child)  # 担当が替わるか
+    # 別の担当の物か、id も題も違う下書き (PR と承認の種類で当たった物) なら、どの下書きの物かも書き換える
+    # (残すと、本人のコメントの後の作り直しで同じチケットに当たらず 2 枚目になる)
+    renamed = named != iid and str(item.get('title') or '').strip() != str(old.get('title') or '').strip()
+    taken = {'from_child': path} if (moved or renamed) and old.get('from_child') != path else {}
+    if moved:
+        # reply_to (前の担当の質問) を残すと、答えが前の担当へ返る
+        taken.update({'child': child, **({'reply_to': None} if old.get('reply_to') else {})})
+        task = str(item.get('task') or '').strip()
+        if task and task != child and task != old.get('task'):
+            taken['task'] = task
     # 差し替えの本文 (why) にも、一覧に出すときと同じ「■ 決めること: …」の行を頭に付ける (付けないと差し替えたチケットだけ頭の行が消える)
     want = coord_common.draft_content(item)
     decide = item.get('decide', old.get('decide'))
@@ -281,7 +370,7 @@ def replace_item(target, item, row, run, reply, answered=lambda: None):
     changed = [f for f in want if not _same_field(f, want[f], old.get(f))]
     changed += [f for f in old.get('draft_fields') or [] if f in old and f not in want and f not in coord_common.KEPT_ITEM_FIELDS]  # 下書きから消えた欄
     waiting = where == TODO_WAITING_KEY
-    if not changed and not waiting:
+    if not changed and not waiting and not taken:
         told = reply(f'{iid} は同じ内容で一覧に出ている (窓口が差し替え済み)。出し直さなくてよい')
         return {'acted': 'same', 'id': iid, 'replied': told}
     back = str(item.get('reply') or '').strip()
@@ -290,14 +379,19 @@ def replace_item(target, item, row, run, reply, answered=lambda: None):
         if errors:
             told = reply(f'{iid} は差し替えず、一覧にも戻していない:\n{errors[0]}\n下書き {row["draft"]} の item に "reply": "<答え>" を書いて、coord-checkpoint ask で出し直す')
             return {'acted': 'back', 'id': iid, 'act_note': errors[0][:300], 'replied': told}
-    if changed:
+    if changed or taken:
         with tempfile.NamedTemporaryFile('w', suffix='.json', encoding='utf-8') as f:
-            json.dump({**{x: want.get(x) for x in changed}, 'draft_fields': sorted(want)}, f, ensure_ascii=False)
+            json.dump({**{x: want.get(x) for x in changed}, 'draft_fields': sorted(want), 'replaced_at': time.strftime('%Y-%m-%d %H:%M:%S'), **taken}, f, ensure_ascii=False)
             f.flush()
             code, out = run(['todo', 'edit', iid, '--set-file', f.name])
         if code != 0:
             told = reply(f'{iid} を下書き {row["draft"]} で差し替えようとして、チェックで止まった (チケットは前のまま):\n{out[-1500:]}\n直して coord-checkpoint check → ask で出し直す')
             return {'acted': 'back', 'id': iid, 'act_note': out[-300:], 'replied': told}
+        try:  # 差し替えた直後に頭を残す。監視の 1 分を待つと、その間に担当が push した物を、見せた物として残す
+            import coord_approved
+            coord_approved.record_heads(STATE)
+        except Exception as e:  # noqa: BLE001  残せなくても差し替えは済んでいる (監視が 1 分以内に残す)
+            print(f'注意: PR の頭を残せなかった ({e!r})'[:200], file=sys.stderr)
     if waiting:
         stop = answered()  # 差し替えの間に窓口が返事をしたら一覧へ戻さない
         if stop:
@@ -308,9 +402,19 @@ def replace_item(target, item, row, run, reply, answered=lambda: None):
         if code != 0 or '戻した' not in out:
             told = reply(f'{iid} の内容は差し替えたが、待ちから一覧へ戻せなかった:\n{out[-1500:]}\n直して出し直す (別の話なら下書きに keeps と keep_reason を書く)')
             return {'acted': 'back', 'id': iid, 'act_note': out[-300:], 'replied': told}
+    extra = {}
+    if moved:
+        extra['took_from'] = before
+        if before in (config.get('children') or {}):
+            line = (f'チケット {iid} を、同じ話の下書きを出した担当 {child} の内容に差し替えた。答えは {child} へ届くので、こちらから出し直さない '
+                    f'(違う話なら、下書きの item に "{SEPARATE}": "<理由>" を書いて出す)')
+            extra['told_before'] = run(['send', before, '--text', line])[0] == 0
     told = reply(f'{iid} を下書きのとおり差し替えた ({"・".join(changed) or "内容は同じ"})' + ('。待ちから一覧へ戻した' if waiting else '。一覧に出ている') + '。窓口は言い直していない'
-                 + ('。返事の欄は変えていない (一覧に出ている間は窓口が書く)。変えたいなら窓口へ伝える' if back and not waiting and back != str(old.get('reply') or '').strip() else ''))
-    return {'acted': 'replaced', 'id': iid, 'fields': changed, 'replied': told}
+                 + ('。返事の欄は変えていない (一覧に出ている間は窓口が書く)。変えたいなら窓口へ伝える' if back and not waiting and back != str(old.get('reply') or '').strip() else '')
+                 + (f'。答えの無い同じ話のチケットがあったので、{named} は足していない。一覧の id は {iid}。違う話なら、下書きの item に "{SEPARATE}": "<理由>" を書いて出し直す'
+                    if named != iid and 'from_child' in taken else '')
+                 + (f'。前の担当 {before} から引き継いだ。本人の答えはあなたへ届く' if moved else ''))
+    return {'acted': 'replaced', 'id': iid, 'fields': changed, 'replied': told, **extra}
 
 
 # 窓口のスクリプトが預かった連絡をまとめて返した文 (sync_watches.reply_outbox_while_busy)。窓口の差し戻しとは数えない
@@ -417,7 +521,7 @@ def act(row, state, run=None, replied=None):
         import coord_common
         existing = {t.get('id') for k in ('todo', 'todo_drafts', 'questions', 'todo_waiting') for t in state.get(k) or []
                     if not (coord_common.never_shown(t) and t.get('from_child') == os.path.abspath(row['draft']))}
-        target = replace_target(row['draft'], item, child, state)
+        target = item_to_replace(row['draft'], item, child, state)
         if target:
             return replace_item(target, item, row, run, reply, answered)
         # 閉じてよいのは、担当が自分で持つ開いたチケットだけ (一覧か待ち)。ほかの担当のチケットの id を書かれても閉じない
@@ -493,8 +597,8 @@ def submit(child, draft, run=None, messages=None, marks=None, now_s=None, note=N
     stamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s))
     told = []
 
-    def local(args):  # 担当への返事は送らず、コマンドの出力で伝える
-        if args[0] == 'send':
+    def local(args):  # 担当への返事は送らず、コマンドの出力で伝える。ほかの担当 (差し替えたチケットの前の担当) へは送る
+        if args[0] == 'send' and args[1] == child:
             told.append(args[args.index('--text') + 1])
             return 0, ''
         return run(args)

@@ -31,8 +31,9 @@ def since(dash=None):
 
 
 def shown_at(item):
-    """チケットを最後に本人へ見せた時刻 (出した時刻か、返事を付けて一覧へ戻した時刻の遅い方)"""
-    return max(str(item.get('published_at') or ''), str(item.get('reply_at') or ''))
+    """チケットを最後に本人へ見せた時刻 (出した時刻・返事を付けて一覧へ戻した時刻・担当の下書きの内容に差し替えた時刻のいちばん遅いもの)。
+    差し替えを入れないと、差し替えの前の頭のまま残り、新しい内容への承認で、もう要らない古い頭が通る"""
+    return max(str(item.get(k) or '') for k in ('published_at', 'reply_at', 'replaced_at'))
 
 
 def wanted(item):
@@ -43,6 +44,26 @@ def wanted(item):
     prs = [n for n in (gates.pr_number(p) for p in coord_common.pr_field_refs(item.get('pr'))) if n]
     kept = item.get('pr_head') or {}
     return [n for n in prs if kept.get('shown_at') != shown_at(item) or n not in (kept.get('heads') or {})]
+
+
+def past_records(kept, item):
+    """差し替えの前の内容で見せていたときの記録。答えの後に差し替えても、その答えが指すコミットを変えない。
+    返事を付けて出し直したときは残さない (本人に聞き直しているので、前の答えでは入れない)"""
+    if not kept.get('heads') or shown_at(item) != str(item.get('replaced_at') or ''):
+        return []
+    return [*(kept.get('past') or []), {'shown_at': kept.get('shown_at'), 'heads': kept['heads']}]
+
+
+def heads_at(item, answer, answers):
+    """この答えのときに見せていた PR の頭 {PR の番号: コミット}。記録が無ければ空"""
+    record, at = item.get('pr_head') or {}, str(answer.get('at') or '')
+    shown = str(record.get('shown_at') or '')
+    if at >= shown:
+        # 差し替えの後、頭を記録する前の答え。前の内容の頭を、新しい内容への承認とみなさない
+        return {} if str(item.get('replaced_at') or '') > shown and at >= shown_at(item) else record.get('heads') or {}
+    if any(isinstance(a, dict) and a.get('question_id') == item.get('id') and str(a.get('at') or '') > at for a in answers):
+        return {}  # 差し替えた後に本人がまた答えた。前の承認では入れない
+    return next((p.get('heads') or {} for p in reversed(record.get('past') or []) if at >= str(p.get('shown_at') or '')), {})
 
 
 def read_head(pr):
@@ -76,8 +97,12 @@ def record_heads(path=None, head=read_head):
             hit = got.get(t.get('id')) if isinstance(t, dict) else None
             if hit and hit[0] == shown_at(t):
                 kept = t.get('pr_head') or {}
-                t['pr_head'] = {'shown_at': hit[0], 'heads': {**(kept.get('heads') or {} if kept.get('shown_at') == hit[0] else {}), **hit[1]},
+                same = kept.get('shown_at') == hit[0]
+                t['pr_head'] = {'shown_at': hit[0], 'heads': {**(kept.get('heads') or {} if same else {}), **hit[1]},
                                 'at': time.strftime('%Y-%m-%d %H:%M:%S')}
+                past = kept.get('past') or [] if same else past_records(kept, t)
+                if past:
+                    t['pr_head']['past'] = past
                 done.append(t.get('id'))
         if done:
             write_json_atomic(path, state)
@@ -119,9 +144,8 @@ def refusal(pr, sha, row, state, answers, dash=None, head=read_head):
     given = [a for a in reversed(answers) if isinstance(a, dict) and a.get('question_id') in items and gates.approves(a)]
     answer = next((a for a in given if covers_merge(items[a['question_id']], a)), given[0] if given else None)  # 後から別のことを決めた答えで、入れる承認を隠さない
     item = items.get(answer['question_id']) if answer else None
-    record = (item or {}).get('pr_head') or {}
     # 同じ名前で出し直したチケットの新しい頭を、前の答えへの承認とみなさない
-    kept = record.get('heads') or {} if answer and str(answer.get('at') or '') >= str(record.get('shown_at') or '') else {}
+    kept = heads_at(item, answer, answers) if item and answer else {}
     if kept.get(pr) == sha:
         return None if covers_merge(item, answer) else f"{word} への答え (チケット {item['id']}) は、入れることまで承認していない。入れてよいかを本人に聞く"
     if row.get('sha') == sha:

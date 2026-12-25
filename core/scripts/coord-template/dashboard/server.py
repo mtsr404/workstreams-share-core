@@ -967,6 +967,9 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception: return self._json(400, {'error': 'bad json'})
         if not data.get('question_id') or not (data.get('choices') or data.get('note', '').strip()):
             return self._json(400, {'error': '選択か記述のどちらかが要ります'})
+        if replaced_at(data['question_id']) not in (None, data.get('seen') or ''):
+            # 画面の読み直しは間が空くので、差し替えの前の内容を見て押した答えが届くことがある。受け取ると、見ていない内容への答えになる
+            return self._json(409, {'error': '見ていた間に、担当がこのチケットの内容を差し替えました。新しい内容を見て、もう一度選んでください'})
         entry = {'question_id': data['question_id'], 'choices': data.get('choices', []), 'note': data.get('note', ''),
                  'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'processed_at': None}
         if entry['note'].strip():
@@ -1060,6 +1063,12 @@ def threads_cached(force=False):
             THREADS_CACHE['value'] = coord_threads.build(load_config() or {})
             THREADS_CACHE['at'], THREADS_CACHE['at_str'] = time.time(), time.strftime('%Y-%m-%d %H:%M:%S')
         return THREADS_CACHE['value']
+
+
+def replaced_at(item_id):
+    """一覧のチケットを、担当の下書きの内容に差し替えた時刻。差し替えていなければ空、一覧に無ければ None"""
+    item = next((t for t in read_json(STATE, {}).get('todo') or [] if isinstance(t, dict) and t.get('id') == item_id), None)
+    return str(item.get('replaced_at') or '') if item else None
 
 
 def tell_stale_siblings(entry):

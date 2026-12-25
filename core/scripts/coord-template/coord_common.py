@@ -2016,7 +2016,7 @@ def latest_comment(item_id, answers):
 # 計画の指紋が古いままだと、本人の承認が前の計画に結び付く
 KEPT_ITEM_FIELDS = frozenset((
     'id', 'status', 'source', 'from_child', 'draft_fields', 'child', 'task', 'new_task', 'ledger_row', 'thread', 'models',
-    'drafted_at', 'draft_at', 'published_at', 'revised_at', 'revised_fields', 'quoted_comment_at', 'edited_by_coord', 'detail_moved',
+    'drafted_at', 'draft_at', 'published_at', 'replaced_at', 'revised_at', 'revised_fields', 'quoted_comment_at', 'edited_by_coord', 'detail_moved',
     'reply', 'reply_at', 'reply_to', 'answers', 'answered_in', 'history', 'pr_head',
     'waiting_since', 'waiting_reason', 'wait_reason', 'held', 'closed_note', 'reissue_of', 'reask_of', 'closes', 'keeps', 'keep_reason', 'keep_off_area'))
 

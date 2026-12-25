@@ -61,7 +61,10 @@ class Route(unittest.TestCase):
         self.assertEqual(routed([own]), 'list')
         self.assertEqual(routed(waiting=[own]), 'list')
         self.assertEqual(self.r(ev, check=lambda item: ['案の絵が無い'])[0], 'back')  # 出す前のチェックは差し替えにも掛かる
-        for other in ({**own, 'child': 'kid-n'}, {**own, 'status': 'done'}, {**own, 'id': 'd-2', 'title': '地図の隅の箱'}, {**own, 'child': '', 'task': 'T-9'}):
+        # 同じ id で答えの無いチケットの差し替えは、出した担当が別でも掛けない
+        for same in ({**own, 'child': 'kid-n'}, {**own, 'child': '', 'task': 'T-9'}):
+            self.assertEqual(routed([same]), 'list', same)
+        for other in ({**own, 'status': 'done'}, {**own, 'id': 'd-2', 'title': '地図の隅の箱'}):
             self.assertEqual(routed([other]), 'coord', other)
 
     def test_auditor_question_with_a_draft_is_routed_like_a_child_question(self):
@@ -172,7 +175,8 @@ class Act(unittest.TestCase):
         return {'route': route, 'child': 'kid-l', 'msg_id': 'm-1', 'draft': self.draft, 'why': '検査で止まる: 表の絵が無い'}
 
     def test_list_is_added_published_and_answered(self):
-        out = cr.act(self.row(), {'todo': [{'id': 'legend-size'}, {'id': 'prev-q', 'child': 'kid-l'}]}, self.run_ok())
+        # 同じ id の前のチケットは閉じている (開いていて答えが無ければ、足さずに差し替える。test_route_same_talk)
+        out = cr.act(self.row(), {'questions': [{'id': 'legend-size', 'status': 'closed'}], 'todo': [{'id': 'prev-q', 'child': 'kid-l'}]}, self.run_ok())
         self.assertEqual(out, {'acted': 'published', 'id': 'legend-size-2', 'replied': True})
         self.assertEqual(self.calls[0], ['todo', 'add', '--id', 'legend-size-2', '--task', 'kid-l', '--from-child', self.draft])
         self.assertEqual(self.calls[1], ['todo', 'publish', 'legend-size-2', '--closes', 'prev-q'])
@@ -196,7 +200,9 @@ class Act(unittest.TestCase):
         def run(args):
             if '--set-file' in args:  # 差し替えの中身は一時ファイルで渡り、呼んだ後に消える
                 with open(args[-1]) as f:
-                    self.sets.append(json.load(f))
+                    got = json.load(f)
+                self.assertRegex(got.pop('replaced_at'), r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$')  # いつ差し替えたか (答えと、承認の頭の記録が見る)
+                self.sets.append(got)
             self.calls.append(args)
             return (0, out_for_reply) if args[:2] == ['todo', 'edit'] and '--field' in args and args[args.index('--field') + 1] == 'reply' else (0, 'ok')
         return run

@@ -3,10 +3,13 @@
 - 画面: 答えを送る前に始めた読み直しの返事が後から届いても、答えたチケットを一覧に戻さない
 - チケットの置き換えで、新しいチケットに担当の欄が無くても、待っている担当のカードの古い id を書き換える"""
 import copy
+import http.client
 import json
 import os
 import subprocess
 import sys
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -118,6 +121,67 @@ class AnswerEndpoint(server_harness.LocalServer):
         s = self.answer(choices=['置く'])
         self.assertNotIn('map-legend-2', [t['id'] for t in s['todo']])
         self.assertIn('other', [t['id'] for t in s['todo']])
+
+    def test_answer_to_a_replaced_ticket_is_refused(self):
+        """差し替えの前の内容を見て押した答えを受け取ると、本人が見ていない内容への答えになる"""
+        import urllib.error
+        at = '2015-04-13 06:00:01'
+
+        def send(replaced, **kw):
+            with open(os.path.join(self.dash, 'state.json'), 'w') as f:
+                json.dump({'todo': [{**ticket('map-legend'), **({'replaced_at': replaced} if replaced else {})}], 'children': []}, f)
+            answers = os.path.join(self.dash, 'answers.json')
+            if os.path.exists(answers):
+                os.remove(answers)
+            code = 200
+            try:
+                self.post({'question_id': 'map-legend', 'choices': ['置く'], 'note': '', **kw})
+            except urllib.error.HTTPError as e:
+                code = e.code
+                self.assertIn('差し替えました', json.loads(e.read())['error'])
+            return code, os.path.exists(answers)
+        self.assertEqual(send(at, seen=''), (409, False))
+        self.assertEqual(send(at, seen=at), (200, True))
+        self.assertEqual(send('', seen=''), (200, True))
+        self.assertEqual(send('', question_id='gone', seen=at), (200, True))  # もう一覧に無いチケットへの答えは、差し替えのせいにして断らない
+        self.assertEqual(send(at), (409, False))  # 見ていた時刻を送らない画面 (前から開いたままの物) は、差し替えを知らずに押している
+        self.assertEqual(send(''), (200, True))
+
+    def test_an_accepted_answer_survives_a_restart(self):
+        """スクリプトを入れ替える間に押した答え。受け取ったと返した物は全部残り、返せなかった物は画面が送れなかったと出す"""
+        with open(os.path.join(self.dash, 'state.json'), 'w') as f:
+            json.dump({'todo': [], 'children': []}, f)
+        path, kept, stopped = os.path.join(self.dash, 'answers.json'), [], threading.Event()
+        with open(path, 'w') as f:
+            json.dump([], f)
+
+        def press(name):
+            n = 0
+            while not stopped.is_set():
+                n += 1
+                try:
+                    self.post({'question_id': f'{name}-{n}', 'choices': ['置く'], 'note': ''})
+                    kept.append(f'{name}-{n}')
+                except (OSError, http.client.HTTPException):  # 止まっている間 (起こし直す途中は番号も無い)
+                    stopped.wait(0.02)
+        hands = [threading.Thread(target=press, args=(f'p{i}',)) for i in range(4)]
+        for h in hands:
+            h.start()
+        try:
+            for _ in range(2):
+                before, end = len(kept), time.monotonic() + 20
+                while len(kept) < before + 5 and time.monotonic() < end:
+                    time.sleep(0.02)
+                server_harness.stop(self.server)
+                type(self).start_server()
+        finally:
+            stopped.set()
+            for h in hands:
+                h.join()
+        with open(path, encoding='utf-8') as f:
+            got = [a['question_id'] for a in json.load(f)]
+        self.assertGreaterEqual(len(kept), 10)
+        self.assertEqual(set(kept) - set(got), set())
 
     def test_comment(self):
         s = self.answer(note='左上のほうが見やすい')

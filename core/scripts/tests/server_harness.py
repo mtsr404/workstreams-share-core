@@ -80,6 +80,8 @@ class LocalServer(unittest.TestCase):
         log = os.path.join(cls.tmp, 'server.log')
         port_file = os.path.join(cls.dash, 'server.port')
         cls.write_config(0)
+        if os.path.exists(port_file):  # 起こし直すとき、前の server の番号を読まない
+            os.remove(port_file)
         with open(log, 'w') as out:
             cls.server = subprocess.Popen([sys.executable, os.path.join(cls.dash, 'server.py'), '0'],
                                           stdout=out, stderr=subprocess.STDOUT, env=env)

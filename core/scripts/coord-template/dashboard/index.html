@@ -932,6 +932,9 @@ const pendingSend = new Map();  // チケットの id → { send, timer }
 // 送る前に始めた読み直しの返事には答えが載っていないので、隠さないと答えたチケットが一覧に戻る
 const SENT_HOLD_MS = 60000, justSent = new Map();
 let seenAt = {};
+let drawnAt = {};  // チケットの id → いま画面に描いてある内容に差し替わった時刻 (差し替えていなければ空)
+// 答えを送る関数を作る。押したときに見ていた内容の時刻を付け、送るまでに差し替わっていればサーバーが断る
+const answerPost = (id, answer) => { const seen = drawnAt[id] || ''; return () => fetch('/api/answer', { method:'POST', keepalive:true, headers:{'Content-Type':'application/json'}, body: JSON.stringify({ question_id:id, seen, ...answer }) }); };
 function sentHidden(id, lastAt) {
   const e = justSent.get(id);
   if (e && (Date.now() > e.until || (lastAt[id] || '') > e.prev)) { justSent.delete(id); return false; }
@@ -971,6 +974,7 @@ function renderTodo(state, answers, lowered) {
   // 本人が押したチケットは消す。拾うのは窓口の仕事。窓口が直す (revised_at が新しくなる) と、また出る
   const lastAt = {}; for (const a of answers) lastAt[a.question_id] = a.at;
   seenAt = lastAt;
+  for (const t of items) if (!pendingSend.has(t.id)) drawnAt[t.id] = t.replaced_at || '';
   const shown = items.filter(t => (!lastAt[t.id] || (t.revised_at && t.revised_at > lastAt[t.id])) && !sentHidden(t.id, lastAt) && !pendingSend.has(t.id));
   // 本人が下げたチケットは消さずに下へ回す。窓口が並べ替えても、本人が戻すまで下のまま
   const open = [...shown.filter(t => !lowered[t.id]), ...shown.filter(t => lowered[t.id])];
@@ -1082,7 +1086,8 @@ function bindItems(root, after) {
     const j = await r.json(); b.textContent = j.ok ? (j.done || '済み') + ' ✓' : old; b.disabled = false; if (!j.ok) { alert('できませんでした: ' + (j.error || '')); return; }
     // 「送った」などの報告も押したら消す。コピーは手順の途中なので残す
     if (b.dataset.kind === 'copy') return;
-    const sent = await deferAnswer(b.dataset.id, () => fetch('/api/answer', { method:'POST', keepalive:true, headers:{'Content-Type':'application/json'}, body: JSON.stringify({ question_id:b.dataset.id, choices:[b.dataset.label], note:'' }) }));
+    const sent = await deferAnswer(b.dataset.id, answerPost(b.dataset.id, { choices:[b.dataset.label], note:'' }));
+    if (sent && !sent.ok) alert('送れませんでした: ' + (await sent.json()).error);
     if (sent) after();
   });
   document.querySelectorAll(`${root} button.prio-btn`).forEach(b => b.onclick = async () => {
@@ -1139,7 +1144,7 @@ function bindItems(root, after) {
     }
     const note = b.dataset.write ? '差し戻し: ' + text.trim() : rejectNote(b.dataset.reason, text);
     b.disabled = true;
-    const r = await deferAnswer(id, () => fetch('/api/answer', { method:'POST', keepalive:true, headers:{'Content-Type':'application/json'}, body: JSON.stringify({ question_id:id, choices:['コメント'], note }) }));
+    const r = await deferAnswer(id, answerPost(id, { choices:['コメント'], note }));
     if (!r) { b.disabled = false; return; }  // 取り消した。開いた一覧と書きかけはそのまま
     if (!r.ok) { alert('送れませんでした: ' + (await r.json()).error); b.disabled = false; lastStamp = null; load(true); return; }
     rejectOpen.delete(id); clearDraft(id); after();
@@ -1152,7 +1157,7 @@ function bindItems(root, after) {
     else if (btn.dataset.mode === 'comment') { if (!note.trim()) { alert('コメントを書いてください'); return; } choices = ['コメント']; }
     else if (!choices.length && !note.trim()) { alert('選択するか、補足を書いてください'); return; }
     btn.disabled = true;
-    const r = await deferAnswer(id, () => fetch('/api/answer', { method:'POST', keepalive:true, headers:{'Content-Type':'application/json'}, body: JSON.stringify({ question_id:id, choices, note }) }));
+    const r = await deferAnswer(id, answerPost(id, { choices, note }));
     if (!r) { btn.disabled = false; return; }  // 取り消した。選んだ物と書きかけはそのまま
     if (!r.ok) { alert('送れませんでした: ' + (await r.json()).error); btn.disabled = false; lastStamp = null; load(true); return; }
     clearDraft(id); after();
@@ -1404,7 +1409,7 @@ async function loadThread(id, force) {
   box.querySelector('button[data-th-send]').onclick = async b => {
     const text = (thDrafts[th.id] || '').trim(); if (!text) return;
     const btn = b.target; btn.disabled = true;
-    const req = now.length ? ['/api/answer', { question_id: now[0].id, choices: ['コメント'], note: text }]
+    const req = now.length ? ['/api/answer', { question_id: now[0].id, seen: now[0].replaced_at || '', choices: ['コメント'], note: text }]
       : topicsOpen.length ? ['/api/topics/comment', { id: topicsOpen[0].id, comment: text }] : ['/api/threads/say', { thread: th.id, text }];
     const r2 = await fetch(req[0], { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(req[1]) });
     if (!r2.ok) { alert('送れませんでした: ' + ((await r2.json().catch(() => ({}))).error || r2.status)); btn.disabled = false; return; }
