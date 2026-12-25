@@ -246,13 +246,13 @@ class QueueWait(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def split(self, rows, tasks=('pr:#123', 'child:x'), pr_state='open'):
+    def split(self, rows, tasks=('pr:#123', 'child:x'), pr_state='open', state=None, prs=None):
         import json
         with open(self.order, 'w') as f:
             json.dump({'rows': rows}, f)
         data = blank()
         r = cr.new(data, '棚のラベル', '依頼', ['w-a'], list(tasks), NOW - 99 * 3600)
-        out = cr.quiet_split([(r, '', '13 時間動いていない')], data, {}, NOW, lambda p: {'state': pr_state}, self.ANSWERS)
+        out = cr.quiet_split([(r, '', '13 時間動いていない')], data, state or {}, NOW, lambda p: {'state': (prs or {}).get(p, pr_state)}, self.ANSWERS)
         return r, out
 
     def test_approved_wait_is_counted_apart_with_the_approval_time(self):
@@ -297,6 +297,46 @@ class QueueWait(unittest.TestCase):
         self.assertEqual(out['ids'], [r['id']])
         r, out = self.split([{'pr': '123', 'state': 'wait', 'note': '承認済み (101)'}], tasks=('child:x',))
         self.assertEqual(out['ids'], [r['id']])
+
+    def where(self, rows, **kw):
+        r, out = self.split(rows, **kw)
+        return next(k for k in ('ids', 'owner', 'event', 'queue') if r['id'] in out[k])
+
+    def test_waiting_for_an_earlier_pr_is_a_queue_wait_before_the_approval(self):
+        first = {'pr': '124', 'state': 'ask'}
+        for state in ('ask', 'go', 'wait'):
+            self.assertEqual(self.where([first, {'pr': '123', 'state': state, 'after': '124'}]), 'queue', state)
+        _, out = self.split([first, {'pr': '123', 'state': 'ask', 'after': '124', 'asked_at': at(3)}])
+        self.assertEqual(out['queue_wait'], {'n': 1, 'oldest_h': 0})  # 待ち始めは分からないので、長さには入れない
+
+    def test_only_an_open_earlier_pr_in_the_after_column_counts(self):
+        first, mine = {'pr': '124', 'state': 'ask'}, {'pr': '123', 'state': 'ask', 'after': '124'}
+        self.assertEqual(self.where([first, {'pr': '123', 'state': 'ask', 'note': '#124 の後'}]), 'ids')  # 文に書いただけ・表で下にあるだけ
+        for gone in ('merged', 'closed', None):  # 入った・取り下げた・読めない
+            self.assertEqual(self.where([first, mine], prs={'#124': gone}), 'ids', gone)
+        self.assertEqual(self.where([mine]), 'ids')  # 先の PR が表に無い
+        for state in ('done', 'hold'):
+            self.assertEqual(self.where([{**first, 'state': state}, mine]), 'ids', state)
+        self.assertEqual(self.where([{**first, 'after': '123'}, mine]), 'ids')  # 互いに待ち合うと、だれも進まない
+        self.assertEqual(self.where([first, mine], tasks=('pr:tool#123', 'child:x')), 'ids')  # 番号が同じでも、別の所の PR
+
+    def test_a_pr_asked_on_the_list_is_an_owner_wait_only_while_it_is_shown(self):
+        ask = {'id': 'shelf-ask', 'pr': '123', 'published_at': at(2)}
+        self.assertEqual(self.where([], state={'todo': [ask]}), 'owner')
+        for kind in ('todo_waiting', 'todo_drafts', 'questions'):  # 本人に見えない待ち・下書き・取り下げたか答えの済んだ物
+            self.assertEqual(self.where([], state={kind: [ask]}), 'ids', kind)
+            self.assertEqual(self.where([], state={kind: [ask]}, tasks=('item:shelf-ask', 'child:x')), 'ids', kind)
+        self.assertEqual(self.where([], state={'todo': [{**ask, 'pr': '125'}]}), 'ids')
+        with mock.patch.object(self, 'ANSWERS', [{'question_id': 'shelf-ask', 'at': at(1)}]):
+            self.assertEqual(self.where([], state={'todo': [ask]}), 'ids')  # 答えが届いた後は、担当の番
+
+    def test_one_shown_pr_is_enough_for_the_owner_but_every_pr_must_wait_in_the_queue(self):
+        led = {'a': [{'id': 'L1', 'pr': '#123'}, {'id': 'L2', 'pr': '#125'}, {'id': 'L3'}]}
+        rows = [{'pr': '124', 'state': 'ask'}, {'pr': '125', 'state': 'ask', 'after': '124'}]
+        go = lambda tasks, todo=(): self.where(rows, state={'ledger': led, 'todo': list(todo)}, tasks=[f'ledger:{t}' for t in tasks])  # noqa: E731
+        ask = {'id': 'shelf-ask', 'pr': '123', 'published_at': at(2)}
+        self.assertEqual((go(['L1', 'L2', 'L3'], [ask]), go(['L2', 'L3'], [ask])), ('owner', 'queue'))
+        self.assertEqual((go(['L1', 'L2']), go(['L3'], [ask])), ('ids', 'ids'))  # 待っていない PR が残る・PR が無い
 
 
 class StillOpen(unittest.TestCase):

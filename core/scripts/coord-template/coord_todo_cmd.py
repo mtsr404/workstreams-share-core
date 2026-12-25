@@ -235,7 +235,7 @@ def resolve_item_task(item, state, names=None, create=False):
             now = time.strftime('%Y-%m-%d %H:%M')
             state.setdefault('ledger', {}).setdefault('found', []).append({
                 'id': new, 'what': want, 'from': f"{coord_origin.FROM_ITEM}{item['id']}", 'needs': f"本人の答え (チケット {item['id']})", 'status': f'{now} チケットを出すときに作った',
-                'added_at': now, 'revisit_at': _coord.next_morning(), 'mover': {'kind': 'owner', 'name': item['id'], 'at': now}})
+                'added_at': now, 'revisit_at': _coord.first_look(), 'mover': {'kind': 'owner', 'name': item['id'], 'at': now}})
             item['task'] = new
             item.pop('new_task')
             if child:

@@ -45,6 +45,31 @@ def long_wait_error(row_ids, revisit, mover, now_s=None):
             + layers.note('long_wait_error'))
 
 
+REASON_FREE_S = 4 * 3600  # ここまでの先の日時は、待つ理由を書かなくてよい
+
+
+def wait_reason_error(revisit, mover, why, now_s=None):
+    """先の見直しの日時に、待つ理由 (会議・リリースなど) が無いときの文。理由の無い翌朝や昼の日時は、早く返る作業をその時刻まで置かせる。
+    本人のチケット・外の出来事・人を待つタスクは、待つ相手がタスクの欄に出ているので要らない"""
+    if not revisit or (mover or {}).get('kind') in ('owner', 'event', 'person') or coord_common.wait_reason_given(why):
+        return None
+    left = time.mktime(time.strptime(str(revisit)[:16], '%Y-%m-%d %H:%M')) - (time.time() if now_s is None else now_s)
+    if left <= REASON_FREE_S:
+        return None
+    return (f'見直しの日時 {str(revisit)[:16]} は {left / 3600:.0f} 時間先で、待つ理由が無い。--why "<待つ相手 (だれの何・会議・たまるデータなど)>" を書くか、'
+            f'{REASON_FREE_S // 3600} 時間以内の日時にする (時刻の言葉だけは理由に数えない)。'
+            'PR を待つなら日時でなく coord.py wait add --on <タスクの id> --what "<PR> が入る" --check pr:<PR> --wake <担当> にする')
+
+
+def keep_reason(row, a):
+    """見直しの日時の待つ理由をタスクに残す。日時を決め直したときは前の理由を消す"""
+    why = str(getattr(a, 'why', None) or '').strip()
+    if why:
+        row['revisit_why'] = why
+    else:
+        row.pop('revisit_why', None)
+
+
 def ledger_set(a):
     with _coord.StateEdit() as s:
         led = s.get('ledger', {})
@@ -71,10 +96,11 @@ def ledger_set(a):
         if getattr(a, 'pr', None):
             r['pr'] = pr_arg(a.pr)  # この PR が入ったら監視がタスクを閉じる (修正のタスクは確認待ちにする)
         if a.revisit:
-            err = long_wait_error([r['id']], a.revisit, r.get('mover'))
+            err = long_wait_error([r['id']], a.revisit, r.get('mover')) or wait_reason_error(a.revisit, r.get('mover'), getattr(a, 'why', None))
             if err:
                 _coord.die(err)
             r['revisit_at'] = a.revisit
+            keep_reason(r, a)
         if getattr(a, 'show_at', None):
             r['show_at'] = a.show_at
         parent = getattr(a, 'parent', None)
@@ -164,10 +190,14 @@ def ledger_add(a):
             if err:
                 _coord.die(f'作業の記録に足さなかった: 親 {parent} を付けられない ({err})')
         mover = mover_or_die(a, s)
+        err = wait_reason_error(a.revisit, mover, getattr(a, 'why', None))
+        if err:
+            _coord.die(err)
         row = {'id': a.id, 'what': a.what, 'from': a.from_, 'needs': a.needs, 'status': a.status, **({'parent': parent} if parent else {}),
                **({'pr': pr_arg(a.pr)} if getattr(a, 'pr', None) else {}),
-               'added_at': _coord.NOW(), 'revisit_at': a.revisit or coord_movers.default_revisit(mover, time.time()) or _coord.next_morning(),
+               'added_at': _coord.NOW(), 'revisit_at': a.revisit or coord_movers.default_revisit(mover, time.time()) or _coord.first_look(),
                **({'show_at': a.show_at} if getattr(a, 'show_at', None) else {})}
+        keep_reason(row, a)
         if mover:
             row['mover'] = mover
         rows.append(row)
@@ -254,7 +284,7 @@ def ledger_hand(a):
         done_pr_gate(texts, getattr(a, 'checked', None), '担当へ回す')
     with _coord.StateEdit() as s:
         mover = mover_or_die(a, s)
-        err = long_wait_error(a.row_ids, a.revisit, mover)
+        err = long_wait_error(a.row_ids, a.revisit, mover) or wait_reason_error(a.revisit, mover, getattr(a, 'why', None))
         if err:
             _coord.die(err)
         hit = []
@@ -262,6 +292,7 @@ def ledger_hand(a):
             r = ledger_row(s, row_id)
             r['mover'] = dict(mover)
             r['revisit_at'] = a.revisit or coord_movers.default_revisit(mover, time.time()) or r.get('revisit_at')
+            keep_reason(r, a)
             if a.status:
                 r['status'] = a.status
             hit.append(dict(r))
@@ -351,7 +382,7 @@ def close_plan(a, verb):
 def next_rows(a, s, sec, r):
     """閉じるタスクの後を継ぐ「次のタスク」を足す"""
     import coord_request_close
-    return coord_request_close.add_next_rows(s, r, sec, a.close_plan['next'], time.strftime('%Y-%m-%d %H:%M'), _coord.next_morning())
+    return coord_request_close.add_next_rows(s, r, sec, a.close_plan['next'], time.strftime('%Y-%m-%d %H:%M'), _coord.first_look())
 
 
 def close_requests(a, linked):
@@ -657,7 +688,7 @@ def add_fix_rows(idx, children, item=None):
         sec = fix_section()
         for r in rows:
             r['mover'] = {'kind': 'child', 'name': child, 'at': _coord.NOW()}
-            r['revisit_at'] = coord_movers.default_revisit(r['mover'], time.time()) or _coord.next_morning()
+            r['revisit_at'] = coord_movers.default_revisit(r['mover'], time.time()) or _coord.first_look()
         s.setdefault('ledger', {}).setdefault(sec, []).extend(rows)
     if not rows:
         return []

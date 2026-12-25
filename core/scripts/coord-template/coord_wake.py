@@ -476,6 +476,30 @@ def may_stop(state, answers, child, tail, open_asks=(), now_s=None):
     return None
 
 
+def rows_to_continue(state, answers, child, text):
+    """本人の答えを待つ間に続けられるタスク: その担当が持つ開いたタスクから、答えを待つチケットのタスク・保留・ほかを待つタスク・待つ PR のあるタスクと、
+    何を待つかを担当が書いたタスク (本文・カード・持たせた後の報告の、待ちを書いた行に id がある) を除いた物"""
+    if not coord_movers:
+        return []
+    import coord_common
+    asked = {str(t.get(k)) for t in listed_items(state, answers, child) + named_items(state, answers, text) for k in ('ledger_row', 'task') if t.get(k)}
+    waits = coord_common.row_waits(state or {})
+    wait = coord_lang.pattern('wait_context')
+    lines = [('9', ln) for ln in str(text or '').splitlines()] + coord_movers.child_said(child, DASH)
+    skip = coord_movers.sections_without_mover()
+    held = {str(r.get('id')) for sec, r in coord_movers.open_rows(state or {}) if sec in skip}
+    out = []
+    for r in coord_movers.rows_of_child(state or {}, child):
+        rid = str(r.get('id'))
+        if rid in asked or rid in waits or rid in held or r.get('blocked_by') or r.get('pr') or coord_common.pr_waits(r):
+            continue
+        named = re.compile(r'(?<![\w-])' + re.escape(rid) + r'(?![\w-])')
+        since = str((r.get('mover') or {}).get('handed_at') or (r.get('mover') or {}).get('at') or '')[:16]
+        if not any(named.search(ln) and wait.search(ln) for at, said in lines if at[:16] >= since for ln in said.splitlines()):
+            out.append(r)
+    return out
+
+
 def main_line(card):
     return str(card.get('stage') or card.get('now') or '').strip()
 
@@ -493,6 +517,15 @@ def stop_reason(state, answers, child, transcript_path, open_asks=(), final_text
         ids = ' '.join(r['id'] for r in rows[:8])
         return (f'あなたが持っているタスクの見直しの時刻が過ぎている: {ids}。タスクごとに、進めるか、済んだら coord-report で「<タスクの id> 済み: <何で>」、'
                 f'引き受けられないならタスクの id を書いて {ask_kind()} で窓口へ返してから止まる (返さずに止まるとタスクは誰も動かさない)')
+    if kind == 'listed':
+        # 答えを待つチケットが 1 枚あるだけで、その答えの要らないタスクまで止めない
+        card = card_of(state, child)
+        rows = rows_to_continue(state, answers, child, '\n'.join([str(tail.get('text') or '')] + [str(card.get(k) or '') for k in ('stage', 'now', 'next')]))
+        if rows:
+            shown = ' / '.join(f"{r['id']}「{str(r.get('what') or '')[:40]}」" for r in rows[:8]) + (f' ほか {len(rows) - 8} 件' if len(rows) > 8 else '')
+            return (f'本人の答えを待つ間も、その答えが要らないタスクは続ける: {shown}。止めてよいのは、その答えが要る作業だけ。'
+                    '承認の要る操作は、そのタスクの承認が済んでいる物だけ進める。どれも今は進められないなら、最後の本文かカードの next に'
+                    '「<タスクの id>: <何を待つか> 待ち」をタスクごとに 1 行書いてから止まる')
     if kind:
         return None
     # 本人に見えない待ちのチケットを「本人の答え待ち」と読んで止まる担当に、何を待っているのかを返す

@@ -189,6 +189,11 @@ def edit_card(coord_dir, child, field, value, run=subprocess.run):
     if field == 'wait-until':
         if not WAIT_UNTIL_VALUE.match(str(value)):
             return 'wait-until は "<YYYY-MM-DD HH:MM> <何を待つか>" の形 (例: "2015-03-28 09:00 本人の朝の確認")'
+        import coord_item_checks
+        left = time.mktime(time.strptime(' '.join(str(value).split()[:2]), '%Y-%m-%d %H:%M')) - time.time()
+        if left > coord_item_checks.FAR_DEADLINE_S and not coord_item_checks.wait_reason_given(' '.join(str(value).split()[2:])):
+            return (f'{left / 3600:.0f} 時間先まで待つなら、待つ相手 (だれの答え・会議・たまるデータなど) を書く。相手がいなければ、今から進めるか {coord_item_checks.FAR_DEADLINE_S // 3600} 時間以内にする。'
+                    'PR を待つなら、その PR が入った時に再開させるよう窓口に頼む')
         field = 'wait_until'
     if field == 'stage':
         value, changed = normalize_stage(value)

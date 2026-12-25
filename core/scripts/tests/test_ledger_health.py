@@ -92,19 +92,19 @@ class RequestBand(unittest.TestCase):
         self.assertIn(f'{cr.STALL_S // 3600} 時間動いていない', b['basis'][0])  # 数の根拠の式は stalled の値から作る
 
     def test_quiet_split_leaves_only_the_ai_side(self):
-        """止まっている要求から、本人の答え待ち (チケットが一覧・待ちにある・番が owner) と外の出来事待ちを除き、AI の番の物だけを放置に残す"""
+        """止まっている要求から、本人の答え待ち (チケットが一覧にある・番が owner。本人に見えない待ちのチケットは数えない) と外の出来事待ちを除き、AI の番の物だけを放置に残す"""
         import coord_requests as cr
         req = lambda i, tasks=(), turn=None: {'id': i, 'state': 'open', 'opened_at': '2015-03-01 00:00', 'tasks': list(tasks), 'words': [],  # noqa: E731
                                                **({'turn': {'who': turn}} if turn else {})}
-        rows = [req('ai', ['ledger:a']), req('ask', ['item:q']), req('own', ['ledger:a'], 'owner'), req('ev', ['ledger:e']), req('done-tasks'),
+        rows = [req('ai', ['ledger:a']), req('ask', ['item:q']), req('hidden', ['item:h']), req('own', ['ledger:a'], 'owner'), req('ev', ['ledger:e']), req('done-tasks'),
                 {**req('watched', ['ledger:a']), 'waits': [{'state': 'waiting', 'on': 'pr'}]},         # 監視が確認する待つ物がある
                 {**req('said-only', ['ledger:a']), 'wait': '来週の会議を待つ', 'waits': [{'state': 'done'}]}]  # 理由の文だけ・済んだ待ちでは外さない
         data = cr._shape({'rows': rows})
         st = {'ledger': {'found': [{'id': 'a', 'mover': {'kind': 'child', 'name': 'w'}}, {'id': 'e', 'mover': {'kind': 'event', 'name': '配布'}}]},
-              'todo_waiting': [{'id': 'q'}]}
-        out = cr.quiet_split([(r, '', f'{r["id"]} のわけ') for r in rows], data, st)
-        self.assertEqual((out['ids'], out['owner'], out['event']), (['ai', 'done-tasks', 'said-only'], ['ask', 'own'], ['ev', 'watched']))
-        self.assertEqual(out['why'], {'ai': 'ai のわけ', 'done-tasks': 'done-tasks のわけ', 'said-only': 'said-only のわけ'})
+              'todo': [{'id': 'q'}], 'todo_waiting': [{'id': 'h'}]}
+        out = cr.quiet_split([(r, '', f'{r["id"]} のわけ') for r in rows], data, st, answers=[])
+        self.assertEqual((out['ids'], out['owner'], out['event']), (['ai', 'done-tasks', 'hidden', 'said-only'], ['ask', 'own'], ['ev', 'watched']))
+        self.assertEqual(out['why'], {'ai': 'ai のわけ', 'done-tasks': 'done-tasks のわけ', 'hidden': 'hidden のわけ', 'said-only': 'said-only のわけ'})
 
 
 class Page(unittest.TestCase):

@@ -82,10 +82,10 @@ class HowOverload(unittest.TestCase):
     def test_it_does_not_slow_the_coordinator(self):
         item = {'how': SHORT_HOW, 'options': GOOD_OPTIONS * 2}
         ic.how_overload_errors(item)
-        t = time.perf_counter()
+        t = time.process_time()  # 実時間だと、ほかの作業で機械が混んでいるだけで落ちる
         for _ in range(200):
             ic.how_overload_errors(item)
-        self.assertLess((time.perf_counter() - t) / 200, 0.005)  # 1 件 5ms 未満 (ローカルでは 0.3ms ほど)
+        self.assertLess((time.process_time() - t) / 200, 0.005)  # 1 件 5ms 未満 (ローカルでは 0.3ms ほど)
 
 
 class OnItemCommands(ItemCommands, unittest.TestCase):

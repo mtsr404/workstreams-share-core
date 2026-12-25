@@ -21,7 +21,7 @@ import codehost
 import coord_common
 import coord_requests as cr
 from coord_common import read_json
-from coord_movers import _fmt
+from coord_movers import _fmt, first_look
 
 KINDS = ('pr', 'ci', 'item', 'look')
 STATES = ('waiting', 'arrived', 'expired', 'dropped')
@@ -81,6 +81,17 @@ def new_wait(what, check, wake, by, now_s, at=None, until=None, seq=0):
             'added_at': _fmt(now_s), 'added_by': by, 'updated_at': _stamp(now_s)}
 
 
+def until_pr(ref, wake, now_s):
+    """PR が入るのを待つタスクの欄。見直しの日時は置かない (日時を置くと、入った後もその時刻まで置かれる)"""
+    return {'waits': [new_wait(f'{ref} が入る', f'pr:{ref}', wake, '監視 (PR のタスク)', now_s)]}
+
+
+def redate(row, now_s):
+    """日時の無いタスクの待ちが終わったら、見直しの時刻を置く (待ちの通知の後に、だれも動かないまま残さない)"""
+    if not row.get('revisit_at') and not coord_common.pr_waits(row):
+        row['revisit_at'] = first_look(now_s)
+
+
 def open_waits(owner):
     return [w for w in owner.get('waits') or [] if isinstance(w, dict) and w.get('state') == 'waiting']
 
@@ -110,6 +121,8 @@ def judge(wait, now_s, pr=None, ci=None, answers=()):
         fact = pr(ref) or {}
         if fact.get('state') == 'merged':
             return 'arrived', f'{ref} が入った'
+        if fact.get('state') == 'closed':
+            return 'arrived', f'{ref} は入らずに閉じられた。続けるか、タスクを閉じるかを決める'
     elif kind == 'ci' and ci:
         result = ci(ref)
         if result:
@@ -157,6 +170,8 @@ def sweep_owner(owner_id, row, now_s, pr=None, ci=None, answers=(), coord='coord
             _touch(w, now_s, asked_for=w.get('at'))
             out.append((f"WAIT-LOOK {w['id']}", f"{head} を確認する時刻 ({w.get('at')}) が来た。届いていれば {coord} wait arrived {w['id']} --evidence \"<何で確認したか>\"、"
                         f"まだなら {coord} wait again {w['id']} --at \"<次に確認する時刻>\" --note \"<今の状態>\" (期限 {w['until']})", None if checker == 'coord' else checker))
+    if out and not owner_id.startswith('r-'):
+        redate(row, now_s)
     return out
 
 
@@ -233,7 +248,13 @@ def wait_cmd(a):
             w = new_wait(a.what, a.check, a.wake, a.by or 'coord', now_s, a.at, a.until)
         except ValueError as e:
             _coord.die(str(e))
-        _edit(a.on, lambda row: row.setdefault('waits', []).append(w), _coord, adding=True)
+
+        def add(row):
+            row.setdefault('waits', []).append(w)
+            if parse_check(w['check'])[0] == 'pr' and not str(a.on).startswith('r-'):
+                for key in ('revisit_at', 'revisit_why'):  # PR を待つタスクは日時でなく、PR が入った時に始める
+                    row.pop(key, None)
+        _edit(a.on, add, _coord, adding=True)
         print(f"{a.on} に待つものを足した: {describe(w)}")
         return
     wid = a.id or _coord.die(f'wait {a.sub} <待つものの id (wt-…)>')
@@ -300,6 +321,8 @@ def _edit_wait(wid, fn, _coord):
     def apply(row):
         w = next(x for x in row.get('waits') or [] if isinstance(x, dict) and x.get('id') == wid)
         fn((row, w))
+        if not str(owner_id).startswith('r-'):
+            redate(row, time.time())
     _edit(owner_id, apply, _coord)
 
 

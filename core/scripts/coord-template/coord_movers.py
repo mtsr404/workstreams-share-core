@@ -16,7 +16,7 @@ import layers
 KINDS = ('child', 'owner', 'coord', 'event', 'person')
 COORD_MAX_S = 24 * 3600
 OUTSIDE_MAX_S = 14 * 86400
-CHILD_DEFAULT_S = 24 * 3600
+FIRST_LOOK_S = 4 * 3600  # 日時を書かないタスクの見直し。翌朝に置くと、すぐ始められる作業も朝まで置かれる
 REMIND_LIMIT = 2  # 担当へ 2 回送り直しても動かなければ窓口へ上げる
 ROW_MARK = '[タスク {}]'
 _MD_HM = slice(5, 16)  # 'YYYY-MM-DD HH:MM' の月日と時分
@@ -75,11 +75,12 @@ def errors(mover, state, children, revisit, now_s):
 def default_revisit(mover, now_s):
     if not mover:
         return None
-    if mover['kind'] == 'child':
-        return _fmt(now_s + CHILD_DEFAULT_S)
-    if mover['kind'] == 'coord':
-        return _fmt(now_s + 4 * 3600)
-    return None
+    return first_look(now_s) if mover['kind'] in ('child', 'coord') else None
+
+
+def first_look(now_s):
+    """日時を書かないタスクの見直しの時刻"""
+    return _fmt(now_s + FIRST_LOOK_S)
 
 
 def label(mover):

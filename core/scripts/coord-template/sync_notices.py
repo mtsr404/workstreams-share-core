@@ -231,7 +231,7 @@ def due_notifications(state, notified, now_s, now_str, pr=None):
         how = (f"1 件ずつ、済んだら {layers.skill_path('scripts', 'coord-report')} \"<タスクの id> 済み: <何で済んだか>\"。"
                f"本人の判断が要るなら材料を揃えて質問で窓口へ、続けるなら次に何をいつするかを coord-report に書く。"
                f"引き受けられないならタスクの id を書いて質問で窓口へ返す") if kind == 'child' else \
-              '1 件ずつ、本人の判断が要るなら材料を揃えて一覧へ、済んだら coord.py ledger done、待つなら ledger set --revisit で次の時刻を決める。全件は coord.py ledger due'
+              '1 件ずつ、本人の判断が要るなら材料を揃えて一覧へ、済んだら coord.py ledger done、待つなら ledger set --revisit で次の時刻を決める (4 時間より先は --why に待つ理由)。全件は coord.py ledger due'
         out.append((subject, '\n'.join(lines) + more + '\n' + how))
     return out
 

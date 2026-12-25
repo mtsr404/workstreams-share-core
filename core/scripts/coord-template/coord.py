@@ -124,7 +124,7 @@ class StateEdit:
                 if links:
                     print('PR を開くリンクを足した:\n  ' + '\n  '.join(links), file=sys.stderr)
                 # PR の番号があるチケットにタスクが無ければ担当のタスクとして足す (止めない)
-                rows = coord_common.add_pr_rows(self.state, NOW(), next_morning())
+                rows = coord_common.add_pr_rows(self.state, NOW())
                 if rows:
                     print('PR のタスクを足した:\n  ' + '\n  '.join(rows), file=sys.stderr)
                 if changes:
@@ -671,10 +671,9 @@ def intake(a):
 # ---- ledger ----
 
 
-def next_morning():
-    """タスクの見直しの既定の時刻。翌日の朝の始まり (coord_common.morning_hour()、レイヤーの値 morning_hour)"""
-    t = time.localtime(time.time() + 86400)
-    return time.strftime('%Y-%m-%d ', t) + f'{coord_common.morning_hour():02d}:00'
+def first_look():
+    """タスクの見直しの既定の時刻 (coord_movers.FIRST_LOOK_S 後)"""
+    return coord_movers.first_look(time.time())
 
 
 def night(a):
@@ -1356,6 +1355,7 @@ def patrol(a):
         owned = [(p, coord_common.child_for_branch(p.get('head'), load_config())) for p in missing]
         owned = [(p, c) for p, c in owned if c]
         if owned:
+            import coord_waits
             with StateEdit() as s2:
                 led = s2.setdefault('ledger', {})
                 ids = {str(r.get('id')) for rows in led.values() if isinstance(rows, list) for r in rows if isinstance(r, dict)}
@@ -1367,7 +1367,7 @@ def patrol(a):
                     led.setdefault('unassigned', []).append({
                         'id': rid, 'what': f"{p['ref']} {str(p.get('title') or '')[:80]}", 'from': f"開いた PR ({p.get('head')})",
                         'needs': f'{c} が本人の答えの範囲でマージまで渡す', 'status': f'{NOW()} タスクの無い開いた PR を定期チェックが {c} のタスクとして足した (自動)',
-                        'pr': p['ref'], 'added_at': NOW(), 'revisit_at': next_morning(), 'mover': {'kind': 'child', 'name': c, 'at': NOW(), 'auto_from_branch': p.get('head')}})
+                        'pr': p['ref'], 'added_at': NOW(), **coord_waits.until_pr(p['ref'], c, time.time()), 'mover': {'kind': 'child', 'name': c, 'at': NOW(), 'auto_from_branch': p.get('head')}})
                     print(f"タスクの無い PR {p['ref']} を {c} のタスク {rid} として足した", file=sys.stderr)
             missing = [p for p in missing if p not in [q for q, _ in owned]]
         found = list(found) + [(f'開いた PR {len(prs)} 本のうち --pr のタスクが無いもの', [f"{p['ref']} {p['head']} {str(p['title'])[:40]} → {coord_common.pr_row_add_hint(p)}" for p in missing])]
@@ -2115,6 +2115,7 @@ def main():
     x = led.add_parser('set'); x.add_argument('row_id'); x.add_argument('--status'); x.add_argument('--needs')
     x.add_argument('--what'); x.add_argument('--section', choices=LEDGER_SECTIONS)
     x.add_argument('--to-section', choices=LEDGER_SECTIONS); x.add_argument('--revisit', type=revisit_time)
+    x.add_argument('--why', help='--revisit が 4 時間より先のとき必須: その時刻まで待つ理由 (会議・リリースなど)')
     x.add_argument('--pr', help='このタスクが待つ PR (番号 123 か、別のリポジトリなら <別名>#40。別名はレイヤーの値 repos)。入ったら監視がタスクを閉じる')
     x.add_argument('--parent', help='親のタスクの id (開いたタスク)。none で親を外す。輪になる付け替えは止める')
     x.add_argument('--minutes', help='出どころの議事録のコピーの場所 (< worktree >/<道>.md|txt か絶対パス)。出どころの文は変えず、場所だけを足すか差し替える。同じ時刻の前後が引けなければ書かない')
@@ -2122,7 +2123,7 @@ def main():
     x = led.add_parser('add'); x.add_argument('--section', required=True, choices=LEDGER_SECTIONS)
     x.add_argument('--id', required=True); x.add_argument('--what', required=True)
     x.add_argument('--from', dest='from_', required=True); x.add_argument('--needs', required=True)
-    x.add_argument('--status', required=True); x.add_argument('--revisit', type=revisit_time)
+    x.add_argument('--status', required=True); x.add_argument('--revisit', type=revisit_time); x.add_argument('--why', help='--revisit が 4 時間より先のとき必須: その時刻まで待つ理由 (会議・リリースなど)')
     x.add_argument('--show-at', type=revisit_time, help=f'本人の作業のタスク ({OWNER_WORK_SECTION}) は必須: 一覧に出す約束の時刻')
     x.add_argument('--over-cap', help='手持ちが上限の担当に、急ぎで足す理由')
     x.add_argument('--parent', help='親のタスクの id (開いたタスク)。親は開いた子が全部閉じるまで閉じない')
@@ -2146,6 +2147,7 @@ def main():
     x = led.add_parser('hand', help='タスクに動かす人を持たせる。担当なら自動で送る'); x.add_argument('row_ids', nargs='+')
     x.add_argument('--over-cap', help='手持ちが上限の担当に、持っている仕事の続きとして渡す理由')
     x.add_argument('--to', required=True); x.add_argument('--revisit', type=revisit_time); x.add_argument('--status')
+    x.add_argument('--why', help='--revisit が 4 時間より先のとき必須: その時刻まで待つ理由 (会議・リリースなど)')
     x.add_argument('--checked', help='済んでいそうな PR・コミットを確認した結果 (止められたとき)'); x.set_defaults(fn=ledger_hand)
     x = led.add_parser('remind', help='見直しの時刻を過ぎた担当のタスクを担当へ送り直す (監視が呼ぶ)'); x.set_defaults(fn=ledger_remind)
     x = led.add_parser('due'); x.set_defaults(fn=ledger_due)

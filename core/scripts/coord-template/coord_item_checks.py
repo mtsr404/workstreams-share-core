@@ -1442,7 +1442,51 @@ def commit_permit_errors(text, carries_owner_answer):
             f"send --answer <番号> か --owner-words で本人の答えを添える。許さないなら「commit・push はしない」と書く"]
 
 
-RELAY_TEXT_ERRORS = ('commit_permit_errors',)
+FAR_DEADLINE_S = 4 * 3600  # ここまでの先の期限は、待つ理由を書かなくてよい
+
+
+def wait_reason_given(why):
+    """待つ理由に、待つ相手 (人・会議・決まった日・たまるデータなど。coord_lang の wait_party) が書いてあるか。時刻の言葉や、AI の側の都合だけの物は理由に数えない"""
+    return bool(coord_lang.pattern('wait_party').search(str(why or '')))
+
+
+def far_deadlines(text, now_s):
+    """文に書いた「<日> <時:分> までに <出す・返すなど>」のうち、FAR_DEADLINE_S より先の物 [(書いてある文, 何時間先)]"""
+    out = []
+    now = time.localtime(now_s)
+    for m in coord_lang.pattern('deadline').finditer(text):
+        g = m.groupdict()
+        year, month, day, plus = now.tm_year, now.tm_mon, now.tm_mday, 1 if g.get('next') else 0
+        if g.get('month'):
+            month, day = int(g['month']), int(g['day'])
+            year += 1 if month < now.tm_mon - 6 else 0  # 年末に書いた年明けの日付
+        try:
+            due = time.mktime((year, month, day + plus, int(g['hour']), int(g['minute']), 0, 0, 0, -1))
+        except (ValueError, OverflowError):
+            continue
+        if not g.get('month') and not plus and not g.get('today') and due < now_s:
+            due += 86400  # 日を書かない、もう過ぎた時刻は次の日
+        if due - now_s > FAR_DEADLINE_S:
+            out.append((m.group(0).strip(), (due - now_s) / 3600))
+    return out
+
+
+def far_deadline_errors(text, carries_owner_answer, now_s=None):
+    """窓口が担当へ、待つ理由を書かずに先の期限を置いたら止める理由。期限が翌朝だと、すぐ返せる作業もその時刻まで置かれる。
+    監視の自動の送り (COORD_AUTO_SEND) は、書いた文の受け渡しなので見ない"""
+    if os.environ.get('COORD_AUTO_SEND'):
+        return []
+    line = coord_lang.pattern('wait_reason_line').search(text or '')
+    if line and wait_reason_given(line.group(1)):
+        return []
+    hits = far_deadlines(text or '', time.time() if now_s is None else now_s)
+    if not hits:
+        return []
+    return [f"「{hits[0][0]}」は {hits[0][1]:.0f} 時間先の期限で、待つ理由が無い。その時刻まで待つなら「待つ理由: <だれの何・会議・たまるデータなど>」の行を足す。"
+            f'無ければ日時を外して「できたら」と書くか、{FAR_DEADLINE_S // 3600} 時間以内にする']
+
+
+RELAY_TEXT_ERRORS = ('commit_permit_errors', 'far_deadline_errors')
 
 
 def relay_text_errors(text, carries_owner_answer):

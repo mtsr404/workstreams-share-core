@@ -586,6 +586,55 @@ class WaitingItemStopMessage(unittest.TestCase):
         self.assertNotIn('item-a', msg or '')
 
 
+class ContinueWhileWaiting(unittest.TestCase):
+    """本人の答えを待つチケットが 1 枚あっても、その答えが要らないタスクが残っていれば止めない"""
+
+    def setUp(self):
+        self.tail = {'text': '下書きを出した', 'role': 'assistant', 'at': T0, 'asked': 0, 'heard': 0, 'heard_text': '', 'background': 0}
+        p = mock.patch.object(coord_wake, 'transcript_tail', lambda path: dict(self.tail))
+        p.start()
+        self.addCleanup(p.stop)
+        later = time.strftime('%Y-%m-%d %H:%M', time.localtime(time.time() + 86400))
+        self.row = lambda rid, **kw: {'id': rid, 'what': f'{rid} の作業', 'status': '', 'revisit_at': later, 'mover': {'kind': 'child', 'name': 'child-e'}, **kw}
+        self.state = {'children': [{'key': 'child-e', 'stage': '組み立て'}], 'todo': [{'id': 'item-a', 'child': 'child-e', 'ledger_row': 'F-asked', 'title': '色を選ぶ'}],
+                      'ledger': {'unassigned': [self.row('F-asked'), self.row('F-other')]}}
+
+    def stop(self, text=None):
+        return coord_wake.stop_reason(self.state, [], 'child-e', 'x.jsonl', final_text=text)
+
+    def test_a_task_that_does_not_need_the_answer_is_named(self):
+        msg = self.stop()
+        self.assertIn('F-other', msg)
+        self.assertNotIn('F-asked', msg)  # 答えを待つタスクは、続けるように言わない
+
+    def test_nothing_left_lets_it_stop(self):
+        self.state['ledger']['unassigned'].pop()
+        self.assertIsNone(self.stop())
+        self.state['ledger'] = {}
+        self.assertIsNone(self.stop())
+
+    def test_tasks_that_wait_for_something_else_are_not_named(self):
+        rows = self.state['ledger']['unassigned']
+        for kw in ({'blocked_by': [{'on': 'F-asked'}]}, {'pr': '12'}, {'mover': {'kind': 'child', 'name': 'child-f'}}, {'mover': {'kind': 'owner', 'name': 'item-a'}},
+                   {'status': 'F-asked の後を待つ'}):
+            rows[1] = self.row('F-other', **kw)
+            self.assertIsNone(self.stop(), kw)
+        self.state['ledger'] = {'on_hold': [self.row('F-other')]}
+        self.assertIsNone(self.stop())
+
+    def test_the_child_can_write_what_the_task_waits_for(self):
+        self.assertIsNone(self.stop('残り\nF-other: 計測の終わり待ち'))
+        self.assertIn('F-other', self.stop('F-other は半分できた\n色の答え待ち'))  # 同じ行に待つ物が無い
+        self.assertIn('F-other', self.stop('F-other-2: 計測の終わり待ち'))  # 別の id
+        self.state['children'][0]['next'] = 'F-other: 計測の終わり待ち'
+        self.assertIsNone(self.stop())
+
+    def test_a_question_to_the_coordinator_still_lets_it_stop(self):
+        self.state['todo'] = []
+        self.tail.update(asked=T0, text='尋ねた')
+        self.assertIsNone(self.stop())
+
+
 class Words(unittest.TestCase):
     def test_scheduled_wake_words(self):
         self.assertTrue(coord_wake.SCHEDULED_WAKE.search('待ち: 夕方の棚卸しに合わせて予約済み'))

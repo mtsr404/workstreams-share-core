@@ -48,7 +48,7 @@ class PrRef(Base):
 class Rows(Base):
     def test_added_row_is_an_atlas_row(self):
         state = {'todo': [ITEM], 'ledger': {}}
-        added = cc.add_pr_rows(state, '2015-04-14 15:20', '2015-04-15 10:00')
+        added = cc.add_pr_rows(state, '2015-04-14 15:20')
         row = state['ledger']['unassigned'][0]
         self.assertEqual((row['id'], row['pr']), ('P-atlas34', 'atlas#34'))
         self.assertIn('P-atlas34', added[0])
@@ -56,7 +56,7 @@ class Rows(Base):
     def test_row_written_without_pr_field_counts_as_having_the_pr(self):
         rebuilt = {'id': 'P-atlas34-legend', 'what': 'atlas-data #34 (draft): 凡例の色の表'}
         state = {'todo': [ITEM], 'ledger': {'atlas': [rebuilt]}}
-        self.assertEqual(cc.add_pr_rows(state, '2015-04-14 16:40', '2015-04-15 10:00'), [])
+        self.assertEqual(cc.add_pr_rows(state, '2015-04-14 16:40'), [])
 
     def test_row_is_not_closed_by_the_other_repository(self):
         asked = []

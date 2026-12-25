@@ -39,5 +39,71 @@ class LongWait(unittest.TestCase):
         self.assertIsNone(self.err(['F-hei'], '2031-01-27 10:00', {'kind': 'coord'}))  # 依頼に結ばれていない
 
 
+class WaitReason(unittest.TestCase):
+    """先の見直しの日時には、待つ理由を書く"""
+
+    def setUp(self):
+        self.now = time.mktime(time.strptime('2031-01-02 18:00', '%Y-%m-%d %H:%M'))
+
+    def err(self, revisit, why=None, kind='child'):
+        return lc.wait_reason_error(revisit, {'kind': kind, 'name': 'kid'}, why, now_s=self.now)
+
+    def test_a_far_time_needs_a_reason(self):
+        for why in (None, '', '  ', '明日の朝', '10:00 まで待つ', '翌朝のため'):
+            self.assertIn('待つ理由が無い', self.err('2031-01-03 10:00', why) or '', why)
+        self.assertIsNone(self.err('2031-01-03 10:00', '10:30 の会議で決まる'))
+        self.assertIsNone(self.err('2031-01-03 10:00', 'リリース'))
+
+    def test_near_times_and_named_waits_pass(self):
+        self.assertIsNone(self.err('2031-01-02 22:00'))
+        self.assertIsNone(self.err(None))
+        for kind in ('owner', 'event', 'person'):
+            self.assertIsNone(self.err('2031-01-27 10:00', kind=kind))
+        self.assertIn('待つ理由が無い', self.err('2031-01-02 22:01', kind='coord'))
+
+    def test_the_reason_is_kept_and_dropped_with_the_time(self):
+        class A:
+            why = '会議の後'
+        row = {}
+        lc.keep_reason(row, A)
+        self.assertEqual(row, {'revisit_why': '会議の後'})
+        A.why = None
+        lc.keep_reason(row, A)
+        self.assertEqual(row, {})
+
+
+class FarDeadline(unittest.TestCase):
+    """窓口が担当へ書く期限も、先の日時なら待つ理由が要る"""
+
+    def setUp(self):
+        self.now = time.mktime(time.strptime('2031-01-02 18:00', '%Y-%m-%d %H:%M'))
+
+    def err(self, text):
+        import coord_item_checks
+        with mock.patch.dict(os.environ):
+            os.environ.pop('COORD_AUTO_SEND', None)
+            return coord_item_checks.far_deadline_errors(text, False, now_s=self.now)
+
+    def test_far_deadlines_are_stopped(self):
+        for text in ('明日 10:00 までに結果を送ってください', '1/3 の 12:00 までに直してください', '09:30 までに返してください', '今日の 23:00 までに報告'):
+            self.assertEqual(len(self.err(text)), 1, text)
+
+    def test_a_reason_or_a_near_time_passes(self):
+        for text in ('明日 10:00 までに送ってください\n待つ理由: 10:30 の会議で使う', '21:30 までに送ってください', '今日の 9:00 までに送った物を見る', 'できたら送ってください',
+                     '明日 10:00 までに来なければ、次へ進んで報告する', '計測は 10:00 に始まる'):
+            self.assertEqual(self.err(text), [], text)
+        self.assertEqual(len(self.err('明日 10:00 までに送ってください\n待つ理由: 明日の朝')), 1)
+
+    def test_a_date_far_back_in_the_year_is_next_year(self):
+        import coord_item_checks
+        now = time.mktime(time.strptime('2031-10-04 06:00', '%Y-%m-%d %H:%M'))
+        self.assertEqual(round(coord_item_checks.far_deadlines('1/27 10:00 までに出す', now)[0][1]), 2764)
+
+    def test_automatic_sends_are_not_checked(self):
+        import coord_item_checks
+        with mock.patch.dict(os.environ, {'COORD_AUTO_SEND': '1'}):
+            self.assertEqual(coord_item_checks.far_deadline_errors('明日 10:00 までに送ってください', False, now_s=self.now), [])
+
+
 if __name__ == '__main__':
     unittest.main()

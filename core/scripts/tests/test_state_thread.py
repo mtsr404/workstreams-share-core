@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -87,7 +88,12 @@ class LatestValue(unittest.TestCase):
         latest = sync_live.Latest()
         latest.put('old')
         self.assertIsNone(latest.next(0.01))
-        t = threading.Timer(0.05, lambda: latest.put('new'))
+
+        def put_when_waited():
+            while not latest.cond._waiters:  # 決まった秒数で渡すと、待ち始めるのが遅れた回に先に届く
+                time.sleep(0.005)
+            latest.put('new')
+        t = threading.Thread(target=put_when_waited, daemon=True)
         t.start()
         self.addCleanup(t.join)
         self.assertEqual(latest.next(20), 'new')

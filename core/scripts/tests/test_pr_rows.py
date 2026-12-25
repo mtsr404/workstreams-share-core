@@ -21,23 +21,23 @@ class PrRows(unittest.TestCase):
 
     def test_missing_row_is_added_to_the_child(self):
         s = self.state()
-        self.assertEqual(len(cc.add_pr_rows(s, '2015-04-13 08:10', '2015-04-14 18:40')), 1)
+        self.assertEqual(len(cc.add_pr_rows(s, '2015-04-13 08:10')), 1)
         row = s['ledger']['unassigned'][-1]
         self.assertEqual((row['id'], row['pr'], row['mover']['name']), ('P-pr104', '#104', 'helper-b'))
 
     def test_existing_row_and_no_child_are_skipped(self):
         s = self.state()
-        cc.add_pr_rows(s, 'n', 'r')
+        cc.add_pr_rows(s, 'n')
         self.assertEqual([r['id'] for r in s['ledger']['unassigned']], ['P-pr101', 'P-pr104'])
 
     def test_second_run_adds_nothing(self):
         s = self.state()
-        cc.add_pr_rows(s, 'n', 'r')
-        self.assertEqual(cc.add_pr_rows(s, 'n', 'r'), [])
+        cc.add_pr_rows(s, 'n')
+        self.assertEqual(cc.add_pr_rows(s, 'n'), [])
 
     def test_number_in_title_is_picked(self):
         s = {'ledger': {}, 'todo': [{'id': 'item-d', 'child': 'helper-b', 'title': '#105 (目盛りの試し) を trunk に入れるか'}]}
-        self.assertEqual(len(cc.add_pr_rows(s, 'n', 'r')), 1)
+        self.assertEqual(len(cc.add_pr_rows(s, 'n')), 1)
         self.assertEqual(s['ledger']['unassigned'][0]['pr'], '#105')
 
 
@@ -47,7 +47,7 @@ class ClosedRowIsNotReadded(unittest.TestCase):
     def test_row_in_ledger_done_is_not_added_again(self):
         s = {'ledger': {'unassigned': []}, 'ledger_done': [{'id': 'P-pr107', 'pr': '#107', 'closed_note': '#107 (release-a) が入った'}],
              'todo': [{'id': 'item-e', 'child': 'helper-c', 'pr': '107', 'title': '目盛りの単位を足す'}]}
-        self.assertEqual(cc.add_pr_rows(s, 'n', 'r'), [])
+        self.assertEqual(cc.add_pr_rows(s, 'n'), [])
         self.assertEqual(s['ledger']['unassigned'], [])
 
     def test_merged_close_and_readd_cycle_notifies_once(self):

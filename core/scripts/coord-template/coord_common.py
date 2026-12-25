@@ -345,9 +345,10 @@ def add_pr_links(state, repo):
     return added
 
 
-def add_pr_rows(state, now, revisit):
+def add_pr_rows(state, now):
     """PR の番号がある一覧・待ちのチケットで、その PR を持つタスクが無ければ、チケットの担当を動かす人にしたタスクを足す (止めない)。
-    タスクの無い開いた PR を、定期チェックで 1 本ずつ手で足さずに済むようにする"""
+    タスクの無い開いた PR を、定期チェックで 1 本ずつ手で足さずに済むようにする。見直しの日時は置かず、その PR が入るのを待つ"""
+    import coord_waits
     led = state.setdefault('ledger', {})
     if not isinstance(led, dict):
         return []
@@ -381,7 +382,7 @@ def add_pr_rows(state, now, revisit):
                 led.setdefault('unassigned', []).append({
                     'id': rid, 'what': f"{ref} {str(t.get('title') or '')[:80]}", 'from': f"一覧のチケット {t.get('id')} の PR",
                     'needs': f'{child} が本人の答えの範囲でマージまで渡す', 'status': f"{now} チケット {t.get('id')} に PR があり、タスクが無かったので足した (自動)",
-                    'pr': ref, 'added_at': now, 'revisit_at': revisit, 'mover': {'kind': 'child', 'name': child, 'at': now, 'auto_from_item': t.get('id')}})
+                    'pr': ref, 'added_at': now, **coord_waits.until_pr(ref, child, time.time()), 'mover': {'kind': 'child', 'name': child, 'at': now, 'auto_from_item': t.get('id')}})
                 have.add(ref)
                 ids.add(rid)
                 added.append(f'{rid} (担当 {child}・チケット {t.get("id")})')
@@ -1784,10 +1785,16 @@ def answers_pending(answers, now_s, wait_s=ANSWER_PENDING_S):
     return [(i, a) for i, a in enumerate(answers) if not a.get('processed_at') and (a.get('at') or '') <= cutoff]
 
 
+def pr_waits(row):
+    """タスクが待っている最中の PR (coord_waits の pr: の待ち)。「#<番号>」か「<別名>#<番号>」の並び"""
+    return [str(w.get('check'))[3:] for w in row.get('waits') or [] if isinstance(w, dict) and w.get('state') == 'waiting' and str(w.get('check')).startswith('pr:')]
+
+
 def ledger_due_rows(state, now):
-    """見直しの時刻が来たタスクを、古い順に返す。now は 'YYYY-MM-DD HH:MM'。時刻のないタスクは期限切れとして扱う"""
+    """見直しの時刻が来たタスクを、古い順に返す。now は 'YYYY-MM-DD HH:MM'。時刻のないタスクは期限切れとして扱う。
+    ただし PR が入るのを待つタスクは、入れば監視が担当を再開させ、期限が過ぎれば窓口へ出す (coord_waits) ので、時刻が無くても出さない"""
     rows = [(sec, r) for sec, items in (state.get('ledger') or {}).items() for r in items
-            if not r.get('revisit_at') or r['revisit_at'] <= now]
+            if (r['revisit_at'] <= now if r.get('revisit_at') else not pr_waits(r))]
     return sorted(rows, key=lambda x: x[1].get('revisit_at') or '')
 
 
