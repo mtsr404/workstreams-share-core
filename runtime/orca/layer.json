@@ -127,5 +127,9 @@
    "下書きにし、orca orchestration send --type question で窓口へ送る。",
    "下書きにし、question で窓口へ送る。"
   ]
- ]
+ ],
+ "shared_process_patterns": [
+  "^/Applications/Orca\\.app/"
+ ],
+ "_shared_process_patterns_説明": "kill の相手に入ったら止める、Orca 本体のプロセス (コマンドの行に当てる正規表現)"
 }

@@ -51,5 +51,9 @@
  "page_url_patterns": [
   "https://claude\\.ai/(?:code/)?artifact/[\\w-]+"
  ],
- "_page_url_patterns_説明": "本人が触るページの URL の形 (Claude の Artifact)。文に書いたのに開くボタンに無いチケットに注意を出す"
+ "_page_url_patterns_説明": "本人が触るページの URL の形 (Claude の Artifact)。文に書いたのに開くボタンに無いチケットに注意を出す",
+ "agent_temp_patterns": [
+  "(?:/private)?/tmp/claude-\\d+/([^/]+)/"
+ ],
+ "_agent_temp_patterns_説明": "Claude Code の一時フォルダの形。1 つ目の括弧は、作業フォルダの道の英数字でない字を - に替えた名前 (そこで動くプロセスの持ち主を見分ける)"
 }

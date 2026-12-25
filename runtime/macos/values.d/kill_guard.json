@@ -1,0 +1,15 @@
+{
+ "_説明": "kill_guard: kill の相手に入ったら止める、この PC の全員が使うアプリと OS のプロセス (コマンドの行の頭に当てる正規表現。coord_kill_guard が読む)。container_command_names は、コンテナの中で流すコマンドの名前 (その後ろの kill はこの PC の物でないので見ない)",
+ "shared_process_patterns": [
+  "^/Applications/Docker\\.app/",
+  "^(?:\\S*/)?com\\.docker\\.",
+  "^/System/",
+  "^/usr/libexec/",
+  "^/sbin/launchd"
+ ],
+ "container_command_names": [
+  "docker",
+  "podman",
+  "kubectl"
+ ]
+}

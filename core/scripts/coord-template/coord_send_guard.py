@@ -13,7 +13,7 @@
   割り込みで取り消されたツールを本人の拒否と書かない
 - 担当は、窓口の決めた順番の表で自分の番が来るまで PR を入れない (merge_order_refusal)
 - どのセッションでも: 文を送るコマンドの二重引用符の中にバッククォートを書かない (シェルが実行する)・窓口の一覧を窓口のスクリプトを通さず (StateEdit を直に) 書き換えない・
-  窓口の画面のポートを止めない・本文を入れるファイルが無い・空のまま送らない・担当の worktree に 2 つ目のセッションを立てない・担当は worktree を自分で作らない
+  窓口の画面のポートを止めない・kill の相手に全員が使うアプリやほかの担当のプロセスを入れない (coord_kill_guard)・本文を入れるファイルが無い・空のまま送らない・担当の worktree に 2 つ目のセッションを立てない・担当は worktree を自分で作らない
 実行環境のコマンドの読み方 (どれが送る・返す・worktree を作る・エージェントを起動するコマンドか) はインターフェース runtime.py が持つ。
 git はコアの前提で、git のコマンド (git commit・git worktree add) はここで字句のまま読む。
 """
@@ -29,6 +29,7 @@ import time
 import agent
 import coord_lang
 import codehost
+import coord_kill_guard
 import coord_roles
 import layers
 import machine
@@ -1091,6 +1092,17 @@ def dashboard_port_refusal(command, session_id, targets=None):
     return None
 
 
+def kill_target_refusal(command, session_id, cwd=None):
+    """巻き込んで止めてはいけない相手が入る kill なら、止める理由。止めた回は窓口のフォルダに残す (見分け方は coord_kill_guard)"""
+    hit = coord_kill_guard.found(command, cwd or os.getcwd())
+    if not hit:
+        return None
+    coord_dir = coord_roles.coord_dir_of(session_id) or (find_child(session_id) or (None,))[0] if session_id else None
+    if coord_dir:
+        coord_kill_guard.record(coord_dir, session_id, *hit)
+    return coord_kill_guard.reason(*hit)
+
+
 def state_edit_refusal(command):
     """coord.py の StateEdit を直に呼んで一覧の state を書き換えるコマンドを止める (出す前のチェックを通らない)。coord.py に無い書き換えは理由をコメントで書けば通る"""
     # coord を読み込んで動かすコマンドだけを見る。スクリプトのソースを書き換える命令の文字列に StateEdit( が入るのは止めない
@@ -1156,6 +1168,7 @@ def before_run(command, session_id, cwd=None, transcript_path=None):
     """流す前に止める理由 (NOT_RUN_NOTE を付けた文)。通すなら None。確認できなければ通す"""
     try:
         reason = (backtick_refusal(command) or state_edit_refusal(command) or dashboard_port_refusal(command, session_id)
+                  or kill_target_refusal(command, session_id, cwd)
                   or worktree_create_refusal(command, session_id) or workspace_placement_refusal(command, session_id, cwd)
                   or empty_body_file_refusal(command, cwd)
                   or parallel_launch_refusal(command, cwd)
