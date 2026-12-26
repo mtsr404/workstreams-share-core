@@ -337,6 +337,13 @@ def queue_turn(cfg, sid, body):
     return fn(cfg, sid, body) if fn else (None, '実行環境のアダプターに、次の番に積む送り方が無い')
 
 
+def hold_until_idle(cfg, sid):
+    """作業中の担当のセッション sid への連絡を、手が空くまで窓口の側の送信キューに置くか。作業中に送ると、担当が今の依頼を閉じた後に
+    内容の無い続きの依頼を作る相手で True。アダプターが持たなければ False (上限 queued_max までは実行環境の待ちに積む)"""
+    fn = _fn('hold_until_idle')
+    return bool(fn(cfg, sid)) if fn else False
+
+
 def send_command_when_idle(cfg, sid, command, wait_s, log_file):
     """セッション sid の手が空くまで (wait_s 秒まで) 裏で待ち、エージェントのコマンド command (例: 会話を始め直す) を送る。
     待つのは裏のプロセスで、呼んだ側はすぐ戻る。結果は log_file (開いたファイル) に書く。(始めたか, 失敗の文)。アダプターが無ければ (False, 理由)"""

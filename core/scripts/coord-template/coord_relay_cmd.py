@@ -7,6 +7,7 @@ import contextlib, io, json, os, re, sys, time
 import coord_common
 import layers
 import runtime
+import coord_ask_gates
 import coord_checkpoints
 import coord_decisions
 import coord_events
@@ -108,7 +109,10 @@ def deliver_answer_now(cfg, child, sid, raw):
             f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'child': child, 'code': code, 'why': str(out)[:500]}, ensure_ascii=False) + '\n')
         return False
     print(out)
+    coord_common.mark_just_sent(child)
     coord_common.drop_outbox(child, held)  # 送れてから消す (送る途中で止まっても行は残る)
+    if held:
+        coord_common.record_outbox_wait(child, held, 'between_steps')
     coord_events.add('coord_send', child=child, body=str(raw)[:500], auto=True if os.environ.get('COORD_AUTO_SEND') else None, between_steps=True)
     _coord.remember_sent(child, body)
     if rules:
@@ -125,8 +129,20 @@ def from_child():
     return {'auto': True, 'via': f'担当 {name}'} if name else {}
 
 
-def deliver(child, file, text, interrupt=False, owner_answer=False):
-    """担当へ送る。owner_answer は本人の答え・コメントを渡す文: 担当が作業中でも、手が空くのを待たせずに送る (deliver_answer_now)"""
+FLUSHING = 'COORD_OUTBOX_FLUSH'  # 監視が送信キューの連絡を渡している送り。もう一度送信キューに入れない
+
+
+def answers_waiting_child(re_ids, child, rows=None):
+    """re_ids に、担当 child が窓口へ出した質問が入っているか (担当が答えを待って止まっているので、返事を送信キューに入れない)"""
+    if not re_ids:
+        return False
+    rows = coord_events.load().values() if rows is None else rows
+    return any(r.get('kind') == 'child_ask' and r.get('child') == child and r.get('msg_id') in re_ids for r in rows)
+
+
+def deliver(child, file, text, interrupt=False, owner_answer=False, soon=False):
+    """担当へ送る。owner_answer は本人の答え・コメントを渡す文: 担当が作業中でも、手が空くのを待たせずに送る (deliver_answer_now)。
+    soon はほかの待たせない連絡 (担当の質問への返事・入れるのを止めた PR の連絡) で、同じ送り方をする"""
     cfg = _coord.load_config()
     sid = cfg['children'].get(child)
     if not sid:
@@ -136,11 +152,16 @@ def deliver(child, file, text, interrupt=False, owner_answer=False):
         _coord.die(f'{child} へ送る本文が空なので送らなかった。--text か、内容のあるファイルを --file に書く')
     if _coord.hold_if_gone(cfg, child, sid, raw):
         return 4
-    if owner_answer and not interrupt and deliver_answer_now(cfg, child, sid, raw):
+    now = (owner_answer or soon) and not interrupt
+    if now and deliver_answer_now(cfg, child, sid, raw):
         return 0
-    if not interrupt and coord_common.hold_for_busy_child(child, raw, _coord.read_json(LIVE, {}).get('children', {})):
+    live, until_idle = _coord.read_json(LIVE, {}).get('children', {}), runtime.hold_until_idle(cfg, sid)
+    # 待たせない連絡がここへ来るのは、担当の手が空いているか、途中で読ませる送りが断られたとき。手が空いていれば、送った直後でも送る
+    waits = not interrupt and not (until_idle and (os.environ.get(FLUSHING) or now and not (live.get(child) or {}).get('working')))
+    if waits and coord_common.hold_for_busy_child(child, raw, live, until_idle=until_idle, soon=now):
         coord_events.add('coord_send', child=child, body=str(raw)[:500], held=True, **from_child())
-        print(f'{child} は作業中で、もう 1 通積んである。送信キュー (dashboard/child-outbox/) に足した。手が空いたら監視が 1 通にまとめて届ける')
+        why = '作業中か、今送った連絡を始めた所なので、' if until_idle else '作業中で、もう 1 通積んである。'
+        print(f'{child} は{why}送信キュー (dashboard/child-outbox/) に足した。作業が終わったら届く (監視が 1 通にまとめる)')
         return 0
     if os.environ.get(FROM_CHILD):  # ほかの担当からの連絡。窓口の頭書き・返し方・決まりを付けると、窓口の指示に見える
         rules, body = [], str(raw)
@@ -153,6 +174,7 @@ def deliver(child, file, text, interrupt=False, owner_answer=False):
     if code == 0 and not interrupt:
         coord_common.note_queued(child, _coord.read_json(LIVE, {}).get('children', {}))
     if code == 0:
+        coord_common.mark_just_sent(child)
         _coord.remember_sent(child, body)
         if rules:
             mark_rules_delivered(child, rules)
@@ -316,12 +338,14 @@ def send(a):
                 coord_route_rule.record(_coord.DASH, a.child, hit)
         except Exception as e:  # noqa: BLE001  決まりの注意が出せなくても送りは止めない
             print(f'送り先の決まりを見られなかった ({type(e).__name__}: {str(e)[:80]})')
+    # ほかの担当からの連絡と自動の通知は、待たせてよい (頭書きも窓口のものではない)
+    soon = not os.environ.get(FROM_CHILD) and (answers_waiting_child(re_ids, a.child) or coord_ask_gates.about_held_pr(coord_note, a.child))
     if re_ids:
         a.text += '\n\n' + coord_wake.reply_line(re_ids)  # 担当の止まる前のフックが、質問への返事だと見分ける
     facts = current_facts(a.text, [a.child])
     if facts:
         a.text = a.text + '\n\n' + facts  # 受けた担当が食い違いに気づける (止めない)
-    code = _coord.deliver(a.child, None, a.text, interrupt=bool(interrupt), owner_answer=bool(indexes or a.owner_words))
+    code = _coord.deliver(a.child, None, a.text, interrupt=bool(interrupt), owner_answer=bool(indexes or a.owner_words), soon=soon)
     if facts:
         print(facts.replace('\n', ' / '))  # 結果の最後の行にも出す (tail -1 で切っても残る)
     if code == 0 and (getattr(a, 'off_area', None) or '').strip():

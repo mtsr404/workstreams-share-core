@@ -258,6 +258,23 @@ def merger(pr, rows, state, answers, children, told):
     return (turn_notice(pr, state, answers, children) or (None, None))[1]
 
 
+HELD_NEWS_S = 2 * 3600  # 入れるのを止めてからこの間は、その PR の連絡を待たせない
+
+
+def about_held_pr(text, child, now_s=None, dash=None):
+    """文 text が、入れるのを止めたばかりの PR の話で、宛先 child がその PR の持ち主か入れる担当か。待たせると、止めた PR を入れてしまう"""
+    now_s, dash = time.time() if now_s is None else now_s, dash or DASH
+    rows = order_rows(dash)
+    held = [r for r in rows if r.get('state') == 'hold' and r.get('held_at')
+            and now_s - time.mktime(time.strptime(r['held_at'], '%Y-%m-%d %H:%M:%S')) < HELD_NEWS_S
+            and re.search(re.escape(pr_word(r['pr'])) + r'(?!\d)', str(text))]
+    if not held:
+        return False
+    read = lambda name, default: read_json(os.path.join(dash, name), default)  # noqa: E731
+    state, answers, told, children = read('state.json', {}), read('answers.json', []), read(TURN_TOLD, {}), {child}
+    return any(child in (ledger_child(pr_number(r['pr']), state, children), merger(pr_number(r['pr']), rows, state, answers, children, told)) for r in held)
+
+
 def session_names(config, child):
     """担当 child と同じセッションが持つ担当の名前。1 つのセッションが 2 つの担当を兼ねることがある"""
     import runtime
@@ -739,7 +756,10 @@ def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None, alon
             if row.get('state') in ('wait', 'go') and ASK_AGAIN.search(str(row.get('note') or '')):
                 raise ValueError(f"書き換えなかった。{pr_word(pr)} の note は「{row['note']}」だが、状態が {row['state']} だと、順番が来たときに前の承認のまま入る。"
                                  f'承認を取り直すなら --state ask (先に入れる PR は --after <PR>)、取り直さないなら --note を書き直す')
+            if state is not None and state != 'hold':
+                row.pop('held_at', None)
             if state == 'hold':
+                row['held_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
                 _forget_turn(pr_number(pr), started=True)
             if state == 'ask':
                 for k in ('compared', 'answer'):

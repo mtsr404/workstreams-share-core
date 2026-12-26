@@ -1502,6 +1502,12 @@ def remote_send(cfg, r, body, queue=True, tmp_dir=None, runner=None):
     return (0 if ok else (code or 1)), (out + err).strip()
 
 
+def hold_until_idle(cfg, sid):
+    """別の機械の担当への送りは、担当が受けている依頼 (Dispatch) あての連絡になる。作業中に届いた連絡は会話へ渡っても未読のまま残り、
+    担当が worker_done を送ると、Orca が`New messages`の題で続きの依頼を作る。担当は読む連絡が無いまま起き、止まった通知が窓口へ届く"""
+    return bool(_remote(cfg, sid))
+
+
 def queue_turn(cfg, sid, body, runner=None):
     """作業中の担当の次の番に積む (orca agent send --environment <サーバー>。作業中なら Orca が今の番の後ろに並べる)。
     別の機械のチャットの形の担当だけ。同じ機械の担当と端末の形の担当は (None, 理由) で、呼ぶ側がほかの送り方を使う"""

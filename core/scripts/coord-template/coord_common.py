@@ -2375,6 +2375,57 @@ def note_queued(child, live, dash=None):
         write_json_atomic(path, q)
 
 
+JUST_SENT_S = 90  # 送った直後は、監視の記録 (1 分ごと) が作業中に替わる前でも作業中とみなす
+LONG_BUSY_S = 3600  # 作業がこれより長く続く担当には、手が空くのを待たずに送信キューの連絡を渡す (間違った前提のまま長く進むのを防ぐ)
+JUST_SENT = 'child-just-sent.json'  # {担当: 最後に送った時刻}
+BUSY_SINCE = 'child-busy-since.json'  # {担当: 作業中と最初に見た時刻。長い作業の途中で渡したら、渡した時刻}
+
+
+def _stamp(name, child, at, dash=None):
+    path = os.path.join(dash or DASH, name)
+    with file_lock(path):
+        write_json_atomic(path, {**read_json(path, {}), child: at})
+
+
+def mark_just_sent(child, now_s=None, dash=None):
+    _stamp(JUST_SENT, child, time.time() if now_s is None else now_s, dash)
+
+
+def just_sent(child, now_s=None, dash=None):
+    now_s = time.time() if now_s is None else now_s
+    return 0 <= now_s - read_json(os.path.join(dash or DASH, JUST_SENT), {}).get(child, 0) < JUST_SENT_S
+
+
+def track_busy(live, now_s=None, dash=None):
+    """担当ごとの、作業が続き始めた時刻を記録する (監視が 1 周ごとに呼ぶ)。手が空いたら消す"""
+    now_s = time.time() if now_s is None else now_s
+    path = os.path.join(dash or DASH, BUSY_SINCE)
+    with file_lock(path):
+        old = read_json(path, {})
+        new = {c: old.get(c, now_s) for c, v in live.items() if (v or {}).get('working')}
+        if new != old:
+            write_json_atomic(path, new)
+
+
+def long_busy(child, now_s=None, dash=None):
+    now_s = time.time() if now_s is None else now_s
+    return now_s - read_json(os.path.join(dash or DASH, BUSY_SINCE), {}).get(child, now_s) >= LONG_BUSY_S
+
+
+def restart_busy(child, now_s=None, dash=None):
+    """長い作業の途中で連絡を渡したので、次に渡すまでの時間を数え直す"""
+    _stamp(BUSY_SINCE, child, time.time() if now_s is None else now_s, dash)
+
+
+def record_outbox_wait(child, rows, how, now_s=None, dash=None):
+    """送信キューの連絡が待った秒を 1 行残す (outbox-waits.jsonl)"""
+    from coord_child_msgs import item_time_s
+    now_s = time.time() if now_s is None else now_s
+    waits = [round(now_s - at) for at in (item_time_s(r, 'at') for r in rows) if at]
+    with open(os.path.join(dash or DASH, 'outbox-waits.jsonl'), 'a', encoding='utf-8') as f:
+        f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s)), 'child': child, 'how': how, 'waits_s': waits}, ensure_ascii=False) + '\n')
+
+
 _CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 
 
@@ -2383,14 +2434,19 @@ def sendable(text):
     return _CONTROL.sub('', text)
 
 
-def hold_for_busy_child(child, text, live, dash=None, force=False):
-    """作業中で、もう queued_max() 通積んである担当への送りなら、送信キューに足して True (force は送れなかった文を戻すとき)"""
-    if not force and (not (live.get(child) or {}).get('working') or read_json(os.path.join(dash or DASH, 'child-queued.json'), {}).get(child, 0) < queued_max()):
+def hold_for_busy_child(child, text, live, dash=None, force=False, until_idle=False, soon=False):
+    """作業中で、もう queued_max() 通積んである担当への送りなら、送信キューに足して True (force は送れなかった文を戻すとき)。
+    until_idle (runtime.hold_until_idle の担当) は、作業中か送った直後なら 1 通目から足す。
+    soon は待たせない連絡 (本人の答えなど) が送れずに戻るときの印で、監視が次の回に、作業中でも渡す"""
+    if until_idle and not force:
+        if not (live.get(child) or {}).get('working') and not just_sent(child, dash=dash):
+            return False
+    elif not force and (not (live.get(child) or {}).get('working') or read_json(os.path.join(dash or DASH, 'child-queued.json'), {}).get(child, 0) < queued_max()):
         return False
     d = os.path.join(dash or DASH, 'child-outbox')
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, f'{child}.jsonl'), 'a', encoding='utf-8') as f:
-        f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'text': text}, ensure_ascii=False) + '\n')
+        f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'text': text, **({'soon': True} if soon else {})}, ensure_ascii=False) + '\n')
     return True
 
 
