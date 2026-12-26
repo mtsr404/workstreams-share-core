@@ -46,7 +46,7 @@ class Cli(unittest.TestCase):
                 self.assertEqual(coord_checkpoint.main(['order', '--check', '12']), want)
             self.assertEqual(ask.call_args.args, ('12', os.path.join(self.coord, 'dashboard')))
 
-    def ask(self, row, told=(), route='live', sent=True, stop=None):
+    def ask(self, row, told=(), route='live', sent=True, stop=None, name='legend'):
         """coord-checkpoint ask を流す。(終わりの番号, 出力, 窓口へ送った引数)"""
         import coord_ask_gates
         import coord_route
@@ -57,12 +57,12 @@ class Cli(unittest.TestCase):
         config = {'run_id': 'run-a', 'route': route, 'children': {'child-a': 'sess-a'}}
         with mock.patch.object(coord_checkpoint, 'find_child', return_value=(self.coord, config, 'child-a')), \
                 mock.patch.object(coord_checkpoint, 'cmd_check', return_value=0), mock.patch.dict(os.environ), \
-                mock.patch.object(coord_ask_gates, 'recent_answers', return_value=[]), mock.patch.object(coord_ask_gates, 'answered_gate', return_value=(bool(stop), stop or '')), \
+                mock.patch.object(coord_ask_gates, 'recent_answers', return_value=[]) as recent, mock.patch.object(coord_ask_gates, 'answered_gate', return_value=(bool(stop), stop or '')), \
                 mock.patch.object(coord_route, 'submit', return_value=(row, list(told))) as submit, \
                 mock.patch.object(coord_checkpoint.runtime, 'notify', return_value=(sent, 'msg_1')) as notify, \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
-            code = coord_checkpoint.main(['ask', 'legend'])
-        self.submitted = submit.call_args
+            code = coord_checkpoint.main(['ask', name])
+        self.submitted, self.looked = submit.call_args, recent.call_args
         return code, out.getvalue(), notify.call_args
 
     def test_ask_puts_the_item_on_the_list_without_asking_the_coordinator(self):
@@ -197,12 +197,16 @@ class Cli(unittest.TestCase):
                 code, out = self.run_cli('check', 'scale')
             self.assertEqual((code, '注意 1' in out, '注意 2' in out), (0, shown, False), out)
 
+    def test_ask_with_a_path_looks_up_answers_by_the_item_name(self):
+        self.ask({'acted': 'published', 'id': 'legend'}, name=os.path.join(self.root, '.scratch', 'coord-points', 'legend.json'))
+        self.assertEqual(self.looked.args[0], 'legend')
+
     def test_reader_problems_are_recorded_not_blocking(self):
         """読み手 (Haiku) の指摘は、本人が比べの結果を見るまで止めずに注意で出し、窓口のフォルダに記録する"""
         self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図'))
         found = ('{"problems": [{"kind": 1, "quote": "縮尺の帯", "fix": "何の帯かを書く"}]}', 0.0013)
         with mock.patch.object(item_reader, 'ask', return_value=found):
-            code, out = self.run_cli('check', 'scale')
+            code, out = self.run_cli('check', os.path.join(self.root, '.scratch', 'coord-points', 'scale.json'))  # パスで渡しても、記録は短い名前
         self.assertEqual(code, 0, out)
         self.assertIn('注意 (止めない。item_reader の指摘を記録した', out)
         self.assertIn('「縮尺の帯」 → 画面やコードにある名前に置き換える (何の帯かを書く)', out)

@@ -477,7 +477,10 @@ def main(argv=None):
         return 1
     coord_dir, config, a.child_key = found
     a.config = config
-    return a.fn(a, load_common(coord_dir), os.path.join(coord_dir, 'dashboard'), worktree_root())
+    root = worktree_root()
+    if getattr(a, 'name', None):  # パスで渡されても短い名前にそろえる。チケットの id と合わず、前の答えの確認と item_reader の記録から漏れていた
+        a.name = os.path.basename(points_path(root, a.name))[:-len('.json')]
+    return a.fn(a, load_common(coord_dir), os.path.join(coord_dir, 'dashboard'), root)
 
 
 def _scrub(text):
