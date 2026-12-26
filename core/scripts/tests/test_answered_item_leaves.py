@@ -200,14 +200,14 @@ class Page(unittest.TestCase):
         head = html[html.index('let loadSeq') if 'let loadSeq' in html else html.index('async function load(force)'):]
         load = head[:head.index('  window.__liveAge')] + '\n  renderTodo(state, answers, {});\n}\n'
         js = """
-const window = {}, prioLocal = {}; let lastStamp = null, shownIds = [];
+const window = { addEventListener() {} }, prioLocal = {}; let lastStamp = null, shownIds = [];
 const el = () => ({ setAttribute() {}, querySelector: () => ({}), classList: { toggle() {} } }), els = {};
-const document = { getElementById: id => els[id] = els[id] || el(), createElement: el, body: { appendChild() {} } };
+const document = { getElementById: id => els[id] = els[id] || el(), createElement: el, body: { appendChild() {} }, addEventListener() {}, querySelectorAll: () => [], querySelector: () => null };
 const alerts = [], alert = t => alerts.push(t), itemCard = () => '', emptyArt = () => '', bindItems = () => {}, fitOrigins = () => {};
 const patchKeyed = (_, rows) => { shownIds = rows.map(r => r[0]); return true; };
 const server = { todo: [{ id: 'q1' }, { id: 'q2' }], answers: [] }, waiting = [];
-const reply = () => { const body = JSON.parse(JSON.stringify({ state: { todo: server.todo }, answers: server.answers })); return { json: async () => body }; };
-const fetch = () => new Promise(res => { const r = reply(); waiting.push(() => res(r)); });
+const reply = () => { const body = JSON.parse(JSON.stringify({ state: { todo: server.todo }, answers: server.answers, refused: server.refused })); return { json: async () => body }; };
+let post = null; const fetch = (u, o) => o && o.method === 'POST' ? post(u, o) : new Promise(res => { const r = reply(); waiting.push(() => res(r)); });
 const tick = () => new Promise(r => setImmediate(r));
 const settle = async i => { waiting.splice(i, 1)[0](); await tick(); await tick(); };
 const accept = at => { server.answers.push({ question_id: 'q1', at, choices: ['A'] }); return { ok: true }; };
@@ -258,6 +258,48 @@ const drain = async () => { while (waiting.length) await settle(0); };
             self.assertIn(text, out['card'])
         self.assertIn('一言も窓口に届きました', out['sentCard'])
         self.assertNotIn('textarea', out['sentCard'])
+
+
+class Unsent(Page):
+    """送れなかった答えを画面が控え、同じ番号で送り直す。開き直しても残り、取り消せる。受け取られなければ理由と一緒に一覧へ戻る"""
+    PRE = """
+          const store = {}; globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } }; globalThis.CSS = { escape: x => x };
+          globalThis.DRAFT_KEY = 'drafts'; globalThis.readDrafts = () => JSON.parse(store.drafts || '{}'); globalThis.clearDraft = id => { const d = readDrafts(); delete d[id]; store.drafts = JSON.stringify(d); };
+          globalThis.esc = x => String(x);
+          let net = 'cut'; const sent = [];
+          post = async (u, o) => { const b = JSON.parse(o.body); if (net === 'cut') throw new Error('net'); sent.push(b.press); if (net === 'lost') { net = 'ok'; throw new Error('reset'); }
+            if (net === 'changed') return { ok: false, status: 409, json: async () => ({ why: 'changed', error: '変わった' }) }; return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+          store.drafts = JSON.stringify({ q1: { note: '書いた文', checked: ['A'] } });
+          const press = async () => { const p = deferAnswer('q1', answerPost('q1', { choices: ['A'], note: '書いた文' })); await drain(); pendingSend.get('q1').send(); const r = await p; clearDraft('q1'); load(true); await drain(); return r; };
+    """
+
+    def run_page(self, scenario):
+        return super().run_page(self.PRE + scenario)
+
+    test_reload_started_before_the_answer_does_not_bring_it_back = test_item_comes_back_when_the_coordinator_revises_it = None
+    test_failed_send_puts_the_item_back = test_flagged_item_is_replaced_by_a_slim_card_until_it_is_answered_again = None
+
+    def test_kept_and_sent_again_with_the_same_number(self):
+        out = self.run_page("""
+          const r = await press(); out.queued = r.queued; out.hidden = shownIds; const kept = readOut(); out.kept = kept.map(e => [e.id, e.label, e.tries]);
+          out.html = outHtml(kept, []);
+          net = 'lost'; const f1 = outFlush(true); await drain(); await f1; out.stillKept = readOut().length;
+          const f2 = outFlush(true); await tick(); await drain(); await f2; out.left = readOut().length; out.same = sent.length === 2 && sent[0] === sent[1] && sent[0] === kept[0].press; load(true); await drain(); out.after = shownIds;""")
+        self.assertEqual((out['queued'], out['hidden'], out['kept'], out['stillKept'], out['left'], out['same'], out['after']),
+                         (True, ['q2'], [['q1', 'A / 書いた文', 1]], 1, 0, True, ['q2']))
+        for text in ('まだ届いていない答えが 1 件あります', 'つながったら送ります', '取り消す'):
+            self.assertIn(text, out['html'])
+
+    def test_cancel_puts_back_the_item_and_the_draft(self):
+        out = self.run_page("""
+          await press(); outBack(readOut()[0]); load(true); await drain(); out.back = shownIds; out.draft = readDrafts().q1; net = 'ok'; await outFlush(true); out.sent = sent.length;""")
+        self.assertEqual((out['back'], out['draft'], out['sent']), (['q1', 'q2'], {'note': '書いた文', 'checked': ['A']}, 0))
+
+    def test_refused_answer_comes_back_without_the_choice(self):
+        out = self.run_page("""
+          await press(); const no = readOut()[0].press; net = 'changed'; server.refused = { q1: { why: 'changed', item: 'q1', press: no, at: '2015-03-09 14:20:31', text: '変わった' } };
+          const f = outFlush(true); await tick(); await drain(); await f; load(true); await drain(); out.back = shownIds; out.draft = readDrafts().q1; out.left = readOut().length;""")
+        self.assertEqual((out['back'], out['draft'], out['left']), (['q1', 'q2'], {'note': '書いた文', 'checked': []}, 0))
 
 
 if __name__ == '__main__':

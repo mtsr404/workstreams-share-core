@@ -327,6 +327,11 @@
   .cf .cf-note { display:flex; gap:6px; width:100%; align-items:flex-end; }
   .cf .cf-note textarea { flex:1; min-height:38px; font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
   @media (max-width:640px) { .cf .cf-btn { min-height:40px; } }
+  /* 押した後に内容が変わって受け取られなかった答えと、まだ届いていない物 */
+  #todo .refused { margin:8px 0; padding:8px 12px; border-radius:6px; background:var(--warn-weak); font-size:13px; overflow-wrap:anywhere; } #todo .refused b { color:var(--warn); }
+  #unsent { position:sticky; top:64px; z-index:20; } #unsent .out { margin:0 0 12px; padding:12px 16px; border:1px solid var(--warn); border-radius:8px; background:var(--warn-weak); font-size:13px; }
+  #unsent b { color:var(--warn); font-size:14px; } #unsent p { margin:4px 0; } #unsent ul { list-style:none; margin:0; padding:0; } #unsent li { display:flex; gap:12px; align-items:center; justify-content:space-between; }
+  #unsent span { overflow-wrap:anywhere; min-width:0; } #unsent button { flex:none; margin:4px 0; min-height:36px; font:inherit; font-size:13px; padding:4px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; }
   /* 差し戻して一覧から下げたチケットの場所に、少しの間だけ出す細いカード */
   #todo > li.flag-down { background:var(--warn-weak); padding:12px 16px; }
   #todo > li.flag-down b { color:var(--warn); } #todo > li.flag-down p { margin:4px 0 0; font-size:13px; color:var(--sub); overflow-wrap:anywhere; }
@@ -480,6 +485,7 @@
   <section class="busy" id="busy" hidden></section>
   <div class="neglect" id="neglect" hidden></div>
   <section class="todo-panel"><h2>あなたがやること (優先度順) <span class="count" id="tcount" title="優先度を下げていないチケット"></span> <span class="count lowered-count" id="tlowcount" title="優先度を下げたチケット"></span></h2>
+    <div id="unsent" role="status"></div>
     <ol class="todo" id="todo"></ol></section>
   <section><details><summary><b>参考: 担当の worktree の状況</b></summary><div class="cards" id="children" style="margin-top:12px"></div></details></section>
 </main>
@@ -907,6 +913,7 @@ function itemCard(t, comments, lowered, held) {
     const low = lowered[t.id];
     return `<li data-id="${esc(t.id)}" data-kind="${esc(t.kind)}"${low ? ' class="lowered"' : ''}>
       <div>${held ? `<button class="lower" data-id="${esc(t.id)}" data-back="1">↑ 一覧に戻す</button><span class="lowered-mark">保留 ${esc(mdhm((t.held || {}).at))}</span>` : `<button class="lower${low ? '' : ' icon'}" data-id="${esc(t.id)}" data-lowered="${low ? '1' : ''}"${low ? '' : ' title="優先度を下げる" aria-label="優先度を下げる"'}>${low ? '↑ 上に戻す' : ICON_DOWN}</button>${low ? '' : `<button class="lower morning icon" data-id="${esc(t.id)}" data-until="morning" title="朝まで下げる" aria-label="朝まで下げる">${ICON_MOON}</button>`}`}${t.task_id ? `<span class="task-id" title="このチケットが結ぶ作業の記録のタスク">${esc(t.task_id)}</span>` : ''}${held ? '' : priorityBar(t)}${modelTag(t)}${t.origin ? `<button type="button" class="item-origin" data-origin="${esc(t.id)}" title="押すと、その時の話の流れを開く">${esc(t.origin)}</button>` : ''}${low ? `<span class="lowered-mark">下げた ${esc(mdhm(low.at))}${low.until ? ` ・ ${esc(mdhm(low.until))} に戻る` : ''}</span>` : ''}</div>
+      ${(refusedNow[t.id] || {}).why === 'changed' ? `<p class="refused"><b>${esc(refusedNow[t.id].text)}</b>${refusedNow[t.id].said ? `<br>${esc(mdhm(refusedNow[t.id].at))} に届いた答え: ${esc(refusedNow[t.id].said)}` : ''}</p>` : ''}
       <h3>${esc(t.title)}</h3>
       ${(t.criteria || []).length ? `<details class="criteria"><summary>外す基準 (${t.criteria.length})</summary><table>${t.criteria.map(c => `<tr><th>${esc(c.label)}</th><td>${esc(c.detail)}</td></tr>`).join('')}</table></details>` : ''}
       ${(t.reply || lastC) ? `<div class="reply">${(held ? cs : lastC ? [lastC] : []).map(c => `<div class="asked">あなたのコメント (${esc(commentAt(c))}): ${esc(c.note)}</div>`).join('')}${t.reply ? `<div class="md">${mdLite(t.reply)}</div>${flagBar('item', t.id, true, (window.__itemFlags || {})[t.id])}` : ''}</div>` : ''}
@@ -937,9 +944,21 @@ const SENT_HOLD_MS = 60000, justSent = new Map();
 let seenAt = {};
 let drawnAt = {};  // チケットの id → いま画面に描いてある内容に差し替わった時刻 (差し替えていなければ空)
 // 答えを送る関数を作る。押したときに見ていた内容の時刻を付け、送るまでに差し替わっていればサーバーが断る
-const answerPost = (id, answer) => { const seen = drawnAt[id] || ''; return () => fetch('/api/answer', { method:'POST', keepalive:true, headers:{'Content-Type':'application/json'}, body: JSON.stringify({ question_id:id, seen, ...answer }) }); };
+// 押した時に控え (outAdd)、送る関数を返す。cancel は取り消した時に呼ぶ
+const answerPost = (id, answer) => {
+  const seen = pressSeen[id] ? { press_seen: pressSeen[id], last_at: seenAt[id] || '' } : {}, li = document.querySelector(`li[data-id="${CSS.escape(id)}"]`);
+  const e = outAdd({ path: '/api/answer', kind: 'answer', id, title: ((li && li.querySelector('h3')) || {}).textContent || id, draft: readDrafts()[id] || null,
+                     label: [...(answer.choices || []).filter(c => c !== 'コメント'), (answer.note || '').trim()].filter(Boolean).join(' / ').slice(0, 120) || 'コメント',
+                     body: { question_id: id, seen: drawnAt[id] || '', ...seen, ...answer } }, UNDO_MS);
+  sentPress[id] = e.press;
+  const send = async () => { const r = await outSend(e); return { ok: r.ok, status: r.status, queued: r.queued, json: async () => r.json || {} }; };
+  send.cancel = () => outDrop(e.press);
+  return send;
+};
+const sentPress = {};  // チケットの id → 最後に押した答えの番号
 function sentHidden(id, lastAt) {
   const e = justSent.get(id);
+  if (e && refusedNow[id] && refusedNow[id].press === sentPress[id]) { justSent.delete(id); return false; }  // 受け取られなかった。理由を付けて一覧へ戻す
   if (e && (Date.now() > e.until || (lastAt[id] || '') > e.prev)) { justSent.delete(id); return false; }
   return !!e;
 }
@@ -954,11 +973,12 @@ function deferAnswer(id, send) {
                       clearTimeout(entry.timer); justSent.set(id, { until: Infinity, prev: seenAt[id] || '' }); finish();
                       let r = null;
                       try { r = await send(); } catch (e) { alert('送れませんでした: 通信に失敗しました'); }
-                      if (r && r.ok) { const e = justSent.get(id); if (e) e.until = Date.now() + SENT_HOLD_MS; }
+                      if (r && r.queued) justSent.delete(id);  // 届くまでは控え (outHas) が隠す
+                      else if (r && r.ok) { const e = justSent.get(id); if (e) e.until = Date.now() + SENT_HOLD_MS; }
                       else { justSent.delete(id); if (!r) { lastStamp = null; load(true); } }  // 送れなければ一覧に戻す
                       resolve(r);
                     },
-                    cancel: () => { finish(); resolve(null); } };
+                    cancel: () => { if (send.cancel) send.cancel(); finish(); resolve(null); } };
     entry.timer = setTimeout(entry.send, UNDO_MS);
     pendingSend.set(id, entry);
     toast.querySelector('button').onclick = () => { clearTimeout(entry.timer); entry.cancel(); lastStamp = null; load(true); };
@@ -972,6 +992,7 @@ const flagDown = {};  // チケットの id → { title, kind, at, t, idx, until
 let todoIds = new Set();
 function flagHides(t) {
   const d = flagDown[t.id]; if (!d) return false;
+  if (d.queued) return true;  // まだ窓口に届いていない
   return Date.now() - d.t < FLAG_LOCAL_MS && !(t.revised_at && t.revised_at > d.at);  // スマホは中継が追いつくまで、下げる前の一覧が届く
 }
 function dropFlagDown(items) {
@@ -980,15 +1001,107 @@ function dropFlagDown(items) {
     const ta = [...document.querySelectorAll('#todo textarea[data-cf-note]')].find(x => x.dataset.cfNote === 'item|' + id);
     const writing = !!(ta && ta.value.trim());  // 書きかけの一言があれば、チケットが戻ってもカードを残す
     if (back && !writing) { delete flagDown[id]; continue; }
-    if (Date.now() > d.until && !writing) d.closed = true;
+    if (Date.now() > d.until && !writing && !d.queued) d.closed = true;
     if (d.closed && Date.now() - d.t >= FLAG_LOCAL_MS) delete flagDown[id];
   }
 }
 function flagDownCard(id, d) {
   const key = esc('item|' + id);
-  return `<li class="flag-down" role="status"><b>答え直すまで下げました</b><p>${esc(d.title)}</p><p>${d.sent ? '一言も窓口に届きました。' : `「${esc(FLAG_KINDS[d.kind])}」は窓口に届いています。`}答え直したら、この一覧に戻ります。</p>`
+  return `<li class="flag-down" role="status"><b>答え直すまで下げました</b><p>${esc(d.title)}</p><p>${d.queued ? 'まだ窓口に届いていません。つながったら送ります。' : (d.sent ? '一言も窓口に届きました。' : `「${esc(FLAG_KINDS[d.kind])}」は窓口に届いています。`) + '答え直したら、この一覧に戻ります。'}</p>`
     + (d.sent ? '' : `<div class="cf"><div class="cf-note"><textarea data-cf-note="${key}" placeholder="一言 (任意。書かなくても窓口に届いています)"></textarea><button type="button" class="cf-send" data-cf-send="${esc(d.kind)}" data-where="item" data-target="${esc(id)}">一言を送る</button></div><button type="button" class="cf-add" data-cf-hide="${esc(id)}">閉じる</button></div>`) + '</li>';
 }
+// ---- まだ届いていない物 (押した物の控え) ----
+// 答え・差し戻し・高中低は、押した時に番号 (press) を付けてブラウザに残し、届いたら消す。通信が切れている間は残り、つながったら送り直す。
+// ページを閉じて開き直しても残る。同じ番号が 2 回届いても、サーバーは 1 回だけ受け取る。押した時に見えていた内容 (seen) も一緒に送り、
+// 届いた時に内容が変わっていれば、サーバーは受け取らない (理由はそのチケットに出る)
+const OUT_KEY = 'coord.unsent', OUT_TIMEOUT_MS = 20000, OUT_GRACE_MS = 2500;
+const readOut = () => { try { return JSON.parse(localStorage.getItem(OUT_KEY) || '[]'); } catch { return []; } };
+const writeOut = rows => { try { localStorage.setItem(OUT_KEY, JSON.stringify(rows)); } catch {} };
+const outBusy = new Set(), outCancelled = new Set();
+let pressSeen = {};  // チケットの id → いま画面に描いてある内容の指紋 (サーバーが一覧に付けた press_seen)
+const newPress = () => 'p-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+// 送る前に控える。row: { path, body, id, kind, title, label, draft }。wait はすぐ送らない間 (取り消せる時間)
+function outAdd(row, wait) {
+  const press = newPress(), d = new Date();
+  const e = { ...row, press, due: Date.now() + (wait || 0), tries: 0, body: { ...row.body, press, pressed_at: stampOf(d) } };
+  // 高中低は最後に押した物だけを送る
+  writeOut([...readOut().filter(x => !(row.kind === 'prio' && x.kind === 'prio' && x.id === row.id)), e]);
+  return e;
+}
+const stampOf = d => { const z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`; };
+const outDrop = press => writeOut(readOut().filter(x => x.press !== press));
+const outHas = (id, kind) => readOut().some(x => x.id === id && x.kind === kind);
+// 1 件送る。返す: { ok, status, json, queued }。queued は、届かなかったので控えたまま (後で送り直す)
+async function outSend(e) {
+  if (outBusy.has(e.press)) return { ok: true, queued: true };
+  outBusy.add(e.press);
+  let r = null, j = {};
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null, timer = ctl && setTimeout(() => ctl.abort(), OUT_TIMEOUT_MS);
+  try {
+    r = await fetch(e.path, { method:'POST', keepalive:true, headers:{'Content-Type':'application/json'}, body: JSON.stringify(e.body), ...(ctl ? { signal: ctl.signal } : {}) });
+    try { j = await r.json(); } catch { /* 中継の答えは内容が無いことがある */ }
+  } catch { r = null; }
+  if (timer) clearTimeout(timer);
+  outBusy.delete(e.press);
+  if (!r || r.status >= 500) {
+    const tries = e.tries + 1;
+    writeOut(readOut().map(x => x.press === e.press ? { ...x, tries, due: Date.now() + Math.min(60000, 3000 * 2 ** (tries - 1)) } : x));
+    drawOut();
+    return { ok: true, queued: true, status: r ? r.status : 0, json: j };
+  }
+  outDrop(e.press); drawOut();
+  if (r.status === 409 && e.kind === 'answer') {  // 内容が変わった。書いた文は残し、選んだ物は外して選び直してもらう
+    const d = readDrafts(), x = d[e.id] || e.draft; if (x) { d[e.id] = { ...x, checked: [] }; try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch {} }
+  }
+  return { ok: r.ok, status: r.status, json: j };
+}
+// 押した答えを外して、選んだ物と書いた文を元の場所へ戻す
+function outBack(e) {
+  outDrop(e.press);
+  if (e.draft) { const d = readDrafts(); d[e.id] = e.draft; try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch {} }
+}
+async function outFlush(all) {
+  let moved = false;
+  for (const e of readOut()) {
+    if (outBusy.has(e.press) || pendingSend.has(e.id) || (!all && Date.now() < e.due + (e.tries ? 0 : OUT_GRACE_MS))) continue;
+    const r = await outSend(e);
+    if (r.queued) continue;
+    moved = true;
+    if (r.ok && e.kind === 'answer') { justSent.set(e.id, { until: Date.now() + SENT_HOLD_MS, prev: seenAt[e.id] || '' }); clearDraft(e.id); }
+    if (r.ok && e.kind === 'flag' && flagDown[e.id]) flagDown[e.id].queued = false;
+    if (!r.ok && r.status !== 409) alert(`「${e.title}」の${e.label}を送れませんでした: ${r.json.error || r.status}`);
+    if (!r.ok && e.kind === 'answer' && r.status !== 409) outBack(e);
+  }
+  if (moved) { lastStamp = null; load(true); }
+}
+setInterval(() => outFlush(false), 3000);
+window.addEventListener('online', () => outFlush(true));
+// 届いていない物と、受け取られなかった物のうち一覧にもう無いチケットの分を、一覧の上に出す
+const REFUSED_KEY = 'coord.refused.closed';
+const readClosed = () => { try { return JSON.parse(localStorage.getItem(REFUSED_KEY) || '[]'); } catch { return []; } };
+let refusedNow = {};
+function outHtml(rows, refusedRows) {
+  const late = rows.filter(e => e.tries > 0 || Date.now() > e.due + OUT_GRACE_MS + 1500);
+  const a = late.length ? `<div class="out"><b>まだ届いていない${late.every(e => e.kind === 'answer') ? '答え' : '物'}が ${late.length} 件あります</b><p>つながったら送ります。</p><ul>${late.map(e =>
+    `<li><span>${esc(e.title)}: ${esc(e.label)}</span><button type="button" data-out-cancel="${esc(e.press)}">取り消す</button></li>`).join('')}</ul></div>` : '';
+  const b = refusedRows.map(r => `<div class="out"><b>${esc(r.text)}</b><p>${esc(r.title)}${r.said ? `: ${esc(r.said)}` : ''}</p><button type="button" data-refused-close="${esc(r.press || r.at)}">閉じる</button></div>`).join('');
+  return a + b;
+}
+function drawOut() {
+  const box = document.getElementById('unsent'); if (!box) return;
+  const closed = readClosed();
+  const html = outHtml(readOut(), Object.values(refusedNow).filter(r => (r.why !== 'changed' || !todoIds.has(r.item)) && !closed.includes(r.press || r.at)));
+  if (box.__html !== html) { box.innerHTML = html; box.__html = html; }
+}
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-out-cancel]'), x = e.target.closest('[data-refused-close]');
+  if (c) {
+    const row = readOut().find(r => r.press === c.dataset.outCancel);
+    if (row) { outCancelled.add(row.press); outBack(row); if (row.kind === 'flag') delete flagDown[row.id]; if (row.kind === 'prio') delete prioLocal[row.id]; }
+    drawOut(); lastStamp = null; load(true);
+  }
+  if (x) { try { localStorage.setItem(REFUSED_KEY, JSON.stringify([...readClosed(), x.dataset.refusedClose].slice(-50))); } catch {} drawOut(); }
+});
 window.addEventListener('pagehide', () => { for (const e of [...pendingSend.values()]) e.send(); });
 function renderTodo(state, answers, lowered) {
   // 「朝まで下げる」は until を過ぎたら下げていない扱い (記録は残るが効かない)
@@ -1001,10 +1114,12 @@ function renderTodo(state, answers, lowered) {
   // 本人が押したチケットは消す。拾うのは窓口の仕事。窓口が直す (revised_at が新しくなる) と、また出る
   const lastAt = {}; for (const a of answers) lastAt[a.question_id] = a.at;
   seenAt = lastAt;
-  for (const t of items) if (!pendingSend.has(t.id)) drawnAt[t.id] = t.replaced_at || '';
+  for (const t of items) if (!pendingSend.has(t.id)) { drawnAt[t.id] = t.replaced_at || ''; pressSeen[t.id] = t.press_seen; }
+  for (const a of answers) if (a.press && outCancelled.delete(a.press)) alert('取り消す前に届いていました');
   todoIds = new Set(items.map(t => t.id));
   dropFlagDown(items);
-  const shown = items.filter(t => !flagHides(t) && (!lastAt[t.id] || (t.revised_at && t.revised_at > lastAt[t.id])) && !sentHidden(t.id, lastAt) && !pendingSend.has(t.id));
+  drawOut();
+  const shown = items.filter(t => !flagHides(t) && !outHas(t.id, 'answer') && (!lastAt[t.id] || (t.revised_at && t.revised_at > lastAt[t.id])) && !sentHidden(t.id, lastAt) && !pendingSend.has(t.id));
   // 本人が下げたチケットは消さずに下へ回す。窓口が並べ替えても、本人が戻すまで下のまま
   const open = [...shown.filter(t => !lowered[t.id]), ...shown.filter(t => lowered[t.id])];
   // 普通のチケットと、本人が優先度を下げたチケットの数を分けて出す
@@ -1124,8 +1239,9 @@ function bindItems(root, after) {
   document.querySelectorAll(`${root} button.prio-btn`).forEach(b => b.onclick = async () => {
     if (b.classList.contains('on')) return;
     b.disabled = true;
-    const r = await fetch('/api/priority', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id: b.dataset.id, level: b.dataset.level }) });
-    if (!r.ok) { alert('できませんでした: ' + (await r.json()).error); b.disabled = false; return; }
+    const h = b.closest('li') && b.closest('li').querySelector('h3');
+    const r = await outSend(outAdd({ path: '/api/priority', kind: 'prio', id: b.dataset.id, title: h ? h.textContent : b.dataset.id, label: '優先を「' + PRIORITY_NAMES[b.dataset.level] + '」にする', body: { id: b.dataset.id, level: b.dataset.level } }));
+    if (!r.ok) { alert('できませんでした: ' + ((r.json || {}).error || r.status)); b.disabled = false; return; }
     prioLocal[b.dataset.id] = { level: b.dataset.level, t: Date.now() }; (window.__priority = window.__priority || {})[b.dataset.id] = { level: b.dataset.level };
     // 一覧の描き直しは数秒後なので、押した段階をすぐ点ける (点かないと押せていないように見える)
     b.parentElement.querySelectorAll('.prio-btn').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
@@ -1312,11 +1428,16 @@ function applyStageColors(colors) {
   if (!el) { el = document.createElement('style'); el.id = 'stage-colors'; document.head.appendChild(el); }
   el.textContent = Object.entries(colors || {}).map(([s, c]) => `.todo .stage-tag[data-stage="${CSS.escape(s)}"] { background:${String(c).replace(/[;{}]/g, '')}; }`).join('\n');
 }
-let loadSeq = 0, loadShown = 0;  // 読み直しの番号。先に始めた読み直しの返事が後から届いても、新しい一覧を古い内容で上書きしない
+let loadSeq = 0, loadShown = 0, lastGot = null;  // 読み直しの番号。先に始めた読み直しの返事が後から届いても、新しい一覧を古い内容で上書きしない
 async function load(force) {
-  const seq = ++loadSeq, r = await fetch('/api/state', { cache:'no-store' }); const { state, answers, answers_total, done_count, live, live_age_s, page_version, meta, lowered, events, busy, commented, priority, item_flags } = await r.json();
+  const seq = ++loadSeq;
+  // 取り直せない間も、最後に受け取った一覧で描き直す (押した物が画面から下がらず、もう一度押されるため)
+  const got = await fetch('/api/state', { cache:'no-store' }).then(r => r.json()).then(d => (d && d.state ? d : null)).catch(() => null);
+  if (!got && !lastGot) return;
+  if (got) lastGot = got;
+  const { state, answers, answers_total, done_count, live, live_age_s, page_version, meta, lowered, events, busy, commented, priority, item_flags, refused } = got || lastGot;
   if (seq < loadShown) return; loadShown = seq;
-  window.__itemFlags = item_flags || {}; window.__priority = { ...(priority || {}), ...Object.fromEntries(Object.entries(prioLocal).filter(([, v]) => Date.now() - v.t < 120000)) };
+  refusedNow = refused || {}; window.__itemFlags = item_flags || {}; window.__priority = { ...(priority || {}), ...Object.fromEntries(Object.entries(prioLocal).filter(([, v]) => Date.now() - v.t < 120000)) };
   window.__liveAge = live_age_s || 0;  // 監視が止まると checked_at が古いまま変わらない (画面から分かるようにする)
   // 混み具合は回答を打っている間も描き直す (一覧は入力が消えないよう描き直さない)
   renderBusy(busy || [], events);
@@ -1325,7 +1446,7 @@ async function load(force) {
   if (meta) { window.__meta = meta; applyStageColors(meta.stage_colors); if (meta.chat_name) document.querySelectorAll('.chat-name').forEach(e => { e.textContent = meta.chat_name; }); document.title = meta.title; document.getElementById('title').textContent = meta.title; }
   if (pageVersion === null) pageVersion = page_version;
   else if (page_version !== pageVersion) { location.reload(); return; }
-  const stamp = JSON.stringify([state.updated_at, answers_total ?? answers.length, live && live.checked_at, live && live.containers && live.containers.ratio, window.__lowered, new Date().getHours() >= (window.__meta || {}).morning_hour, events && events.at, Math.floor(window.__liveAge / 300), window.__itemFlags]);
+  const stamp = JSON.stringify([state.updated_at, answers_total ?? answers.length, live && live.checked_at, live && live.containers && live.containers.ratio, window.__lowered, new Date().getHours() >= (window.__meta || {}).morning_hour, events && events.at, Math.floor(window.__liveAge / 300), window.__itemFlags, refusedNow, [...justSent.values()].filter(e => Date.now() > e.until).length]);
   if (stamp === lastStamp) return; lastStamp = stamp;
   document.getElementById('meta').textContent = `窓口の更新 ${state.updated_at || '-'} ・ 担当の様子の自動取得 ${(live && live.checked_at) || '-'}${(window.__liveAge || 0) >= 300 ? ` (${Math.floor(window.__liveAge / 60)} 分止まっている。コメントは届いていない可能性がある)` : ''} ・ 窓口: ${(window.__meta && window.__meta.coordinator) || '-'}`;
   const L = (live && live.children) || {};
@@ -1442,13 +1563,15 @@ async function loadThread(id, force) {
     const btn = b.target; btn.disabled = true;
     const req = now.length ? ['/api/answer', { question_id: now[0].id, seen: now[0].replaced_at || '', choices: ['コメント'], note: text }]
       : topicsOpen.length ? ['/api/topics/comment', { id: topicsOpen[0].id, comment: text }] : ['/api/threads/say', { thread: th.id, text }];
-    const r2 = await fetch(req[0], { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(req[1]) });
+    const r2 = await fetch(req[0], { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(req[1]) }).catch(() => null);
+    if (!r2) { alert('送れませんでした: 通信に失敗しました'); btn.disabled = false; return; }
     if (!r2.ok) { alert('送れませんでした: ' + ((await r2.json().catch(() => ({}))).error || r2.status)); btn.disabled = false; return; }
     delete thDrafts[th.id]; thOpenKey = null; loadThreads(true);
   };
   box.querySelectorAll('button[data-tc]').forEach(b => b.onclick = async () => {
     const id = b.closest('[data-topic]').dataset.topic; b.disabled = true;
-    const r3 = await fetch('/api/topics/decide', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id, choice: b.dataset.tc, comment: (thDrafts[th.id] || '').trim() }) });
+    const r3 = await fetch('/api/topics/decide', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id, choice: b.dataset.tc, comment: (thDrafts[th.id] || '').trim() }) }).catch(() => null);
+    if (!r3) { alert('残せなかった: 通信に失敗しました'); b.disabled = false; return; }
     if (!r3.ok) { alert('残せなかった: ' + ((await r3.json().catch(() => ({}))).error || r3.status)); b.disabled = false; return; }
     delete thDrafts[th.id]; thOpenKey = null; loadThreads(true);
   });
@@ -1484,10 +1607,12 @@ function flagBar(where, target, hasReply, server, tagsOnly) {
 async function sendFlag(where, target, kind, note) {
   const body = { where, kind, note: note || '', from: window.WsApp ? 'phone' : 'pc' };
   if (where === 'item') body.item_id = target; else body.pair_at = target;
-  const r = await fetch('/api/chat/flag', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
-  let j = {}; try { j = await r.json(); } catch { /* 中継の答えは内容が無いことがある */ }
-  if (!r.ok) { alert('窓口に届きませんでした: ' + (j.error || r.status)); return false; }
-  return { lowered: j.lowered };
+  if (where === 'item' && !note && pressSeen[target]) body.press_seen = pressSeen[target];
+  const h = where === 'item' && document.querySelector(`li[data-id="${CSS.escape(target)}"] h3`);
+  const r = await outSend(outAdd({ path: '/api/chat/flag', kind: where === 'item' ? 'flag' : 'chatflag', id: target, title: h ? h.textContent : (flagDown[target] || {}).title || '窓口とのやりとり', label: FLAG_KINDS[kind] + (note ? ': ' + note.slice(0, 80) : ''), body }));
+  if (r.status === 409 && !r.queued) { lastStamp = null; load(true); return false; }  // 押した後に内容が変わった (理由はチケットに出る)
+  if (!r.ok) { alert('窓口に届きませんでした: ' + ((r.json || {}).error || r.status)); return false; }
+  return { lowered: (r.json || {}).lowered, queued: !!r.queued };
 }
 const redrawFlags = where => { if (where === 'chat') drawChat(); else { lastStamp = null; load(true); } };
 document.addEventListener('click', async e => {
@@ -1505,7 +1630,7 @@ document.addEventListener('click', async e => {
     const card = where === 'item' && b.closest('#todo > li[data-id]');
     if (card && got.lowered !== false && todoIds.has(target)) {
       const now = Date.now();
-      flagDown[target] = { title: (card.querySelector('h3') || {}).textContent || target, kind: b.dataset.cf, at: nowStamp(), t: now, until: now + FLAG_CARD_MS,
+      flagDown[target] = { title: (card.querySelector('h3') || {}).textContent || target, kind: b.dataset.cf, queued: got.queued, at: nowStamp(), t: now, until: now + FLAG_CARD_MS,
                            idx: [...card.parentNode.children].filter(x => !x.__leaving).indexOf(card) };
       setTimeout(() => redrawFlags('item'), FLAG_CARD_MS + 500);
       redrawFlags('item'); return;
@@ -1537,7 +1662,7 @@ const chatSaid = s => String(s || '').replace(/^【[^】\n]*から[^】\n]*】\n
 function chatPair(p) {
   const k = p.at + ' ' + chatSaid(p.said).slice(0, 40), open = chatOpen.has(k);
   const reply = p.reply ? `<div class="r"><i>窓口</i>${open ? mdLite(p.reply) : chatFlat(p.reply)}</div>` : '<span class="wait">返事を待っています</span>';
-  // 差し戻しのボタン: 返事の付いた組は開いた時だけ (返事を読んでから押す)、返事を待つ組は開かずに押せる。ラベルはいつも出す
+  // 返事を押し返すボタンを出す時: 返事の付いた組は開いた時だけ (返事を読んでから押す)、返事を待つ組は開かずに押せる。ラベルはいつも出す
   const flagHtml = flagBar('chat', p.at, !!p.reply, (chatFlags || {})[p.at], !!p.reply && !open);
   // 本人の文を引いていない窓口の本文 (担当・通知の片付けの報告) は、組の下に畳む (coord_chat.pairs の reports)
   const reps = p.reports || [], repOpen = chatRepOpen.has(k);

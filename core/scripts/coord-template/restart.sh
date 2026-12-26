@@ -106,6 +106,40 @@ except Exception as e: print(getattr(e, 'code', '000'))" 2>/dev/null)"
   echo "server.py が 10 秒で 200 を返さない ($code)。$DASH/server.log を見る"; return 1
 }
 
+# 動いている server.py に、同じプロセスのまま新しいコードで始め直させる。待ち受けを閉じないので、間に押した物が断られない。
+# できなければ (動いていない・入れ替われない前の版・新しいコードが読み込めない) 失敗を返す
+swap_server() {
+  local pid cmd before now
+  pid="$(cat "$DASH/server.pid" 2>/dev/null)"
+  before="$(swap_ready "$pid")"
+  [ -n "$pid" ] && [ -n "$before" ] || return 1
+  cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
+  case "$cmd" in *python*" server.py"*|*python*"/server.py"*) ;; *) return 1 ;; esac
+  ( cd "$DASH" && "$PY" server.py --check ) >"$DASH/server-check.log" 2>&1 || { echo "新しい server.py が読み込めない。$DASH/server-check.log を見る"; return 2; }
+  "$PY0" -c 'import json,os,sys; n=sys.argv[3]; json.dump({"py": sys.argv[2], "env": {n: os.environ.get(n, "")}}, open(sys.argv[1], "w"))' "$DASH/server-swap.json" "$PY" "$RUNTIME_SESSION_ENV" || return 1
+  # 次のログインで立ち上がる設定も、今の値に書き直す (アダプターが持てば)
+  type service_update >/dev/null 2>&1 && service_update server "$DASH" "$DASH/server.log" server.py "$PORT"
+  date +%s >"$DASH/launch-intent-server"
+  kill -USR2 "$pid" 2>/dev/null || return 1
+  for _ in $(seq 1 160); do  # 通知を終えるまで 15 秒、受け取った要求を終えるまで 4 秒、始め直し
+    now="$(swap_ready "$pid")"
+    [ -n "$now" ] && [ "$now" != "$before" ] && { echo "入れ替えた: server.py (pid $pid のまま)"; return 0; }
+    kill -0 "$pid" 2>/dev/null || return 1
+    sleep 0.25
+  done
+  return 1
+}
+swap_ready() { # <pid> → そのサーバーの用意ができた時刻 (入れ替われる版だけが書く)
+  "$PY0" -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["at"] if str(r["pid"]) == sys.argv[2] else "")' "$DASH/server.swap" "$1" 2>/dev/null
+}
+renew_server() {
+  local rc=0
+  swap_server || rc=$?
+  [ $rc = 0 ] && return 0
+  [ $rc = 2 ] && return 1  # 新しいコードが壊れている。前の版を動かしたままにする
+  stop_server; start_server
+}
+
 start_sync() {
   cd "$HERE" || return 1
   launch sync "$HERE" "$DASH/sync_live.log" sync_live.py >"$DASH/sync_live.pid"
@@ -163,8 +197,8 @@ retire_gone() {
 
 rc=0
 case "$WHICH" in
-  all) stop_server; stop_sync; stop_layer_services; retire_gone; start_server || rc=1; start_sync || rc=1; start_layer_services || rc=1 ;;
-  server) stop_server; start_server || rc=1 ;;
+  all) stop_sync; stop_layer_services; renew_server || rc=1; retire_gone; start_sync || rc=1; start_layer_services || rc=1 ;;
+  server) renew_server || rc=1 ;;
   sync) stop_sync; start_sync || rc=1 ;;
   off) stop_server; stop_sync; stop_layer_services; for n in server sync $(layer_service_names); do forget "$n"; done; echo "止めて、${SERVICE_FORGET_NOTE:-起動の設定}も消した" ;;
   *)

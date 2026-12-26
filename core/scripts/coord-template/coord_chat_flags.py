@@ -117,8 +117,8 @@ def _new_id(at, where, target, kind):
     return 'cf-' + at[slice(2, 16)].replace('-', '').replace(' ', '').replace(':', '') + '-' + hashlib.sha1(f'{where}|{target}|{kind}|{at}'.encode()).hexdigest()[:4]
 
 
-def add(kind, where, *, pair_at=None, said='', reply=None, reply_at=None, item_id=None, title='', note='', origin='pc', now_s=None, path=None):
-    """押した物を残す。返す: (押した行を合わせた物, 'new' | 'note' | 'same')。
+def add(kind, where, *, pair_at=None, said='', reply=None, reply_at=None, item_id=None, title='', note='', origin='pc', press=None, now_s=None, path=None):
+    """押した物を残す。返す: (押した行を合わせた物, 'new' | 'note' | 'same' | 'dup')。dup は、同じ番号 (press) がもう届いていた。
     同じ組・チケットに同じ種類の開いた差し戻しがあれば、新しくは作らず、一言があれば足す ('note')、無ければ何もしない ('same')。
     (スマホの中継は押した行の id を返さないので、押した後の一言も同じ形で送る。続けて 2 度押しても 1 件)"""
     path = path or FLAGS
@@ -136,23 +136,28 @@ def add(kind, where, *, pair_at=None, said='', reply=None, reply_at=None, item_i
     note = str(note or '').strip()[:NOTE_MAX]
     at = _now(now_s)
     with file_lock(path):
-        flags = merged(read_rows(path))
+        rows = read_rows(path)
+        flags = merged(rows)
+        again = next((r for r in rows if press and r.get('press') == press), None)
+        if again:
+            return flags[again.get('id') or again['note_for']], 'dup'
+        mark = {'press': press} if press else {}
         same = next((f for f in reversed(list(flags.values())) if not f['done'] and f['where'] == where and target_of(f) == target and f['kind'] == kind), None)
         if same:
             if not note:
                 return same, 'same'
-            _append({'note_for': same['id'], 'at': at, 'note': note}, path)
+            _append({'note_for': same['id'], 'at': at, 'note': note, **mark}, path)
             same['notes'].append({'at': at, 'note': note})
             return same, 'note'
         # 画面は押した時に一言を付けずに送り、一言は後から送る。書いている間に答え直しが済むと、開いた差し戻しが無い。
         # 新しい差し戻しにすると、答え直したばかりのチケットがまた下がるので、閉じた物に足す
         closed = next((f for f in reversed(list(flags.values())) if note and f['done'] and f['where'] == where and target_of(f) == target and f['kind'] == kind), None)
         if closed:
-            _append({'note_for': closed['id'], 'at': at, 'note': note}, path)
+            _append({'note_for': closed['id'], 'at': at, 'note': note, **mark}, path)
             closed['notes'].append({'at': at, 'note': note})
             return closed, 'note'
         row = {'id': _new_id(at, where, target, kind), 'at': at, 'kind': kind, 'where': where, 'pair_at': pair_at, 'said': str(said or '')[:TEXT_MAX],
-               'reply': str(reply)[:TEXT_MAX] if reply else None, 'reply_at': reply_at, 'item_id': item_id, 'title': title, 'note': note, 'from': origin}
+               'reply': str(reply)[:TEXT_MAX] if reply else None, 'reply_at': reply_at, 'item_id': item_id, 'title': title, 'note': note, 'from': origin, **mark}
         _append(row, path)
     return {**row, 'notes': [], 'told': [], 'done': None}, 'new'
 

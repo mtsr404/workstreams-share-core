@@ -27,7 +27,8 @@ class RetireGone(unittest.TestCase):
         # 全部を止めた後・再開させる前に流す
         line = next(x for x in src.splitlines() if x.strip().startswith('all)'))
         self.assertLess(line.index('stop_layer_services'), line.index('retire_gone'))
-        self.assertLess(line.index('retire_gone'), line.index('start_server'))
+        self.assertLess(line.index('renew_server'), line.index('retire_gone'))  # サーバーは新しいコードに入れ替わった後
+        self.assertLess(line.index('retire_gone'), line.index('start_sync'))
 
 
 if __name__ == '__main__':

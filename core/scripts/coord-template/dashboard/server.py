@@ -1,6 +1,6 @@
 # 窓口のダッシュボード (ローカル専用)。state.json を見せ、回答を answers.json に追記する
 # 回答を保存したら窓口へ "ANSWER <qid>" を送る (窓口が監視しなくても届く)。通知に失敗しても保存は成功させ、notify.log に残す
-import atexit, faulthandler, json, mimetypes, os, re, signal, struct, subprocess, sys, tempfile, threading, time
+import atexit, faulthandler, json, mimetypes, os, re, signal, socket, struct, subprocess, sys, tempfile, threading, time
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,6 +23,7 @@ import coord_hold  # noqa: E402
 import coord_threads  # noqa: E402
 import coord_chat  # noqa: E402
 import coord_chat_flags  # noqa: E402
+import coord_press  # noqa: E402
 import coord_stats  # noqa: E402
 import ledger_health  # noqa: E402
 import coord_checks  # noqa: E402
@@ -51,6 +52,7 @@ def state_view(state, answers, requests=None, quiet=None):
     for t in view['todo']:
         if isinstance(t, dict):
             t['task_id'] = coord_common.item_task(t, names)
+            t['press_seen'] = coord_press.seen(t)  # 押した物と一緒に戻ってくる、見えていた内容の指紋
     # 左上にタスクの id が出ない・id が作業の記録に無いチケット。0 枚のはずで、あれば監視が窓口へ通知する (sync_watches.watch_item_tasks)
     view['task_gaps'] = [t.get('id') for t, _ in coord_common.items_without_task(state, names)]
     # 本人のコメントで待ちへ移ったチケットも軽い形で渡す (渡さないと本人の側で一覧から消え、送信先が見えない)
@@ -284,7 +286,19 @@ def listed_items():
 
 class QuietDisconnectServer(ThreadingHTTPServer):
     """画面の側が受け取りを途中でやめた切断 (ページを移る・10 秒ごとの取り直しの打ち切り) は記録しない。
-    ほかの誤りは今までどおりスタックトレースを残す (この切断を残すと server.log がこれで埋まり、本当の誤りが埋もれる)"""
+    ほかの誤りは今までどおりスタックトレースを残す (この切断を残すと server.log がこれで埋まり、本当の誤りが埋もれる)。
+    fd を渡すと、入れ替わる前の自分が開いたままにした待ち受けを引き継ぐ (swap)"""
+    request_queue_size = 128  # 入れ替わる間に来た要求を、断らずに待たせておく数
+
+    def __init__(self, address, handler, fd=None):
+        super().__init__(address, handler, bind_and_activate=fd is None)
+        if fd is not None:
+            self.socket.close()
+            self.socket = socket.socket(fileno=fd)
+            self.server_address = self.socket.getsockname()
+            self.server_name, self.server_port = self.server_address[:2]
+            self.server_activate()
+
     def handle_error(self, request, client_address):
         if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
             return
@@ -466,6 +480,7 @@ class Handler(SimpleHTTPRequestHandler):
                 shown['state']['todo'] = sorted(shown['state']['todo'], key=lambda t: 0 if pinned(t, checks) else 1)
             cfg = load_config()
             shown['busy'] = coord_busy.read()
+            shown['refused'] = replace_owner_names(coord_press.refused(shown_answers))  # 押した後に内容が変わったなどで受け取らなかった物 (チケットの id → 理由)
             shown['item_flags'] = coord_chat_flags.view()['item']  # チケットの返事の欄の差し戻しのラベル (チケットの id → 札)
             shown['meta'] = {'image_window': runtime.image_window(self.headers.get('User-Agent', '')), 'title': cfg.get('title', '窓口'), 'coordinator': cfg.get('coordinator_label', ''), 'ledger_sections': cfg.get('ledger_sections', {}), 'worktree_path': runtime.worktree_path_pattern(), 'pc_words': {k: machine.word(k) for k in ('container', 'browser', 'file_manager')}, 'ask_ui_tool': agent.ask_ui_tool(),
                              # 画面の値のうち、持ち主の見方とプロジェクトの流れに結び付いたもの (どのレイヤーに置いてもよい値)。無ければ一般の既定
@@ -832,6 +847,9 @@ class Handler(SimpleHTTPRequestHandler):
         if level not in coord_common.PRIORITY_LEVELS: return self._json(400, {'error': '段階は high・mid・low のどれか'})
         st = read_json(STATE, {})
         if not any(x.get('id') == data.get('id') for x in st.get('todo', [])): return self._json(403, {'error': '一覧に載っていないチケット'})
+        kept = coord_common.marks_by_item(read_json(coord_common.PRIORITY, {}), st).get(data['id']) or {}
+        if data.get('press') and str(kept.get('at') or '') > str(data.get('pressed_at') or ''):
+            return self._json(200, {'ok': True, 'dup': True})  # 後から押した段階がもう入っている (遅れて届いた物で戻さない)
         # 高中低はタスクに付く (同じタスクの今と後のチケット全部に効く)。タスクの無いチケットだけチケットの id
         coord_common.set_mark(coord_common.PRIORITY, st, data['id'], None if level == 'mid' else {'level': level, 'at': time.strftime('%Y-%m-%d %H:%M:%S')})
         try:  # 押してすぐ上 (高) か下 (低) に動くよう、フラグを書いた後に一覧を並べ直す。並べ直せなくてもフラグは残す
@@ -916,6 +934,9 @@ class Handler(SimpleHTTPRequestHandler):
             t = next((x for k in ('todo', coord_common.TODO_WAITING, 'questions') for x in st.get(k) or [] if isinstance(x, dict) and x.get('id') == iid), None)
             if not t or not t.get('reply'):
                 return self._json(404, {'error': '返事の付いたチケットが無い'})
+            why = None if coord_press.taken(coord_chat_flags.read_rows(), data.get('press')) else coord_press.flag_refusal(data, st)
+            if why:
+                return self._json(409, {'why': why, 'error': coord_press.refuse(why, iid, data.get('press'), coord_chat_flags.KINDS.get(kind), st)})
             said = next((a.get('note') for a in reversed(read_json(ANSWERS, [])) if a.get('question_id') == iid and str(a.get('note') or '').strip()), '')
             args = dict(item_id=iid, title=t.get('title') or '', said=said, reply=t.get('reply'))
         else:
@@ -925,11 +946,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(404, {'error': f'{pair_at} の組が無い'})
             args = dict(pair_at=pair_at, said=p.get('said') or '', reply=p.get('reply'), reply_at=p.get('reply_at'))
         try:
-            flag, how = coord_chat_flags.add(kind, where, note=note, origin=origin, **args)
+            flag, how = coord_chat_flags.add(kind, where, note=note, origin=origin, press=data.get('press'), **args)
         except ValueError as e:
             return self._json(400, {'error': str(e)})
         lowered = False
-        if where == 'item':
+        if where == 'item' and how != 'dup':
             try:  # 答え直すまで本人の一覧から下げる。下げられなくても、差し戻しは窓口へ届ける
                 with file_lock(STATE):
                     st = read_json(STATE, {})
@@ -979,11 +1000,13 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception: return self._json(400, {'error': 'bad json'})
         if not data.get('question_id') or not (data.get('choices') or data.get('note', '').strip()):
             return self._json(400, {'error': '選択か記述のどちらかが要ります'})
-        if replaced_at(data['question_id']) not in (None, data.get('seen') or ''):
+        if not data.get('press_seen') and replaced_at(data['question_id']) not in (None, data.get('seen') or ''):
             # 画面の読み直しは間が空くので、差し替えの前の内容を見て押した答えが届くことがある。受け取ると、見ていない内容への答えになる
             return self._json(409, {'error': '見ていた間に、担当がこのチケットの内容を差し替えました。新しい内容を見て、もう一度選んでください'})
         entry = {'question_id': data['question_id'], 'choices': data.get('choices', []), 'note': data.get('note', ''),
                  'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'processed_at': None}
+        if data.get('press'):
+            entry['press'], entry['pressed_at'] = str(data['press'])[:64], str(data.get('pressed_at') or '')[:19]
         if entry['note'].strip():
             # コメントの時の本文の指紋。窓口が本文を作り直さずに返事の欄だけで一覧へ戻すのを、窓口のスクリプトが止めるのに使う
             try:
@@ -995,6 +1018,14 @@ class Handler(SimpleHTTPRequestHandler):
                 log_line(f'コメントの時の本文の指紋が取れなかった: {e!r}')
         with file_lock(ANSWERS):  # coord.py answers done と重ならないように
             answers = read_json(ANSWERS, [])
+            if coord_press.taken(answers, entry.get('press')):  # 書いた後に返事だけが切れて、画面が送り直した
+                return self._json(200, {'ok': True, 'dup': True})
+            st = read_json(STATE, {}) if data.get('press_seen') else {}
+            why = coord_press.answer_refusal(data, st, answers)
+            if why:
+                said = ' / '.join([*map(str, entry['choices']), entry['note'].strip()]).strip(' /')
+                log_line(f"答えを受け取らなかった ({why}): {entry['question_id']}")
+                return self._json(409, {'why': why, 'error': coord_press.refuse(why, entry['question_id'], entry.get('press'), said, st)})
             answers.append(entry)
             write_json_atomic(ANSWERS, answers)
             idx = len(answers) - 1
@@ -1024,24 +1055,35 @@ class Handler(SimpleHTTPRequestHandler):
         return self._json(200, {'ok': True})
 
 _READ_CACHE = {}
+_READ_LOCKS = {}  # ファイルの道 → 読み直しのロック
+_READ_LOCKS_GUARD = threading.Lock()
 
 
 def read_json_unchanged(path, default):
     """/api/state だけが使う読み方: ファイルの更新時刻と大きさが前と同じなら、前に読んだ物をそのまま返す。
     記録のファイルは数 MB あり、画面・スマホ・監視の要求ごとに読み直すと負荷の高い時にサーバーが詰まる。
     返した物は書き換えない所 (/api/state の組み立ては state と answers を書き換えない。test_server_read_cache) だけで使う。
-    書き手は一時ファイルを入れ替えて書くので、書けば更新時刻が変わる"""
-    try:
+    書き手は一時ファイルを入れ替えて書くので、書けば更新時刻が変わる。
+    書き直しの直後に要求が重なっても、読み直しは 1 回だけにする (それぞれが読むと、画面の数だけ遅くなる)。待った側もファイルの更新時刻を見直すので、
+    答えが書かれた後に来た要求に、書かれる前の物は返さない"""
+    def key_now():
         st = os.stat(path)
+        return st.st_ino, st.st_mtime_ns, st.st_size
+    try:
+        hit, key = _READ_CACHE.get(path), key_now()
+        if hit and hit[0] == key:
+            return hit[1]
+        with _READ_LOCKS_GUARD:
+            lock = _READ_LOCKS.setdefault(path, threading.Lock())
+        with lock:
+            hit, key = _READ_CACHE.get(path), key_now()
+            if hit and hit[0] == key:
+                return hit[1]
+            value = read_json(path, default)
+            _READ_CACHE[path] = (key, value)
+            return value
     except OSError:
         return default
-    key = (st.st_ino, st.st_mtime_ns, st.st_size)
-    hit = _READ_CACHE.get(path)
-    if hit and hit[0] == key:
-        return hit[1]
-    value = read_json(path, default)
-    _READ_CACHE[path] = (key, value)
-    return value
 
 
 def pinned_checks():
@@ -1161,9 +1203,53 @@ def log_line(text):
     print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} server.py (pid {os.getpid()}): {text}", flush=True)
 
 
-def stop_on_signal(sig, frame):
-    log_line(f'シグナル {signal.Signals(sig).name} を受けて止まる (親 pid {os.getppid()})')
-    sys.exit(0)
+# 止める・入れ替わる: どちらも新しい要求を受け取るのをやめ、受け取った分 (答えの書き込みの途中など) を終えてから動く。
+# 入れ替わる (swap) は、同じプロセスのまま新しいコードで始め直す。待ち受けは開いたままなので、間に来た要求は断られずに待つ。
+# 新しい方と古い方が並んで動く時が無いので、state.json を同時に書くこともない
+SWAP_FD = 'COORD_SERVER_FD'
+SWAP_ENV = os.path.join(HERE, 'server-swap.json')  # restart.sh が書く、始め直すときの環境変数と python の場所
+SWAP_READY = os.path.join(HERE, 'server.swap')     # 入れ替われるサーバーの pid と、用意ができた時刻
+DRAIN_S = 4        # 受け取った要求を終えるのを待つ上限 (restart.sh の stop_pid は 5 秒で強制終了する)
+NOTIFY_WAIT_S = 15  # 入れ替わる前に、窓口・担当への通知を終えるのを待つ上限 (この間も画面には答える)
+LEAVING = {'how': None}
+
+
+def busy_threads(name):
+    """名前に name を含む、動いているスレッド (要求の処理は process_request_thread、通知は notify_…)"""
+    return [t for t in threading.enumerate() if t is not threading.current_thread() and name in t.name]
+
+
+def wait_threads(name, limit):
+    end = time.time() + limit
+    while busy_threads(name) and time.time() < end:
+        time.sleep(0.02)
+    return not busy_threads(name)
+
+
+def leave_on_signal(sig, frame):
+    """SIGTERM・SIGINT は止まる、SIGUSR2 は入れ替わる (SIGHUP は nohup の起動で無視させている)。受け取りをやめるのは別のスレッドで頼む (serve_forever は主のスレッドで動いている)"""
+    how = 'swap' if sig == signal.SIGUSR2 else 'stop'
+    log_line(f"シグナル {signal.Signals(sig).name} を受けて{'入れ替わる' if how == 'swap' else '止まる'} (親 pid {os.getppid()})")
+    if LEAVING['how'] == 'stop':
+        return
+    LEAVING['how'] = how
+
+    def close():
+        if how == 'swap':
+            wait_threads('notify_', NOTIFY_WAIT_S)
+        server.shutdown()
+    threading.Thread(target=close, daemon=True).start()
+
+
+def swap(listening):
+    """同じ pid のまま、新しいコードで始め直す。待ち受けのソケットを開いたまま渡す"""
+    want = read_json(SWAP_ENV, {})
+    os.set_inheritable(listening.fileno(), True)
+    env = {**os.environ, **{k: str(v) for k, v in (want.get('env') or {}).items()}, SWAP_FD: str(listening.fileno())}
+    py = want.get('py') or sys.executable
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execve(py, [py, 'server.py', *sys.argv[1:]], env)
 
 
 SYNC_STALE_S = 5 * 60
@@ -1250,7 +1336,11 @@ def sync_watch_loop():
         machine.release_free_memory()
 
 
-if __name__ == '__main__':
+if __name__ == '__main__' and sys.argv[1:] == ['--check']:
+    # 入れ替わる前の確認: 新しいコードを読み込み、一覧を 1 回組み立てる (待ち受けない・書かない)。落ちれば古い方を動かしたままにする
+    state_view(read_json(STATE, {}), read_json(ANSWERS, []), read_json(coord_requests.REQUESTS, {}), read_json(coord_requests.QUIET_FILE, {}))
+    print('SERVER_CHECK_OK')
+elif __name__ == '__main__':
     os.environ['COORD_AUTO_SEND'] = '1'  # この処理から呼ぶ coord.py send は自動の送り (窓口の返事に数えない)
     threading.Thread(target=sync_watch_loop, daemon=True).start()
     threading.Thread(target=runtime.start_images, daemon=True).start()
@@ -1258,17 +1348,23 @@ if __name__ == '__main__':
     # SIGUSR1 で全部のスレッドのスタックを server.log に出す (落ちない)。受ける処理が無いと、固まりを調査しようとして送った
     # SIGUSR1 で終わりの値 30 で落ちる
     faulthandler.register(signal.SIGUSR1, file=sys.stderr, all_threads=True)
-    for sig in (signal.SIGTERM, signal.SIGINT):  # SIGHUP は nohup で無視したまま
-        signal.signal(sig, stop_on_signal)
     atexit.register(log_line, '終わった')
     port = int(sys.argv[1]) if len(sys.argv) > 1 else load_config()['port']
     with open(os.path.join(HERE, 'server.pid'), 'w') as f: f.write(str(os.getpid()))
-    server = QuietDisconnectServer(('127.0.0.1', port), Handler)
+    fd = os.environ.pop(SWAP_FD, None)
+    server = QuietDisconnectServer(('127.0.0.1', port), Handler, fd=int(fd) if fd else None)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR2):
+        signal.signal(sig, leave_on_signal)
     # 待ち受けたポートの番号 (0 を渡したときは OS が選んだ番号) を、ログの行と dashboard/server.port (番号だけの 1 行) に書く
     port = server.server_address[1]
     with open(os.path.join(HERE, 'server.port.tmp'), 'w') as f: f.write(f'{port}\n')
     os.replace(os.path.join(HERE, 'server.port.tmp'), os.path.join(HERE, 'server.port'))
-    log_line(f'起動した (port {port})')
+    log_line(f"{'入れ替わった' if fd else '起動した'} (port {port})")
+    write_json_atomic(SWAP_READY, {'pid': os.getpid(), 'at': time.time()})
     # restart.sh を通らない起動 (落ちたのを常駐の仕組みが再起動した) なら窓口へ通知する
     threading.Thread(target=coord_common.note_boot, args=('server',), daemon=True).start()
-    server.serve_forever()
+    server.serve_forever(poll_interval=0.1)
+    if not wait_threads('process_request', DRAIN_S):
+        log_line(f'{DRAIN_S} 秒で終わらない要求を残して進む')
+    if LEAVING['how'] == 'swap':
+        swap(server.socket)

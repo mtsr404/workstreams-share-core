@@ -1,0 +1,93 @@
+# 本人が画面で押した物 (答え・差し戻し・高中低) の番号と、押した時に見えていた内容。
+# 画面は、送れなかった物を番号ごとブラウザに残して送り直す。送り直しは遅れて届くので、ここで次を見る:
+#   - 同じ番号がもう届いていれば、2 回目は受け取らない (書いた後に返事だけが切れた時・同時に 2 回届いた時)
+#   - 押した時に見えていた内容 (seen) と今のチケットが違えば、答えとして受け取らない (古い内容への答えが、新しいコミットへの承認にならないように)
+#   - チケットが閉じている・別の答えがもう届いているなら、上書きしない
+# 受け取らなかった物は dashboard/press-refused.jsonl に残し、画面がそのチケットに理由を出す (中継を通るスマホには、断った返事が届かないため)
+import hashlib
+import json
+import os
+import time
+
+import coord_common
+from coord_common import DASH, TODO_WAITING
+
+REFUSED = os.path.join(DASH, 'press-refused.jsonl')
+REFUSED_SHOW_S = 24 * 3600
+WHY = {'changed': '押した後に内容が変わりました。見直してください',
+       'answered': '別の答えがもう届いているので、この答えは受け取っていません',
+       'closed': 'このチケットは一覧から外れているため、受け取っていません'}
+SEEN_FIELDS = ('how', 'steps', 'pr', 'approval', 'reply', 'acts')  # 本文の指紋 (coord_item_checks.BODY_FIELDS) に入らない、答えの意味を変える欄
+
+
+def seen(item):
+    """チケットの、本人に見えている内容の指紋と PR のコミット。一覧に付けて画面へ渡し、押した物と一緒に戻ってくる"""
+    body = [coord_common.item_body_hash(item), {k: item.get(k) for k in SEEN_FIELDS}]
+    return {'stamp': hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20],
+            'heads': dict((item.get('pr_head') or {}).get('heads') or {})}
+
+
+def same_content(then, item):
+    """押した時に見えていた内容 (seen) が、今のチケットと同じか。コミットは両方に記録がある PR だけを比べる
+    (出した直後は、まだ記録が無い。後から入る記録は、出した時の先頭)"""
+    now = seen(item)
+    heads = then.get('heads') or {}
+    return then.get('stamp') == now['stamp'] and not any(heads.get(n) and heads[n] != sha for n, sha in now['heads'].items())
+
+
+def item_of(state, item_id, places=('todo',)):
+    return next((t for k in places for t in state.get(k) or [] if isinstance(t, dict) and t.get('id') == item_id and t.get('status', 'open') == 'open'), None)
+
+
+def taken(rows, press):
+    """番号 press の物がもう届いているか"""
+    return bool(press) and any(r.get('press') == press for r in rows)
+
+
+def answer_refusal(data, state, answers):
+    """答えを受け取らない理由 (WHY のキー)。受け取るなら None。内容の指紋の無い答え (前の画面・保留の画面から) は見ない"""
+    then = data.get('press_seen')
+    if not isinstance(then, dict):
+        return None
+    item = item_of(state, data.get('question_id'))
+    if not item:
+        return 'closed'
+    last = max((str(a.get('at') or '') for a in answers if a.get('question_id') == item['id']), default='')
+    if last > str(data.get('last_at') or ''):  # last_at は、押した時の画面が知っていた最後の答えの時刻
+        return 'answered'
+    return None if same_content(then, item) else 'changed'
+
+
+def flag_refusal(data, state):
+    """チケットの返事の差し戻しを受け取らない理由。一言は、下げた後にも届くので見ない"""
+    then = data.get('press_seen')
+    if not isinstance(then, dict) or str(data.get('note') or '').strip():
+        return None
+    item = item_of(state, data.get('item_id'))
+    if item:
+        return None if same_content(then, item) else 'changed'
+    return None if item_of(state, data.get('item_id'), (TODO_WAITING,)) else 'closed'
+
+
+def refuse(why, item_id, press, said, state, path=None, now=None):
+    """受け取らなかった物を残す。同じ番号は 1 回だけ。返す: 画面に出す文"""
+    path = path or REFUSED
+    with coord_common.file_lock(path):
+        if not taken(coord_common.read_jsonl(path), press) or not press:
+            item = next((t for k in ('todo', TODO_WAITING, 'questions') for t in state.get(k) or [] if isinstance(t, dict) and t.get('id') == item_id), {})
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'at': now or time.strftime('%Y-%m-%d %H:%M:%S'), 'press': press, 'item': item_id, 'title': item.get('title') or item_id,
+                                    'why': why, 'said': str(said or '')[:200]}, ensure_ascii=False) + '\n')
+    return WHY[why]
+
+
+def refused(answers, now_s=None, path=None):
+    """画面に出す、受け取らなかった物 {チケットの id: 行}。後から答えが届いたチケットの分は出さない"""
+    since = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime((now_s or time.time()) - REFUSED_SHOW_S))
+    out = {r['item']: {**r, 'text': WHY.get(r.get('why'), '')} for r in coord_common.read_jsonl(path or REFUSED, tail_bytes=200_000)
+           if r.get('item') and str(r.get('at') or '') >= since}
+    for a in answers if out else ():
+        r = out.get(a.get('question_id'))
+        if r and r['why'] == 'changed' and str(a.get('at') or '') > r['at']:
+            del out[a['question_id']]
+    return out

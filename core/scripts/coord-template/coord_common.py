@@ -1517,7 +1517,7 @@ def closed_item_comment_note():
 
 
 def reject_guide(note):
-    """差し戻しのボタン (「差し戻し: <理由>」で始まるコメント) の理由に、持ち主が決めた読み方 (値 reject_guides {理由: 文}) があればその文"""
+    """一覧のカードの差し戻し (「差し戻し: <理由>」で始まるコメント) の理由に、持ち主が決めた読み方 (値 reject_guides {理由: 文}) があればその文"""
     head = str(note or '').split('\n', 1)[0].strip()
     if not head.startswith('差し戻し: '):
         return ''

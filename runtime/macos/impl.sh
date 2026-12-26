@@ -31,5 +31,6 @@ service_launch() { # <name> <cwd> <log> <script> [args...]。再開させた pid
   done
   echo "$pid"
 }
+service_update() { write_plist "$@"; }  # 動いている物には触らず、次に立ち上がる時の設定だけを書く
 service_unlaunch() { local label; label="$(label_of "$1")"; launchctl bootout "$GUI/$label" 2>/dev/null; launchctl remove "$label" 2>/dev/null; true; }
 service_forget() { service_unlaunch "$1"; rm -f "$(plist_of "$1")"; }

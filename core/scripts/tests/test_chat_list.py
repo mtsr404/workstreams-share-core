@@ -47,7 +47,7 @@ console.log(JSON.stringify(out));"""
         self.assertNotIn('携帯から', out)
 
     def test_flag_buttons_waiting_pair_now_and_reply_pair_when_open(self):
-        # 差し戻しのボタン: 返事を待つ組は開かずに「返事が無い」、返事の付いた組は開いた時だけ 2 つ (閉じている時は出さない)
+        # 返事を押し返すボタンを出す時: 返事を待つ組は開かずに「返事が無い」、返事の付いた組は開いた時だけ 2 つ (閉じている時は出さない)
         waiting = self.draw([self.pair(0, '新しい文', None)])
         self.assertIn('data-cf="no_reply"', waiting)
         folded, opened = self.draw([self.pair()]), self.draw([self.pair()], opened=True)

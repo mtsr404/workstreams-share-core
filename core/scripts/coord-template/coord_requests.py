@@ -961,12 +961,12 @@ def band(data, state, quiet):
     1 件の要求は 1 人に 1 回)。本人がすること: その人に声をかける"""
     live = {str(r.get('id')): r for sec, rows in (state.get('ledger') or {}).items() if sec != 'on_hold' and isinstance(rows, list)
             for r in rows if isinstance(r, dict)}
-    items, per = items_by_id(state), {}
+    items, per, kids = items_by_id(state), {}, ledger_kids(state)
     for r in data['rows']:
         if r['state'] != 'open':
             continue
         extra = [f"ledger:{items[t[5:]]['ledger_row']}" for t in r['tasks'] if t.startswith('item:') and (items.get(t[5:]) or {}).get('ledger_row')]
-        names = {str((live[i].get('mover') or {}).get('name') or '') for i in ledger_subtree({**r, 'tasks': r['tasks'] + extra}, state)
+        names = {str((live[i].get('mover') or {}).get('name') or '') for i in ledger_subtree({**r, 'tasks': r['tasks'] + extra}, state, kids)
                  if i in live and (live[i].get('mover') or {}).get('kind') == 'person'}
         for n in names - {''}:
             per[n] = per.get(n, 0) + 1
@@ -1369,13 +1369,20 @@ def masked(obj, rules=None):
     return obj
 
 
-def ledger_subtree(row, state):
-    """要求のタスクと、その子孫のタスクの id (開いたタスクと閉じたタスク)"""
+def ledger_kids(state):
+    """タスクの上下の表 {上のタスクの id: [その下のタスクの id]} (開いたタスクと閉じたタスク)"""
     rows = {**{str(r.get('id')): r for r in state.get('ledger_done') or [] if isinstance(r, dict)}, **_rows(state)}
     kids = {}
     for i, r in rows.items():
         if r.get('parent'):
             kids.setdefault(str(r['parent']), []).append(i)
+    return kids
+
+
+def ledger_subtree(row, state, kids=None):
+    """要求のタスクと、その子孫のタスクの id (開いたタスクと閉じたタスク)。続けて何件も引くときは、先に作った表 kids (ledger_kids) を渡す
+    (渡さないと 1 件ごとに全部のタスクを読む。一覧の頭の数は開いた要求の数だけ引くので、画面が遅くなる)"""
+    kids = ledger_kids(state) if kids is None else kids
     out, todo = [], [t[7:] for t in row['tasks'] if t.startswith('ledger:')]
     while todo:
         i = todo.pop(0)

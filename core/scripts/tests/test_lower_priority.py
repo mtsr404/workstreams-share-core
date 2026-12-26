@@ -164,7 +164,7 @@ class PageOrder(unittest.TestCase):
         self.assertIn("&& !pendingSend.has(t.id));", page)
         # 優先の段階 (高・中・低) のボタンは答えのボタンに数えない。押した段階は 2 分覚えて重ねる
         self.assertIn(":not(.clear):not(.lower):not(.prio-btn):not(.item-origin):not(.vcar button):not(.rj-toggle):not(.rj-row)`).forEach(btn => btn.onclick", page)
-        self.assertIn("fetch('/api/priority'", page)
+        self.assertIn("path: '/api/priority', kind: 'prio'", page)  # 送れなければ控えて送り直す (coord_press)
         self.assertIn("Date.now() - v.t < 120000", page)
         # 高・中・低は頭の行に入れ、別の行にしない (スマホでは番号の行の空きに置く)。押せる大きさは 24px 四方を下限に保つ
         head = page[page.index('function itemCard('):]
