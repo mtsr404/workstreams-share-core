@@ -906,7 +906,7 @@ def queue_summary(waits, now_s):
 
 def quiet_split(quiet, data, state, now_s=None, pr=None, answers=None):
     """止まっている要求 (stalled の返り値) を、誰を待っているかで分ける。ids は AI の側 (担当・窓口) の番なのに動いていない要求 (一覧の頭のバーの放置)。
-    owner は本人の答え待ち (要求のチケットか、要求のタスクを待つチケットが本人の一覧にある。または誰の番が owner)、event は外の出来事待ち
+    owner は本人の答え待ち (要求のチケットか、要求の開いたタスクに task か ledger_row の欄で結ばれたチケットが本人の一覧にある。または誰の番が owner)、event は外の出来事待ち
     (開いたタスクが全部、外の出来事か社内の人が進めるもの。または、要求か要求のタスクに監視が確認する待つ物 (coord_waits の waiting) がある)。
     開いたタスクの PR を聞くチケットが本人の一覧にあれば owner。開いた PR が全部、順番の表で先の PR か順番を待っていれば queue。
     本人の一覧にあると数えるのは、まだ答えの無い todo のチケットだけ (取り下げた物・本人に見えない待ち (todo_waiting)・下書きは数えない)。
@@ -915,6 +915,7 @@ def quiet_split(quiet, data, state, now_s=None, pr=None, answers=None):
     answers = read_json(ANSWERS, []) if answers is None else answers
     asking = [t for t in state.get('todo') or [] if isinstance(t, dict) and unanswered(t, answers)]
     shown, asked = {t.get('id') for t in asking}, {p for t in asking for p in coord_common.pr_field_refs(t.get('pr'))}
+    names = coord_common.child_names()
     now_s, pr = now_s or time.time(), pr or (lambda p: {})
     waits, after = queue_waits(now_s, answers), order_after()
     out = {'ids': [], 'owner': [], 'event': [], 'queue': [], 'why': {}}
@@ -936,7 +937,7 @@ def quiet_split(quiet, data, state, now_s=None, pr=None, answers=None):
     for rid in sorted({r['id'] for r, _, _ in quiet}):
         r = find(data, rid) or {}
         rows = open_rows_of(r, state) if r else {}
-        items = {t[5:] for t in r.get('tasks') or [] if t.startswith('item:')} | {t.get('id') for t in state.get('todo') or [] if isinstance(t, dict) and t.get('ledger_row') in rows}
+        items = {t[5:] for t in r.get('tasks') or [] if t.startswith('item:')} | {t.get('id') for t in asking if rows.keys() & {coord_common.item_task(t, names), t.get('ledger_row')}}
         kinds = {(x.get('mover') or {}).get('kind') for x in rows.values()}
         by = [held_by(p) for p in (pr_refs(r, state) if r else []) if (pr(p) or {}).get('state') not in ('merged', 'closed')]
         if items & shown or 'owner' in by or (r.get('turn') or {}).get('who') == 'owner':

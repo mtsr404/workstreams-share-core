@@ -330,6 +330,18 @@ class QueueWait(unittest.TestCase):
         with mock.patch.object(self, 'ANSWERS', [{'question_id': 'shelf-ask', 'at': at(1)}]):
             self.assertEqual(self.where([], state={'todo': [ask]}), 'ids')  # 答えが届いた後は、担当の番
 
+    def test_a_ticket_tied_to_the_open_task_is_an_owner_wait_only_while_it_is_shown(self):
+        led = {'a': [{'id': 'L1'}, {'id': 'L2'}]}
+        go = lambda ask, kind='todo': self.where([], state={'ledger': led, kind: [{'id': 'shelf-ask', 'published_at': at(2), **ask}]}, tasks=['ledger:L1'])  # noqa: E731
+        for field in ('task', 'ledger_row'):
+            self.assertEqual((go({field: 'L1'}), go({field: 'L2'})), ('owner', 'ids'), field)
+            for kind in ('todo_waiting', 'todo_drafts', 'questions'):
+                self.assertEqual(go({field: 'L1'}, kind), 'ids', kind)
+            with mock.patch.object(self, 'ANSWERS', [{'question_id': 'shelf-ask', 'at': at(1)}]):
+                self.assertEqual(go({field: 'L1'}), 'ids')  # 答えが届いた後は、担当の番
+        self.assertEqual(go({'task': 'L1', 'child': 'L1'}), 'ids')  # task の欄に担当の名前が入ったチケットは、タスクに結ばれていない
+        self.assertEqual(go({}), 'ids')
+
     def test_one_shown_pr_is_enough_for_the_owner_but_every_pr_must_wait_in_the_queue(self):
         led = {'a': [{'id': 'L1', 'pr': '#123'}, {'id': 'L2', 'pr': '#125'}, {'id': 'L3'}]}
         rows = [{'pr': '124', 'state': 'ask'}, {'pr': '125', 'state': 'ask', 'after': '124'}]
