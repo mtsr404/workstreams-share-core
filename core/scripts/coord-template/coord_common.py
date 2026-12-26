@@ -2025,7 +2025,7 @@ KEPT_ITEM_FIELDS = frozenset((
     'id', 'status', 'source', 'from_child', 'draft_fields', 'child', 'task', 'new_task', 'ledger_row', 'thread', 'models',
     'drafted_at', 'draft_at', 'published_at', 'replaced_at', 'revised_at', 'revised_fields', 'quoted_comment_at', 'edited_by_coord', 'detail_moved',
     'reply', 'reply_at', 'reply_to', 'answers', 'answered_in', 'history', 'pr_head',
-    'waiting_since', 'waiting_reason', 'wait_reason', 'held', 'closed_note', 'reissue_of', 'reask_of', 'closes', 'keeps', 'keep_reason', 'keep_off_area'))
+    'waiting_since', 'waiting_reason', 'wait_reason', 'flag_wait', 'held', 'closed_note', 'reissue_of', 'reask_of', 'closes', 'keeps', 'keep_reason', 'keep_off_area'))
 
 
 # 窓口が決めたら残す欄 (何の承認か・優先の種類・期限・重要さ)。担当の下書きから来た値 (draft_fields にある) なら、新しい下書きに合わせる

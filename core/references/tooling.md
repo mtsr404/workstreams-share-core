@@ -187,7 +187,7 @@
 - 窓口のフォルダが登録簿に載った窓口かは `coord_common.registered_coord` で見分ける (コピー・試験のフォルダは登録簿に載らない)。PC 全体で共有する記録 (フォルダはレイヤーの値 pc_state_dir) を書くレイヤーは、これで登録簿に載った窓口だけが書く形にし、コピー・試験のフォルダは自分の `dashboard/` に書く
 - `coord-resources status`: 全部のコンテナのまとまり (何を 1 つのまとまりと数えるかは PC の手順) を、持ち主・段階・止めない理由つきで出す
 - `coord-resources reclaim --need <GiB> [--apply]`: 止めてよいものを空きの大きい順に選ぶ。既定は dry-run。届かなければ何も止めない
-- sync_live.py が使用量を 60 秒ごとに `live.json` に書き、目安 (値 `container_warn_ratio`) 以上で赤いバーを出す。PC の空きが目安 (値 `disk_low_gib`・`disk_critical_gib`) を下回ると `DISK-LOW`、コンテナの仕組みが 10 分応答しないと `<container_alert>-DOWN` (PC のアダプターの言葉 container_alert。既定 CONTAINER-DOWN)
+- sync_live.py が使用量を 60 秒ごとに `live.json` に書き、目安 (値 `container_warn_ratio`) 以上で赤いバーを出す。PC の空きが値 `disk_clean_gib` を下回ると、値 `disk_clean_command` の片付けを聞かずに流し (3 時間に 1 回まで)、前後の空きだけを `DISK-CLEANED` で送る (流れなければ `DISK-CLEAN-FAILED`)。片付けた後も空きが目安 (値 `disk_low_gib`・`disk_critical_gib`) を下回っていると `DISK-LOW` (片付けの値が無い PC では、下回った時にすぐ)、コンテナの仕組みが 10 分応答しないと `<container_alert>-DOWN` (PC のアダプターの言葉 container_alert。既定 CONTAINER-DOWN)
 
 ## 統計のページ (dashboard/stats.html)
 
@@ -229,6 +229,7 @@ coord.py などは窓口ごとのコピー。`scripts/update-coord.sh <coord の
 - 場所は「窓口とのやりとり」のタブの組 (返事の付いた組は開いた時に「答えになっていない」「違うものが入っている」、返事を待つ組は開かずに「返事が無い」) と、一覧のチケットの返事の欄 (前の 2 つ)。PC とスマホのアプリで同じ
 - 押すと `dashboard/chat-flags.jsonl` に残り、窓口に `CHAT-FLAG <id> <種類>` で届く。本人の文とその時の返事の全文は、画面からでなく記録から引く。押した後の一言は `CHAT-FLAG-NOTE` で届く
 - 窓口はチャットで答え直す (1 行目に本人の文を引く。引くと同じ組の返事に入る)。チケットなら返事の欄を直す。答え直したら `coord.py chat-flag done <id>` (組の返事が押した後なら、その時刻が画面の「答え直した」のラベルの飛ぶ先になる)。開いている件は `coord.py chat-flag list`
+- 一覧のチケットで押すと、そのチケットを本人の一覧から下げ、本人に見えない待ちへ移す (待ちの理由に差し戻しの id と一言が残る。本人の画面には、同じ場所に「答え直すまで下げました」の細いカードと一言の欄が少しの間だけ出る)。`todo edit <id> --field reply` で答えを書き直し、`chat-flag done <id>` を流すと、一覧の元の場所へ戻る (同じ担当の開いた質問があっても戻る)。返事が差し戻された時と同じ文・作業中の通知なら、閉じずに止まる。担当が下書きの `reply` を書き直して `coord-checkpoint ask` で出し直したときは、スクリプトが done まで流す。本人が選択肢で答えたチケットと閉じたチケットは動かさない
 - done が無いまま 15 分たつと、監視が `CHAT-FLAG-AGAIN` で通知し直す (4 回まで)。返事を待つ本人の文が 10 分続くと、押される前に `CHAT-WAIT` で通知する (同じ組は 1 回)
 - 押した数は統計のページの「ボタンで差し戻した窓口の返事」に種類ごと・日ごとに出る。同じ種類が 1 日 3 回を超えた日は、夜の整理の結果 (朝の報告) に出る
 

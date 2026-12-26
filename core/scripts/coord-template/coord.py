@@ -965,6 +965,7 @@ def child_retro(a):
 def chat_flag_cmd(a):
     """本人が返事の差し戻しのボタンで押した件 (coord_chat_flags)。list で開いている件 (--all で全部)、done <id> で答え直したと閉じる"""
     import coord_chat_flags
+    import coord_todo_cmd
     if a.sub == 'done':
         if not a.id:
             die('閉じる差し戻しの id が要る (coord.py chat-flag list で見る)')
@@ -975,10 +976,28 @@ def chat_flag_cmd(a):
                 import coord_chat
                 p = next((x for x in coord_chat.view()['pairs'] if x.get('at') == f0.get('pair_at')), {})
                 answer_at = p.get('reply_at') if str(p.get('reply_at') or '') > str(f0.get('at')) else None
+        item, back, others = None, False, []
+        rows = coord_chat_flags.merged(coord_chat_flags.read_rows())
+        if a.id in rows and not rows[a.id]['done'] and coord_chat_flags.flagged_item(read_json(STATE, {}), a.id):
+            # 差し戻しで一覧から下げたチケット。返事が書き直してあれば元の場所へ戻す。戻してから閉じる (先に閉じると、戻せなかった時にチケットが待ちに残る)
+            with StateEdit() as s:
+                item = coord_chat_flags.flagged_item(s, a.id)
+                stay = coord_chat_flags.not_answered_again(item) if item else ''
+                if stay:
+                    die(f"{a.id} を閉じず、{item['id']} も一覧へ戻さなかった: {stay}。todo edit {item['id']} --field reply で答えを書き直してから流す "
+                        f"(要らなくなったチケットなら todo close {item['id']})")
+                others = [x for x in item['flag_wait']['ids'] if x != a.id and x in rows and not rows[x]['done']] if item else []
+                if item and not others:
+                    back = coord_chat_flags.restore_item(s, item, time.strftime('%Y-%m-%d %H:%M:%S'), read_json(ANSWERS, []))
+                    if back:
+                        s['todo'] = coord_todo_cmd.sort_todo(s['todo'])
         try:
             f = coord_chat_flags.close(a.id, answer_at=answer_at, note=a.note or '')
         except (KeyError, ValueError) as e:
             die(str(e))
+        if item:
+            print(f"{item['id']} を待ちから一覧へ戻した" if back else f"{item['id']} は待ちのまま: 開いている差し戻しがまだある ({' '.join(others)})" if others
+                  else f"{item['id']} は一覧へ戻していない: {item['waiting_reason']}")
         print(f"{a.id} ({coord_chat_flags.KINDS.get(f['kind'], f['kind'])}) を閉じた。本人の画面のラベルは「答え直した {str(f['done']['answer_at'])[slice(11, 16)]}」に変わる")
         return
     flags = coord_chat_flags.merged(coord_chat_flags.read_rows()).values()

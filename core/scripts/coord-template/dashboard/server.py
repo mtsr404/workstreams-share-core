@@ -928,8 +928,20 @@ class Handler(SimpleHTTPRequestHandler):
             flag, how = coord_chat_flags.add(kind, where, note=note, origin=origin, **args)
         except ValueError as e:
             return self._json(400, {'error': str(e)})
+        lowered = False
+        if where == 'item':
+            try:  # 答え直すまで本人の一覧から下げる。下げられなくても、差し戻しは窓口へ届ける
+                with file_lock(STATE):
+                    st = read_json(STATE, {})
+                    lowered = coord_chat_flags.lower_item(st, flag, read_json(ANSWERS, []))
+                    if lowered:
+                        write_json_atomic(STATE, st)
+                        log_line(f"一覧から下げた (差し戻し {flag['id']}): {flag['item_id']}")
+            except Exception as e:  # noqa: BLE001
+                lowered = False
+                log_line(f"差し戻したチケットを一覧から下げられなかった ({flag['id']}): {e!r}")
         if how == 'new':
-            msg = coord_chat_flags.notice(flag)
+            msg = coord_chat_flags.notice({**flag, 'lowered': lowered})
         elif how == 'note':
             msg = coord_chat_flags.note_notice(flag, note.strip())
         else:
@@ -937,7 +949,7 @@ class Handler(SimpleHTTPRequestHandler):
         if msg:
             threading.Thread(target=notify_coordinator, daemon=True, args=msg).start()
             log_line(f"差し戻し {flag['id']} ({how}・{origin}) を窓口へ通知した")
-        return self._json(200, {'ok': True, 'id': flag['id'], 'how': how})
+        return self._json(200, {'ok': True, 'id': flag['id'], 'how': how, 'lowered': lowered})
 
     def _zoom(self, data):
         """画像を実行環境のウィンドウいっぱいに出す (インターフェース runtime.show_images)。出せなければ、ページが自分の中で広げる"""

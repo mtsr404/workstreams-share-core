@@ -158,6 +158,23 @@ class WaitingFlow(unittest.TestCase):
         t = put(why='合計は表の下')
         self.assertEqual((t['draft_fields'], t['edited_by_coord']), (['how'], ['why']))
 
+    def test_a_flagged_item_waits_for_the_flag_to_be_closed(self):
+        """本人が返事を差し戻して下げたチケットは、返事を書き直しただけでは戻さない (chat-flag done で戻す)。
+        作業中の通知を書いても、どの差し戻しを待っているかは残す。同じ担当の開いた質問があっても、返事の書き直しは止めない"""
+        with coord.StateEdit() as s:
+            t = s['todo'].pop()
+            t.update(reply='右に足す', waiting_since='2015-03-02 05:13:47', waiting_reason='差し戻し cf-1', flag_wait={'ids': ['cf-1'], 'reply': '右に足す', 'at': '2015-03-02 05:13:47', 'place': 1})
+            s['todo_waiting'] = [t]
+        with mock.patch.object(cc, 'open_question_errors', return_value=['同じ担当の質問がある']):
+            self.edit('reply', '担当に合計の出し方を確認させています')
+            self.assertEqual(self.read()['todo_waiting'][0]['waiting_reason'], '差し戻し cf-1')
+            msg = self.edit('reply', '合計は表のいちばん下に出ます')
+        self.assertIn('chat-flag done cf-1', msg)
+        s = self.read()
+        self.assertEqual((s['todo'], s['todo_waiting'][0]['reply']), ([], '合計は表のいちばん下に出ます'))
+        self.edit('reply', '合計を出させています', show=True)
+        self.assertTrue(self.read()['todo_waiting'][0]['flag_wait']['show'])
+
     def test_progress_reply_hides_the_item_until_the_result(self):
         msg = self.edit('reply', '担当に合計の出し方を確認させています。結果が届いたら返します')
         s = self.read()

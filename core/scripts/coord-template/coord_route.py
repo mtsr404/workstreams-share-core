@@ -374,6 +374,10 @@ def replace_item(target, item, row, run, reply, answered=lambda: None):
         told = reply(f'{iid} は同じ内容で一覧に出ている (窓口が差し替え済み)。出し直さなくてよい')
         return {'acted': 'same', 'id': iid, 'replied': told}
     back = str(item.get('reply') or '').strip()
+    flags = list((old.get('flag_wait') or {}).get('ids') or []) if waiting else []  # 本人が返事を差し戻して下げたチケット。返事を書き直した時だけ戻す
+    if flags and (not back or back == str(old['flag_wait'].get('reply') or '').strip()):
+        told = reply(f'{iid} は差し替えず、一覧にも戻していない: {old.get("waiting_reason")}。\n下書き {row["draft"]} の item の "reply" に、差し戻された物と違う答えを書いて、coord-checkpoint ask で出し直す')
+        return {'acted': 'back', 'id': iid, 'act_note': '差し戻された返事が書き直されていない', 'replied': told}
     if waiting:  # 欄を書き換える前に見る (途中で止めると、本文だけ新しく返事の無いチケットが待ちに残る)
         errors = coord_common.unanswered_question_errors({**old, 'title': item.get('title') or old.get('title')}, back, read_json(coord_common.ANSWERS, []), old)
         if errors:
@@ -399,7 +403,12 @@ def replace_item(target, item, row, run, reply, answered=lambda: None):
         back = back or f"{coord_common.REMADE}{str(item.get('title') or old.get('title') or '')[:80]}"
         args = ['todo', 'edit', iid, '--field', 'reply', '--value', back] + (['--keep-reason', str(item['keep_reason'])] if item.get('keep_reason') else [])
         code, out = run(args)
-        if code != 0 or '戻した' not in out:
+        for x in flags if code == 0 else ():
+            code, more = run(['chat-flag', 'done', x])
+            out += more
+            if code != 0:
+                break
+        if code != 0 or '一覧へ戻した' not in out:
             told = reply(f'{iid} の内容は差し替えたが、待ちから一覧へ戻せなかった:\n{out[-1500:]}\n直して出し直す (別の話なら下書きに keeps と keep_reason を書く)')
             return {'acted': 'back', 'id': iid, 'act_note': out[-300:], 'replied': told}
     extra = {}

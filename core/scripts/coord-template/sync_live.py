@@ -1,6 +1,6 @@
 # 担当の会話の今の状態を 60 秒ごとに dashboard/live.json に書く (読み取りだけ)。窓口の更新が遅れても、ここは実物に追従する
 # 本人が担当のセッションに直接書いた新しいメッセージを見つけたら、窓口へ "DIRECT <担当>" を送る (窓口が監視しなくても届く)
-import json, os, re, shutil, subprocess, sys, time
+import json, os, re, shutil, subprocess, sys, threading, time
 import agent
 if __name__ == '__main__':  # sync_notices・sync_watches が import sync_live で、動いているこのモジュールを読むように
     sys.modules.setdefault('sync_live', sys.modules['__main__'])
@@ -31,6 +31,9 @@ HOST_NOTIFIED = None  # PC 全体の通知の記録 (None なら使う時に lay
 GIB = 1024 ** 3
 DISK_LOW_GIB = 30  # 既定。満杯になると書き込みが止まり、全部の worktree が止まる (どう止まるかは PC の言葉 disk_full)。値 disk_low_gib で替える
 DISK_CRITICAL_GIB = 10  # 既定。値 disk_critical_gib で替える
+DISK_CLEAN_EVERY_S = 3 * 3600  # 片付けを流す間隔の下限。使っている途中の物は残るので、すぐ流し直しても空きは増えない
+DISK_CLEAN_TIMEOUT_S = 30 * 60
+DISK_CLEAN_IN_TEST = False  # テストが試しのコマンドで流すときだけ True にする
 DISK_LOW_RENOTIFY_S = 3 * 3600
 DISK_CRITICAL_RENOTIFY_S = 1800
 CONTAINER_CHECK_TIMEOUT_S = 20
@@ -461,8 +464,51 @@ def disk_critical_bytes():
     return layers.value('disk_critical_gib', DISK_CRITICAL_GIB) * GIB
 
 
+def disk_clean_command():
+    """空きが減ったときに、聞かずに流してよい片付けのコマンド (レイヤーの値 disk_clean_command。引数の並び。~ はホーム)。無ければ None。
+    何を消してよいかはそのコマンドが決める。ここは流す時期と、流した後の空きだけを見る"""
+    cmd = layers.value('disk_clean_command')
+    if 'unittest' in sys.modules and not DISK_CLEAN_IN_TEST:  # テストが、この PC の本物の片付けを流さないように
+        return None
+    return [os.path.expanduser(str(x)) for x in cmd] if isinstance(cmd, list) and cmd else None
+
+
+def disk_clean_due(free_bytes, notified, now_s):
+    """片付けを流す時か: 空きが値 disk_clean_gib を切り、前に流し始めてから DISK_CLEAN_EVERY_S たった"""
+    line = layers.value('disk_clean_gib')
+    return bool(disk_clean_command() and line and free_bytes < line * GIB and now_s - notified.get('disk_clean_at', 0) >= DISK_CLEAN_EVERY_S)
+
+
+def disk_cleaning(notified, now_s):
+    """片付けが流れている途中か。監視が途中で起動し直すと終わりが残らないので、DISK_CLEAN_TIMEOUT_S を過ぎたら終わった物とする"""
+    started = notified.get('disk_clean_at', 0)
+    return bool(started) and notified.get('disk_clean_end', 0) < started and now_s - started < DISK_CLEAN_TIMEOUT_S + 60
+
+
+def run_disk_clean(before, path=None, run=subprocess.run, free=lambda: shutil.disk_usage('/').free):
+    """片付けを流し、終わった時刻を残して、前後の空きだけを窓口へ送る。監視を待たせないよう、別のスレッドで呼ぶ"""
+    path = path or host_notified_path()
+    env = {**os.environ, 'PATH': os.environ.get('PATH', '') + ':/usr/bin:/bin:/usr/sbin:/sbin'}
+    try:
+        r = run(['nice', '-n', '10', *disk_clean_command()], capture_output=True, text=True, errors='replace', timeout=DISK_CLEAN_TIMEOUT_S, env=env)
+        failed = '' if r.returncode == 0 else f'終了コード {r.returncode}: {(r.stderr or r.stdout or "").strip()[-300:]}'
+    except (OSError, subprocess.SubprocessError) as e:
+        failed = repr(e)[:300]
+    after = free()
+    with file_lock(path):
+        notified = read_json(path, {})
+        notified['disk_clean_end'] = time.time()
+        write_json_atomic(path, notified)
+    amount = f'{before / GIB:.1f} GB → {after / GIB:.1f} GB'
+    if failed:
+        notify_coordinator('DISK-CLEAN-FAILED', f'空きの片付けが最後まで流れなかった (空き {amount})。{failed}')
+    else:
+        notify_coordinator(f'DISK-CLEANED 空き {after / GIB:.1f} GB', f'空きが {layers.value("disk_clean_gib")} GB を切ったので、作り直せる物を片付けた。空き {amount}。することは無い')
+
+
 def host_alerts(free_bytes, container, notified, now_s, load15=None):
     """PC の空きとコンテナの仕組みの通知を (記録のキー, 件名, 本文) で返す。消す操作はしない。notified の継続の記録だけ更新する。
+    片付けのコマンド (disk_clean_command) がある PC では、片付けが終わっても空きが目安を切っているときだけ通知する。
     満杯になったときの文には、レイヤーの注 host_alerts_disk_full (例 その PC で前に止まった時間) を添える"""
     alerts = []
     disk_cmd = machine.container_cmd('disk')
@@ -472,10 +518,12 @@ def host_alerts(free_bytes, container, notified, now_s, load15=None):
     if free_bytes >= disk_low_bytes():
         notified.pop('disk_low', None)
         notified.pop('disk_critical', None)
+    elif disk_clean_command() and (disk_cleaning(notified, now_s) or disk_clean_due(free_bytes, notified, now_s)):
+        pass  # 片付けの途中か、この後に流す。終わった後の空きで決める
     elif now_s - notified.get('disk_critical' if critical else 'disk_low', 0) >= (DISK_CRITICAL_RENOTIFY_S if critical else DISK_LOW_RENOTIFY_S):
         alerts.append(('disk_critical' if critical else 'disk_low', f'DISK-LOW 空き {free}',
                        f"PC の空きが {free} です{'。もうすぐ満杯です' if critical else ''}。満杯になると {machine.word('disk_full')}{layers.note('host_alerts_disk_full')}。"
-                       f"{disk_hint}大きい場所を測り、消す案を一覧で本人に聞いてください。本人の答えなしに消さないでください。"))
+                       f"{'作り直せる物の片付けは済んでいて、それでも足りません。' if disk_clean_command() else ''}{disk_hint}大きい場所を測り、消す案を一覧で本人に聞いてください。本人の答えなしに消さないでください。"))
     name = container_alert()
     if container == 'ok':
         notified[f'{name}_seen'] = True
@@ -510,10 +558,16 @@ def notify_host():
             load15 = os.getloadavg()[2]
         except OSError:
             load15 = None
-        for key, subject, body in host_alerts(shutil.disk_usage('/').free, container, notified, now_s, load15):
+        free = shutil.disk_usage('/').free
+        clean = disk_clean_due(free, notified, now_s)
+        for key, subject, body in host_alerts(free, container, notified, now_s, load15):
             if notify_coordinator(subject, body):
                 notified[key] = now_s
+        if clean:  # 始めた時刻を先に残す (窓口が 2 つあっても 1 つだけが流す)
+            notified['disk_clean_at'] = now_s
         write_json_atomic(path, notified)
+    if clean:
+        threading.Thread(target=run_disk_clean, args=(free,), daemon=True).start()
 
 
 def server_pid_alive():

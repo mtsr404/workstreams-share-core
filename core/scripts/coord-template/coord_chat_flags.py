@@ -7,13 +7,16 @@
 #   答え直した:   {"done": <id>, "at", "answer_at", "by", "note"}
 # 画面 (dashboard/index.html) は view() のラベルを組とチケットに付け、監視 (sync_notices) は 15 分ごとの通知し直しと、
 # 返事を待つ組の 10 分の通知を出し、統計のページ (stats.html) は summary() を出す
+# 一覧のチケットで押すと、答え直すまでチケットを本人の一覧から下げ (lower_item)、答え直したと閉じた時に元の場所へ戻す (restore_item)。
+# 下げたチケットには flag_wait {"ids", "reply" (押した時の返事), "at", "place" (一覧の何番目にあったか)} が付く
 import hashlib
 import json
 import os
 import re
 import time
 
-from coord_common import DASH, file_lock
+import coord_common
+from coord_common import DASH, TODO_WAITING, file_lock
 
 FLAGS = os.path.join(DASH, 'chat-flags.jsonl')
 KINDS = {'not_answer': '答えになっていない', 'wrong': '違うものが入っている', 'no_reply': '返事が無い'}
@@ -101,7 +104,8 @@ def notice(flag, again=False):
     if notes:
         lines.append('本人の一言: ' + ' / '.join(notes))
     if flag.get('where') == 'item':
-        lines.append(f"返事の欄を読み直し、本人のコメントに答え直す (todo edit {flag.get('item_id')} --field reply)。")
+        lines.append(f"返事の欄を読み直し、本人のコメントに答え直す (todo edit {flag.get('item_id')} --field reply)。"
+                     + ('チケットは本人の一覧から下げてある。返事を書き直して done を流すと、一覧の元の場所へ戻る (返事が前と同じ文だと戻らない)。' if flag.get('lowered') else ''))
     else:
         lines.append(f"チャットで答え直す。1 行目に「{_quote_line(flag.get('said'))}」と本人の文を引く (引くと同じ組の返事に入る)。")
     lines.append(f"答え直したら coord.py chat-flag done {flag['id']}。15 分たっても done が無ければ監視がもう一度通知する")
@@ -140,6 +144,13 @@ def add(kind, where, *, pair_at=None, said='', reply=None, reply_at=None, item_i
             _append({'note_for': same['id'], 'at': at, 'note': note}, path)
             same['notes'].append({'at': at, 'note': note})
             return same, 'note'
+        # 画面は押した時に一言を付けずに送り、一言は後から送る。書いている間に答え直しが済むと、開いた差し戻しが無い。
+        # 新しい差し戻しにすると、答え直したばかりのチケットがまた下がるので、閉じた物に足す
+        closed = next((f for f in reversed(list(flags.values())) if note and f['done'] and f['where'] == where and target_of(f) == target and f['kind'] == kind), None)
+        if closed:
+            _append({'note_for': closed['id'], 'at': at, 'note': note}, path)
+            closed['notes'].append({'at': at, 'note': note})
+            return closed, 'note'
         row = {'id': _new_id(at, where, target, kind), 'at': at, 'kind': kind, 'where': where, 'pair_at': pair_at, 'said': str(said or '')[:TEXT_MAX],
                'reply': str(reply)[:TEXT_MAX] if reply else None, 'reply_at': reply_at, 'item_id': item_id, 'title': title, 'note': note, 'from': origin}
         _append(row, path)
@@ -149,7 +160,8 @@ def add(kind, where, *, pair_at=None, said='', reply=None, reply_at=None, item_i
 def note_notice(flag, note):
     kind = KINDS.get(flag['kind'], flag['kind'])
     return (f"CHAT-FLAG-NOTE {flag['id']} {kind}", f"本人が差し戻し {flag['id']} ({kind}・{str(flag['at'])[slice(11, 16)]}) に一言を足した (原文): {note}\n"
-            f"答え直したら coord.py chat-flag done {flag['id']}")
+            + (f"この差し戻しは {str(flag['done'].get('at'))[slice(11, 16)]} に閉じてある。一言を読み、答えが足りなければ返事を直す" if flag.get('done')
+               else f"答え直したら coord.py chat-flag done {flag['id']}"))
 
 
 def close(fid, answer_at=None, by='coord', note='', now_s=None, path=None):
@@ -165,6 +177,71 @@ def close(fid, answer_at=None, by='coord', note='', now_s=None, path=None):
         row = {'done': fid, 'at': at, 'answer_at': answer_at or at, 'by': by, 'note': str(note or '')[:NOTE_MAX]}
         _append(row, path)
     return {**flags[fid], 'done': row}
+
+
+def owner_chose(item, answers, since=None):
+    """本人が、今の内容のチケットに選択肢で答えているか (答えの後に直して出し直した物は、まだ答えていない)。since を渡すと、その時刻から後の答えだけを見る"""
+    mine = [a for a in answers or [] if a.get('question_id') == item.get('id') and coord_common.is_decided_answer(a)]
+    return bool(mine) and max(str(a.get('at') or '') for a in mine) >= str(since or item.get('revised_at') or '')
+
+
+def _reason(flag):
+    notes = [x for x in [flag.get('note')] + [n.get('note') for n in flag.get('notes') or []] if x]
+    return (f"本人が返事の欄で「{KINDS.get(flag['kind'], flag['kind'])}」を押した ({flag['id']})。答え直すまで一覧から下げた"
+            + (': ' + ' / '.join(' '.join(x.split()) for x in notes) if notes else ''))
+
+
+def lower_item(state, flag, answers):
+    """差し戻したチケットを、一覧 (todo) から本人に見えない待ち (todo_waiting) へ移す。もう下げてあれば、理由に一言を足す。変えたら True。
+    選択肢の答えが先に来ているチケット・閉じたチケット・別の理由で待ちにあるチケットは動かさない"""
+    if flag.get('where') != 'item' or flag.get('done'):
+        return False
+    iid = flag.get('item_id')
+    down = next((t for t in state.get(TODO_WAITING) or [] if isinstance(t, dict) and t.get('id') == iid and t.get('flag_wait')), None)
+    if down:
+        down['flag_wait']['ids'] = list(dict.fromkeys(down['flag_wait']['ids'] + [flag['id']]))
+        down['waiting_reason'] = _reason(flag)
+        return True
+    todo = state.get('todo') or []
+    i = next((k for k, t in enumerate(todo) if isinstance(t, dict) and t.get('id') == iid), None)
+    if i is None or todo[i].get('status', 'open') != 'open' or owner_chose(todo[i], answers):
+        return False
+    t = todo.pop(i)
+    t['flag_wait'] = {'ids': [flag['id']], 'reply': flag.get('reply') or '', 'at': flag['at'], 'place': i + 1}
+    t['waiting_since'], t['waiting_reason'] = flag['at'], _reason(flag)
+    state.setdefault(TODO_WAITING, []).append(t)
+    return True
+
+
+def flagged_item(state, fid):
+    """差し戻し fid で下げてあるチケット。無ければ None"""
+    return next((t for t in state.get(TODO_WAITING) or [] if isinstance(t, dict) and fid in ((t.get('flag_wait') or {}).get('ids') or [])), None)
+
+
+def not_answered_again(item):
+    """下げたチケットをまだ一覧へ戻せない理由。戻せるなら空"""
+    reply = str(item.get('reply') or '').strip()
+    if not reply or reply == str(item['flag_wait'].get('reply') or '').strip():
+        return '返事が、差し戻された時と同じ文のまま'
+    hit = None if item['flag_wait'].get('show') else coord_common.progress_hit(reply)  # show は、答えだと窓口が todo edit --show で言い切った物
+    return f'返事の「{hit}」が作業中の通知で、答えになっていない (答えなのに止まるときは todo edit に --show を付けて書き直す)' if hit else ''
+
+
+def restore_item(state, item, now, answers):
+    """答え直したチケットを待ちから外し、一覧の元の場所へ戻す。戻したら True。
+    下げている間に本人が選択肢で答えていれば戻さず、差し戻しの待ちだけを外す (答えたチケットとして片付ける)"""
+    wait = item.pop('flag_wait')
+    if owner_chose(item, answers, since=wait.get('at')):
+        item['waiting_reason'] = '本人が選択肢で答えた後に、差し戻しへの答え直しが済んだ。答えを処理して todo close で閉じる'
+        return False
+    state[TODO_WAITING].remove(item)
+    item.pop('waiting_since', None)
+    item.pop('waiting_reason', None)
+    item['revised_at'] = now  # 画面は、答えより新しい revised_at のチケットを出す
+    item['revised_fields'] = ['reply']
+    todo = state.setdefault('todo', [])
+    todo.insert(max(0, min(len(todo), int(wait.get('place') or len(todo) + 1) - 1)), item)
+    return True
 
 
 def due_renotify(now_s, path=None):

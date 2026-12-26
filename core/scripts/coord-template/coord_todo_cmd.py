@@ -810,7 +810,8 @@ def todo_edit(a):
                 s.setdefault(TODO_WAITING, []).append(t)
                 moved = 'waiting'
             t['waiting_since'] = t.get('waiting_since') or time.strftime('%Y-%m-%d %H:%M:%S')
-            t['waiting_reason'] = updates.get('reply')
+            if not t.get('flag_wait'):  # 差し戻しで下げたチケットは、どの差し戻しを待っているかを残す
+                t['waiting_reason'] = updates.get('reply')
         else:
             if waiting and hit('reply'):
                 remake, noted = coord_common.split_gate(coord_common.remake_after_comment_errors(t, _coord.read_json(_coord.ANSWERS, [])), item=t)
@@ -819,6 +820,9 @@ def todo_edit(a):
                 if remake:
                     log_length_block(t, remake, 'reshow')
                     _coord.die('待ちから一覧へ戻さなかった:\n  ' + '\n  '.join(remake))
+            if waiting and hit('reply') and t.get('flag_wait'):
+                t['flag_wait']['show'] = bool(getattr(a, 'show', False))
+            elif waiting and hit('reply'):  # 差し戻しで下げたチケットは、chat-flag done で元の場所へ戻す (下の 1 つずつのチェックも掛けない。前から並んでいた物を戻すだけなので)
                 # 待ちの間に同じ担当の質問が一覧に出ていれば、戻すと同じ話が 2 つ並ぶ。出すときと同じ「1 つずつ」のチェックを掛ける
                 # 本人が下げたチケットは数えない。本人が「今は見ない」と畳んだもので、並べても混乱しない
                 # (本人の質問への答えが、本人の下げたチケットに止められて本人に見えなくならないようにする)
@@ -870,6 +874,9 @@ def todo_edit(a):
               '答えになっているのにここに来たときは --show を付けて書き直す')
     elif moved == 'listed':
         print(f'{a.id} を待ちから一覧へ戻した')
+    elif waiting and t.get('flag_wait') and hit('reply') and not progress:
+        print(f"{a.id} の返事を書き直した。本人が差し戻して一覧から下げてあるので、まだ戻していない。次を流すと元の場所へ戻る: "
+              + ' / '.join(f'coord.py chat-flag done {x}' for x in t['flag_wait']['ids']))
     elif waiting:
         # 一覧に戻したつもりで待ちに残ると、担当の止まる前の検査は待ちと読み、担当に同じ下書きを送り直させる。標準エラーにも出す
         stay = (f"{a.id} は待ちのまま (一覧に戻していない)。{why_waiting if hit_text else ''}"

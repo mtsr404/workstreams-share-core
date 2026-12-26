@@ -240,6 +240,25 @@ const drain = async () => { while (waiting.length) await settle(0); };
               load(true); await drain(); out.back = shownIds;""")
             self.assertEqual((out['back'], len(out['alerts'])), (['q1', 'q2'], alerts))
 
+    def test_flagged_item_is_replaced_by_a_slim_card_until_it_is_answered_again(self):
+        """返事を差し戻したチケット: 同じ場所に「答え直すまで下げました」のカードが出る。下げる前の一覧が後から届いても戻さず、
+        カードは時間が来れば消える (書きかけの一言があれば残す)。答え直したチケットが届けば、すぐチケットに替わる"""
+        out = self.run_page("""
+          const FLAG_LOCAL_MS = 180000, FLAG_KINDS = { not_answer: '答えになっていない' }, esc = x => String(x);
+          Object.assign(globalThis, { FLAG_LOCAL_MS, FLAG_KINDS, esc });
+          let typed = ''; document.querySelectorAll = () => [{ dataset: { cfNote: 'item|q1' }, value: typed }];
+          const d = flagDown.q1 = { title: '題 1', kind: 'not_answer', at: '2015-03-09 14:20:31', t: Date.now(), idx: 0, until: Date.now() + 1000 };
+          out.card = flagDownCard('q1', d); out.sentCard = flagDownCard('q1', { ...d, sent: true });
+          load(true); await drain(); out.pressed = shownIds;
+          d.until = 0; typed = '書きかけ'; load(true); await drain(); out.typing = shownIds;
+          typed = ''; load(true); await drain(); out.gone = shownIds;
+          server.todo[0].revised_at = '2015-03-09 14:25:00'; load(true); await drain(); out.back = shownIds; out.left = Object.keys(flagDown);""")
+        self.assertEqual((out['pressed'], out['typing'], out['gone'], out['back'], out['left']), (['flag:q1', 'q2'], ['flag:q1', 'q2'], ['q2'], ['q1', 'q2'], []))
+        for text in ('答え直すまで下げました', '題 1', '「答えになっていない」は窓口に届いています', '答え直したら、この一覧に戻ります', 'data-cf-note="item|q1"'):
+            self.assertIn(text, out['card'])
+        self.assertIn('一言も窓口に届きました', out['sentCard'])
+        self.assertNotIn('textarea', out['sentCard'])
+
 
 if __name__ == '__main__':
     unittest.main()

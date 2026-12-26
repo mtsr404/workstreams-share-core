@@ -327,6 +327,9 @@
   .cf .cf-note { display:flex; gap:6px; width:100%; align-items:flex-end; }
   .cf .cf-note textarea { flex:1; min-height:38px; font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
   @media (max-width:640px) { .cf .cf-btn { min-height:40px; } }
+  /* 差し戻して一覧から下げたチケットの場所に、少しの間だけ出す細いカード */
+  #todo > li.flag-down { background:var(--warn-weak); padding:12px 16px; }
+  #todo > li.flag-down b { color:var(--warn); } #todo > li.flag-down p { margin:4px 0 0; font-size:13px; color:var(--sub); overflow-wrap:anywhere; }
   #chat-list .more { display:block; width:100%; margin:0; border-radius:0; border-top:1px solid var(--line); background:#fff; color:var(--green); }
   main.th-main { display:block; }
   #th-list { background:#fff; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
@@ -962,6 +965,30 @@ function deferAnswer(id, send) {
     lastStamp = null; load(true);
   });
 }
+// 一覧のチケットを差し戻すと、答え直すまで一覧から下げる (サーバーが待ちへ移す)。同じ場所に細いカードを出し、下げたことと一言の欄を見せる。
+// カードは一言を送るか閉じると消え、何もしなければ FLAG_CARD_MS で消える。答え直しで戻ったチケット (revised_at が新しい) が来れば、すぐチケットに替わる
+const FLAG_CARD_MS = 120000, FLAG_SENT_MS = 5000;
+const flagDown = {};  // チケットの id → { title, kind, at, t, idx, until, sent, closed }
+let todoIds = new Set();
+function flagHides(t) {
+  const d = flagDown[t.id]; if (!d) return false;
+  return Date.now() - d.t < FLAG_LOCAL_MS && !(t.revised_at && t.revised_at > d.at);  // スマホは中継が追いつくまで、下げる前の一覧が届く
+}
+function dropFlagDown(items) {
+  for (const [id, d] of Object.entries(flagDown)) {
+    const t = items.find(x => x.id === id), back = t && !flagHides(t);
+    const ta = [...document.querySelectorAll('#todo textarea[data-cf-note]')].find(x => x.dataset.cfNote === 'item|' + id);
+    const writing = !!(ta && ta.value.trim());  // 書きかけの一言があれば、チケットが戻ってもカードを残す
+    if (back && !writing) { delete flagDown[id]; continue; }
+    if (Date.now() > d.until && !writing) d.closed = true;
+    if (d.closed && Date.now() - d.t >= FLAG_LOCAL_MS) delete flagDown[id];
+  }
+}
+function flagDownCard(id, d) {
+  const key = esc('item|' + id);
+  return `<li class="flag-down" role="status"><b>答え直すまで下げました</b><p>${esc(d.title)}</p><p>${d.sent ? '一言も窓口に届きました。' : `「${esc(FLAG_KINDS[d.kind])}」は窓口に届いています。`}答え直したら、この一覧に戻ります。</p>`
+    + (d.sent ? '' : `<div class="cf"><div class="cf-note"><textarea data-cf-note="${key}" placeholder="一言 (任意。書かなくても窓口に届いています)"></textarea><button type="button" class="cf-send" data-cf-send="${esc(d.kind)}" data-where="item" data-target="${esc(id)}">一言を送る</button></div><button type="button" class="cf-add" data-cf-hide="${esc(id)}">閉じる</button></div>`) + '</li>';
+}
 window.addEventListener('pagehide', () => { for (const e of [...pendingSend.values()]) e.send(); });
 function renderTodo(state, answers, lowered) {
   // 「朝まで下げる」は until を過ぎたら下げていない扱い (記録は残るが効かない)
@@ -975,7 +1002,9 @@ function renderTodo(state, answers, lowered) {
   const lastAt = {}; for (const a of answers) lastAt[a.question_id] = a.at;
   seenAt = lastAt;
   for (const t of items) if (!pendingSend.has(t.id)) drawnAt[t.id] = t.replaced_at || '';
-  const shown = items.filter(t => (!lastAt[t.id] || (t.revised_at && t.revised_at > lastAt[t.id])) && !sentHidden(t.id, lastAt) && !pendingSend.has(t.id));
+  todoIds = new Set(items.map(t => t.id));
+  dropFlagDown(items);
+  const shown = items.filter(t => !flagHides(t) && (!lastAt[t.id] || (t.revised_at && t.revised_at > lastAt[t.id])) && !sentHidden(t.id, lastAt) && !pendingSend.has(t.id));
   // 本人が下げたチケットは消さずに下へ回す。窓口が並べ替えても、本人が戻すまで下のまま
   const open = [...shown.filter(t => !lowered[t.id]), ...shown.filter(t => lowered[t.id])];
   // 普通のチケットと、本人が優先度を下げたチケットの数を分けて出す
@@ -983,7 +1012,9 @@ function renderTodo(state, answers, lowered) {
   const tc = document.getElementById('tcount'); tc.textContent = normalCount; tc.className = 'count' + (normalCount ? '' : ' zero');
   const tl = document.getElementById('tlowcount'); tl.textContent = `下げた ${lowCount}`; tl.hidden = !lowCount;
   // チケットの内容が変わっていなければ手を付けない (担当の状態の自動取得だけで一覧を作り直すと、図の読み直しと開いた欄の閉じで見ている位置がずれる)
-  if (!patchKeyed(document.getElementById('todo'), open.map(t => [t.id, itemCard(t, comments, lowered)]), `<li class="empty">${emptyArt('いまはありません。')}</li>`)) return;
+  const cards = open.map(t => [t.id, itemCard(t, comments, lowered)]);
+  for (const [id, d] of Object.entries(flagDown)) if (!d.closed) cards.splice(Math.min(d.idx, cards.length), 0, ['flag:' + id, flagDownCard(id, d)]);
+  if (!patchKeyed(document.getElementById('todo'), cards, `<li class="empty">${emptyArt('いまはありません。')}</li>`)) return;
   bindItems('#todo', () => { lastStamp = null; load(true); });
   fitOrigins();
 }
@@ -1456,18 +1487,29 @@ async function sendFlag(where, target, kind, note) {
   const r = await fetch('/api/chat/flag', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
   let j = {}; try { j = await r.json(); } catch { /* 中継の答えは内容が無いことがある */ }
   if (!r.ok) { alert('窓口に届きませんでした: ' + (j.error || r.status)); return false; }
-  return true;
+  return { lowered: j.lowered };
 }
 const redrawFlags = where => { if (where === 'chat') drawChat(); else { lastStamp = null; load(true); } };
 document.addEventListener('click', async e => {
   const b = e.target.closest('.cf button'); if (!b) return;
   e.stopPropagation();
   if (b.dataset.cfOpen) { flagNoteOpen.add(b.dataset.cfOpen); const w = b.dataset.cfOpen.split('|')[0]; redrawFlags(w); const ta = [...document.querySelectorAll('textarea[data-cf-note]')].find(x => x.dataset.cfNote === b.dataset.cfOpen); if (ta) ta.focus(); return; }
+  if (b.dataset.cfHide) { if (flagDown[b.dataset.cfHide]) flagDown[b.dataset.cfHide].closed = true; redrawFlags('item'); return; }
   if (b.dataset.cfGoto) { chatGoto(b.dataset.target, b.dataset.cfGoto); return; }
   const where = b.dataset.where, target = b.dataset.target, key = where + '|' + target;
   if (b.dataset.cf) {
     b.disabled = true;
-    if (!await sendFlag(where, target, b.dataset.cf, '')) { b.disabled = false; return; }
+    const got = await sendFlag(where, target, b.dataset.cf, '');
+    if (!got) { b.disabled = false; return; }
+    // 下げたかはサーバーの答えで決める。スマホの中継は答えの内容を返さないので、一覧にあるチケットなら下がった扱いにする
+    const card = where === 'item' && b.closest('#todo > li[data-id]');
+    if (card && got.lowered !== false && todoIds.has(target)) {
+      const now = Date.now();
+      flagDown[target] = { title: (card.querySelector('h3') || {}).textContent || target, kind: b.dataset.cf, at: nowStamp(), t: now, until: now + FLAG_CARD_MS,
+                           idx: [...card.parentNode.children].filter(x => !x.__leaving).indexOf(card) };
+      setTimeout(() => redrawFlags('item'), FLAG_CARD_MS + 500);
+      redrawFlags('item'); return;
+    }
     (flagLocal[key] = flagLocal[key] || []).push({ kind: b.dataset.cf, at: nowStamp(), t: Date.now() });
     flagNoteOpen.add(key);  // 押した後に一言の欄を出す (書かなくても届いている。入力の欄に移らないので、スマホでキーボードは出ない)
     redrawFlags(where); return;
@@ -1477,7 +1519,10 @@ document.addEventListener('click', async e => {
     if (!text) { flagNoteOpen.delete(key); redrawFlags(where); return; }
     b.disabled = true;
     if (!await sendFlag(where, target, b.dataset.cfSend, text)) { b.disabled = false; return; }
-    flagNoteOpen.delete(key); redrawFlags(where);
+    flagNoteOpen.delete(key);
+    const d = where === 'item' && flagDown[target];
+    if (d) { d.sent = true; d.until = Date.now() + FLAG_SENT_MS; setTimeout(() => redrawFlags('item'), FLAG_SENT_MS + 200); }
+    redrawFlags(where);
   }
 }, true);
 // 窓口とのやりとり: 本人の文と窓口の返事の組 (/api/chat、新しい順) を CHAT_PAGE 組ずつ並べる。押した組だけ開いて全文と書式を出す

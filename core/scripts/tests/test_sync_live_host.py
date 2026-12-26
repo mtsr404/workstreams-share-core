@@ -51,6 +51,80 @@ class DiskAlerts(unittest.TestCase):
         self.assertEqual(keys(free=17 * GB, notified=notified), ['disk_low'])
 
 
+class DiskClean(unittest.TestCase):
+    """片付けのコマンドがある PC: 空きが線を切ったら聞かずに流し、量だけを送る。流しても足りないときだけ DISK-LOW"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path, self.mark, self.sent = os.path.join(tmp.name, 'host.json'), os.path.join(tmp.name, 'ran'), []
+        self.values = {'disk_clean_command': ['/bin/sh', '-c', f'echo x >> {self.mark}'], 'disk_clean_gib': 60}
+        for name, value in (('HOST_NOTIFIED', self.path), ('DISK_CLEAN_IN_TEST', True), ('container_status', lambda: 'ok'),
+                            ('notify_coordinator', lambda s, b: self.sent.append((s, b)) or True)):
+            p = mock.patch.object(sync_live, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(sync_live.layers, 'value', new=lambda k, d=None: self.values.get(k, d))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def tick(self, *free, now=NOW):
+        """監視の 1 周。free は空きを読むたびの GB (片付けの前, 後)"""
+        left = list(free)
+        made = []
+        real = sync_live.threading.Thread
+        with mock.patch('shutil.disk_usage', side_effect=lambda _: mock.Mock(free=(left.pop(0) if len(left) > 1 else left[0]) * GB)), \
+                mock.patch.object(sync_live.os, 'getloadavg', return_value=(1, 1, 1)), mock.patch.object(sync_live.time, 'time', return_value=now), \
+                mock.patch.object(sync_live.threading, 'Thread', side_effect=lambda **kw: made.append(real(**kw)) or made[-1]):
+            sync_live.notify_host()
+            for t in made:
+                t.join(30)
+        return [s for s, _ in self.sent]
+
+    def runs(self):
+        try:
+            with open(self.mark) as f:
+                return len(f.readlines())
+        except OSError:
+            return 0
+
+    def test_runs_below_the_line_and_tells_only_the_amount(self):
+        self.assertEqual((self.tick(60), self.runs()), ([], 0))
+        self.assertEqual((self.tick(59, 95), self.runs()), (['DISK-CLEANED 空き 95.0 GB'], 1))
+        self.assertIn('59.0 GB → 95.0 GB', self.sent[0][1])
+
+    def test_not_again_within_three_hours(self):
+        self.tick(59, 58)
+        self.tick(55, now=NOW + 60)
+        self.tick(55, now=NOW + 3 * 3600 - 1)
+        self.assertEqual((self.runs(), len(self.sent)), (1, 1))  # 30 GB より多く空いている間は、足りなくても通知しない
+        self.tick(55, 54, now=NOW + 3 * 3600)
+        self.assertEqual(self.runs(), 2)
+
+    def test_asks_only_when_still_low_after_cleaning(self):
+        self.assertEqual(self.tick(20, 22), ['DISK-CLEANED 空き 22.0 GB'])  # 先に片付ける
+        self.assertEqual(self.tick(22, now=NOW + 60)[1:], ['DISK-LOW 空き 22.0 GB'])
+        self.assertIn('それでも足りません', self.sent[1][1])
+
+    def test_nothing_is_told_while_it_is_running(self):
+        running = {'disk_clean_at': NOW - 60}
+        self.assertEqual(keys(free=5 * GB, notified=dict(running)), [])
+        # 監視が途中で起動し直して終わりが残らなくても、時間切れの後は通知する
+        self.assertEqual(keys(free=5 * GB, notified=running, now=NOW + sync_live.DISK_CLEAN_TIMEOUT_S), ['disk_critical'])
+
+    def test_failure_is_told(self):
+        self.values['disk_clean_command'] = ['/bin/sh', '-c', 'echo だめ >&2; exit 3']
+        self.assertEqual(self.tick(50, 50), ['DISK-CLEAN-FAILED'])
+        self.assertIn('終了コード 3', self.sent[0][1])
+
+    def test_no_command_keeps_the_old_way(self):
+        self.values.clear()
+        self.assertEqual(self.tick(20), ['DISK-LOW 空き 20.0 GB'])
+        with mock.patch.object(sync_live, 'DISK_CLEAN_IN_TEST', False):
+            self.values['disk_clean_command'] = ['true']
+            self.assertIsNone(sync_live.disk_clean_command())  # テストは本物の片付けを流さない
+
+
 class ContainerAlerts(unittest.TestCase):
     def test_never_seen_container_is_quiet(self):
         self.assertEqual(keys(container='down', notified={f'{C}_down_since': NOW - 5400}), [])

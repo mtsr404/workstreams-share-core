@@ -269,6 +269,24 @@ class Act(unittest.TestCase):
         self.assertEqual(out['acted'], 'back')  # 待ちから戻せないときは担当へ理由を返す
         self.assertIn('戻せなかった', self.calls[-1][3])
 
+    def test_flagged_item_comes_back_only_with_a_new_reply(self):
+        """本人が返事を差し戻して下げたチケット: 返事を書き直した出し直しなら差し戻しも閉じて戻し、返事が無い・同じなら本文も替えずに担当へ返す"""
+        old = {'id': 'legend-size', 'child': 'kid-l', 'title': '前の見出し', 'status': 'open', 'reply': '右に置く', 'waiting_reason': '差し戻し cf-1',
+               'flag_wait': {'ids': ['cf-1'], 'reply': '右に置く', 'at': '2015-03-02 05:13:47', 'place': 1}}
+
+        def ask(**item):
+            self.calls.clear()
+            with open(self.draft, 'w') as f:
+                json.dump({'item': {'kind': 'question', 'title': '縮尺の見出し', **item}}, f, ensure_ascii=False)
+            base = self.replace_run(out_for_reply='まだ戻していない')
+            return cr.act(self.row(), {'todo_waiting': [dict(old)]}, lambda a: (self.calls.append(a), (0, '待ちから一覧へ戻した'))[1] if a[:2] == ['chat-flag', 'done'] else base(a))
+        self.assertEqual(ask(reply='縮尺は地図の右下に出ます')['acted'], 'replaced')
+        self.assertIn(['chat-flag', 'done', 'cf-1'], self.calls)
+        for item in ({}, {'reply': '右に置く'}):
+            self.assertEqual(ask(**item)['acted'], 'back')
+            self.assertEqual([c[0] for c in self.calls], ['send'])
+            self.assertIn('違う答えを書いて', self.calls[0][3])
+
     def test_a_new_name_with_closes_is_a_new_item_and_closes_the_old_one(self):
         """名前を変えて closes に前の id を書いた下書きは、前のチケットの内容を入れ替えず、新しいチケットとして出して前を閉じる (待ちにあっても)"""
         for place in ('todo', 'todo_waiting'):

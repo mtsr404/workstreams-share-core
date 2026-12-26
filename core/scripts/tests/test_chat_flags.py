@@ -275,6 +275,176 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(st['item_flags']['item-a'][0]['kind'], 'not_answer')
 
 
+    def lowered(self):
+        with open(self.state) as f:
+            st = json.load(f)
+        return [t['id'] for t in st['todo']], {t['id']: t for t in st.get('todo_waiting') or []}
+
+    def test_flag_takes_the_item_off_the_list_and_notes_go_to_the_reason(self):
+        code, got = self.post({'where': 'item', 'item_id': 'item-a', 'kind': 'not_answer'})
+        self.assertEqual((code, got['lowered']), (200, True))
+        shown, waiting = self.lowered()
+        self.assertEqual(shown, ['item-b'])
+        self.assertIn(got['id'], waiting['item-a']['waiting_reason'])
+        self.assertEqual(waiting['item-a']['flag_wait']['place'], 1)
+        self.wait_sent(1)
+        self.assertIn('一覧の元の場所へ戻る', self.sent[0][1])
+        self.post({'where': 'item', 'item_id': 'item-a', 'kind': 'not_answer', 'note': '色の話をしている'})
+        self.assertIn('色の話をしている', self.lowered()[1]['item-a']['waiting_reason'])
+        with urllib.request.urlopen(self.base + '/api/state', timeout=30) as r:
+            st = json.load(r)['state']
+        self.assertEqual([t['id'] for t in st['todo']], ['item-b'])
+
+    def test_chat_flags_and_items_already_answered_are_not_moved(self):
+        self.assertFalse(self.post({'where': 'chat', 'pair_at': '2031-03-04 09:50:00', 'kind': 'not_answer'})[1]['lowered'])
+        with open(self.answers, 'w') as f:
+            json.dump([{'question_id': 'item-a', 'choices': ['赤'], 'note': '', 'at': '2031-03-04 09:00:00'}], f)
+        code, got = self.post({'where': 'item', 'item_id': 'item-a', 'kind': 'not_answer'})
+        self.assertEqual((code, got['lowered']), (200, False))
+        self.assertEqual(self.lowered(), (['item-a', 'item-b'], {}))
+        self.wait_sent(2)
+        self.assertNotIn('一覧から下げてある', self.sent[1][1])
+
+    def test_closed_item_is_not_moved(self):
+        with open(self.state, 'w') as f:
+            json.dump({'todo': [], 'questions': [{'id': 'item-a', 'title': '凡例の案', 'reply': '赤に直した', 'status': 'closed'}]}, f)
+        self.assertFalse(self.post({'where': 'item', 'item_id': 'item-a', 'kind': 'wrong'})[1]['lowered'])
+        self.assertEqual(self.lowered(), ([], {}))
+
+    def test_flag_is_kept_when_the_list_cannot_be_written(self):
+        with mock.patch.object(F, 'lower_item', side_effect=OSError('x')):
+            code, got = self.post({'where': 'item', 'item_id': 'item-a', 'kind': 'not_answer'})
+        self.assertEqual((code, got['lowered']), (200, False))
+        self.wait_sent(1)
+        self.assertEqual(len(F.read_rows(self.flags)), 1)
+
+
+class LowerAndRestoreTest(Base):
+    """差し戻したチケットを一覧から下げ、答え直したら元の場所へ戻す (コマンドは本物の coord.py を試しのフォルダで流す)"""
+
+    def setUp(self):
+        super().setUp()
+        import coord
+        self.coord = coord
+        self.state, self.answers = os.path.join(self.dir, 'state.json'), os.path.join(self.dir, 'answers.json')
+        self.write([self.item('item-x'), self.item('item-a'), self.item('item-y')])
+        self.put([])
+        for target, name, value in ((coord, 'STATE', self.state), (coord, 'ANSWERS', self.answers), (F, 'FLAGS', self.path)):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    @staticmethod
+    def item(iid, **kw):
+        return {'id': iid, 'title': f'{iid} の題', 'reply': '赤に直した', 'status': 'open', 'child': 'child-a', 'kind': 'question', **kw}
+
+    def write(self, todo, **kw):
+        with open(self.state, 'w') as f:
+            json.dump({'todo': todo, 'questions': [], 'children': [], **kw}, f)
+
+    def put(self, rows):
+        with open(self.answers, 'w') as f:
+            json.dump(rows, f)
+
+    def read(self):
+        with open(self.state) as f:
+            return json.load(f)
+
+    def press(self, kind='not_answer', s=0):
+        flag, _ = self.add(kind, where='item', reply='赤に直した', s=s)
+        st = self.read()
+        with open(self.answers) as f:
+            self.assertTrue(F.lower_item(st, flag, json.load(f)))
+        self.write(st.pop('todo'), **{k: v for k, v in st.items() if k not in ('questions', 'children')})
+        return flag['id']
+
+    def rewrite(self, reply, **wait):
+        st = self.read()
+        t = st['todo_waiting'][0]
+        t['reply'] = reply
+        t['flag_wait'].update(wait)
+        self.write(st.pop('todo'), todo_waiting=st['todo_waiting'])
+
+    def done(self, fid):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                self.coord.chat_flag_cmd(argparse.Namespace(sub='done', id=fid, answer_at=None, note='', all=False))
+            except SystemExit as e:
+                return e.code or 0, out.getvalue() + err.getvalue()
+        return 0, out.getvalue() + err.getvalue()
+
+    def is_open(self, fid):
+        return not F.merged(F.read_rows(self.path))[fid]['done']
+
+    def test_done_puts_it_back_to_the_same_place(self):
+        # 同じ担当の開いた質問が 2 つ一覧にあっても戻る
+        fid = self.press()
+        self.assertEqual([t['id'] for t in self.read()['todo']], ['item-x', 'item-y'])
+        self.rewrite('凡例は 3 色です。赤は遅れ、青は予定どおりを表します。')
+        code, out = self.done(fid)
+        self.assertEqual(code, 0, out)
+        self.assertIn('一覧へ戻した', out)
+        st = self.read()
+        self.assertEqual([t['id'] for t in st['todo']], ['item-x', 'item-a', 'item-y'])
+        self.assertEqual(st['todo_waiting'], [])
+        back = st['todo'][1]
+        self.assertTrue(back['revised_at'])
+        self.assertFalse({'flag_wait', 'waiting_since', 'waiting_reason'} & set(back))
+        self.assertFalse(self.is_open(fid))
+
+    def test_same_reply_or_progress_reply_stays_down_and_open(self):
+        fid = self.press()
+        for reply, why in (('赤に直した', '同じ文'), ('担当に確認させています', '作業中の通知')):
+            self.rewrite(reply)
+            code, out = self.done(fid)
+            self.assertNotEqual(code, 0)
+            self.assertIn(why, out)
+            self.assertEqual([t['id'] for t in self.read()['todo']], ['item-x', 'item-y'])
+            self.assertTrue(self.is_open(fid))
+        self.rewrite('担当に確認させています', show=True)  # 窓口が答えだと言い切った返事
+        self.assertEqual(self.done(fid)[0], 0)
+        self.assertEqual(len(self.read()['todo']), 3)
+
+    def test_two_flags_need_both_done(self):
+        a, b = self.press(), self.press('wrong', s=5)
+        self.rewrite('凡例は 3 色です。')
+        self.assertIn('まだある', self.done(a)[1])
+        self.assertEqual(len(self.read()['todo']), 2)
+        self.assertIn('一覧へ戻した', self.done(b)[1])
+        self.assertEqual(len(self.read()['todo']), 3)
+
+    def test_choice_made_while_it_was_down_is_not_asked_again(self):
+        fid = self.press()
+        self.put([{'question_id': 'item-a', 'choices': ['赤'], 'note': '', 'at': at(60)}])
+        self.rewrite('凡例は 3 色です。')
+        self.assertIn('戻していない', self.done(fid)[1])
+        st = self.read()
+        self.assertEqual(([t['id'] for t in st['todo']], len(st['todo_waiting'])), (['item-x', 'item-y'], 1))
+        self.assertFalse(self.is_open(fid))
+
+    def test_item_closed_meanwhile_only_closes_the_flag(self):
+        fid = self.press()
+        self.write(self.read()['todo'])
+        self.assertEqual(self.done(fid)[0], 0)
+        self.assertEqual([t['id'] for t in self.read()['todo']], ['item-x', 'item-y'])
+        self.assertFalse(self.is_open(fid))
+
+    def test_item_revised_after_a_choice_can_be_lowered(self):
+        self.write([self.item('item-a', revised_at=at(-100))])
+        self.put([{'question_id': 'item-a', 'choices': ['赤'], 'note': '', 'at': at(-200)}])
+        self.press()
+        self.assertEqual(self.read()['todo'], [])
+
+    def test_note_sent_after_done_goes_to_the_closed_flag(self):
+        f, _ = self.add(where='item')
+        F.close(f['id'], now_s=T0 + 60, path=self.path)
+        late, how = self.add(where='item', s=61, note='書いていた一言')
+        self.assertEqual((late['id'], how), (f['id'], 'note'))
+        self.assertIn('閉じてある', F.note_notice(late, '書いていた一言')[1])
+        self.assertFalse(F.lower_item(self.read(), late, []))
+
+
 class CommandAndNoticeTest(Base):
     def test_chat_flag_done_takes_answer_time_from_the_pair(self):
         import coord
