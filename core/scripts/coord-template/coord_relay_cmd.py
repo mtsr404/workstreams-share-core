@@ -133,7 +133,8 @@ FLUSHING = 'COORD_OUTBOX_FLUSH'  # 監視が送信キューの連絡を渡して
 
 
 def answers_waiting_child(re_ids, child, rows=None):
-    """re_ids に、担当 child が窓口へ出した質問が入っているか (担当が答えを待って止まっているので、返事を送信キューに入れない)"""
+    """re_ids に、担当 child が窓口へ出した質問が入っているか。返事は送信キューに入れない (質問の後も作業を続ける担当は、
+    返事が届くまで古い前提で進めるので、止まっているかは見ない)"""
     if not re_ids:
         return False
     rows = coord_events.load().values() if rows is None else rows
@@ -142,7 +143,7 @@ def answers_waiting_child(re_ids, child, rows=None):
 
 def deliver(child, file, text, interrupt=False, owner_answer=False, soon=False):
     """担当へ送る。owner_answer は本人の答え・コメントを渡す文: 担当が作業中でも、手が空くのを待たせずに送る (deliver_answer_now)。
-    soon はほかの待たせない連絡 (担当の質問への返事・入れるのを止めた PR の連絡) で、同じ送り方をする"""
+    soon はほかの待たせない連絡 (担当の質問への返事・窓口が --now を付けた連絡・入れるのを止めた PR の連絡) で、同じ送り方をする"""
     cfg = _coord.load_config()
     sid = cfg['children'].get(child)
     if not sid:
@@ -162,6 +163,8 @@ def deliver(child, file, text, interrupt=False, owner_answer=False, soon=False):
         coord_events.add('coord_send', child=child, body=str(raw)[:500], held=True, **from_child())
         why = '作業中か、今送った連絡を始めた所なので、' if until_idle else '作業中で、もう 1 通積んである。'
         print(f'{child} は{why}送信キュー (dashboard/child-outbox/) に足した。作業が終わったら届く (監視が 1 通にまとめる)')
+        if until_idle and not os.environ.get('COORD_AUTO_SEND') and not os.environ.get(FROM_CHILD):
+            print(f'  前の指示を変える連絡なら待たせない: coord.py send {child} --now --text "<1 行>" で、待っている連絡と一緒に今の操作の後に届く')
         return 0
     if os.environ.get(FROM_CHILD):  # ほかの担当からの連絡。窓口の頭書き・返し方・決まりを付けると、窓口の指示に見える
         rules, body = [], str(raw)
@@ -338,8 +341,8 @@ def send(a):
                 coord_route_rule.record(_coord.DASH, a.child, hit)
         except Exception as e:  # noqa: BLE001  決まりの注意が出せなくても送りは止めない
             print(f'送り先の決まりを見られなかった ({type(e).__name__}: {str(e)[:80]})')
-    # ほかの担当からの連絡と自動の通知は、待たせてよい (頭書きも窓口のものではない)
-    soon = not os.environ.get(FROM_CHILD) and (answers_waiting_child(re_ids, a.child) or coord_ask_gates.about_held_pr(coord_note, a.child))
+    # ほかの担当からの連絡は、待たせてよい (頭書きも窓口のものではない)
+    soon = not os.environ.get(FROM_CHILD) and (getattr(a, 'now', False) or answers_waiting_child(re_ids, a.child) or coord_ask_gates.about_held_pr(coord_note, a.child))
     if re_ids:
         a.text += '\n\n' + coord_wake.reply_line(re_ids)  # 担当の止まる前のフックが、質問への返事だと見分ける
     facts = current_facts(a.text, [a.child])

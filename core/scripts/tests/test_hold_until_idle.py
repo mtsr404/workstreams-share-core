@@ -191,6 +191,33 @@ class HoldUntilIdle(unittest.TestCase):
                     coord.send(ns())
         self.assertEqual([c.kwargs['soon'] for c in d.call_args_list], [True, False])
 
+    def send(self, *argv, env=None):
+        self.out = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['coord.py', 'send', KID, *argv]), mock.patch.object(cc, 'send_area_errors', return_value=[]), \
+                mock.patch.object(crc, 'current_facts', return_value=''), mock.patch.dict(os.environ, env or {}), contextlib.redirect_stdout(self.out), self.assertRaises(SystemExit) as done:
+            coord.main()
+        self.assertEqual(done.exception.code, 0)
+
+    def test_a_change_of_instructions_does_not_wait(self):
+        """前の指示を変える連絡が、担当の作業が終わるまで届かず、古い前提で作り続けた"""
+        self.working(True)
+        self.send('--text', '枠は 1px')
+        self.assertEqual((self.held(), self.now), (['枠は 1px'], []))
+        self.assertIn('--now', self.out.getvalue())
+        self.send('--now', '--text', '枠は 2px に変える')
+        self.assertEqual((self.held(), len(self.now), self.chat), ([], 1, []))
+        self.assertLess(self.now[0].index('枠は 1px'), self.now[0].index('枠は 2px に変える'))
+        self.send('--now', '--text', '余白の案', env={crc.FROM_CHILD: 'kid-near', 'COORD_AUTO_SEND': '1'})
+        self.assertEqual((self.held(), len(self.now), '--now' in self.out.getvalue()), (['余白の案'], 1, False))  # ほかの担当からの連絡は待たせる
+
+    def test_a_reply_reaches_a_child_that_kept_working_after_the_question(self):
+        self.working(True)
+        asked = {'ev-1': {'kind': 'child_ask', 'child': KID, 'msg_id': 'msg_0a1b2c3d4e5f'}}
+        with mock.patch.object(crc.coord_events, 'load', return_value=asked), mock.patch.object(crc, 'is_question_id', return_value=True), \
+                mock.patch.object(cc, 'mark_child_asks'), mock.patch('coord_route.early_touch', return_value=None):
+            self.send('--re', 'msg_0a1b2c3d4e5f', '--text', '別に直す')
+        self.assertEqual((self.held(), len(self.now)), ([], 1))
+
 
 if __name__ == '__main__':
     unittest.main()
