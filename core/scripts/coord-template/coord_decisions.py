@@ -2,6 +2,7 @@
 # coord.py (窓口) と coord-decision (担当) と sync_live.py が使う。書き込みは file_lock で重ならないようにする
 import contextlib, fcntl, json, os, re, subprocess, time
 import codehost
+import coord_closed
 import coord_lang
 import layers
 import runtime
@@ -372,8 +373,7 @@ def read_reports(dash):
 def read_items(dash):
     """一覧の記録のチケット {id: チケット} (開いた・閉じた・待ち・下書き・保留)"""
     try:
-        with open(os.path.join(dash, 'state.json'), encoding='utf-8') as f:
-            state = json.load(f)
+        state = coord_closed.load(os.path.join(dash, 'state.json'))
     except (OSError, ValueError):
         return {}
     items = {str(t.get('id')): dict(t) for k in ITEM_LISTS for t in state.get(k) or [] if isinstance(t, dict) and t.get('id')}
@@ -569,8 +569,7 @@ def answer_rows(dash, rows):
     決定の記録は担当へ渡した答えだけを積むので、窓口のチケットへの答え (例: 作業の許可を聞くチケットへの答え) が find に出なかった"""
     def load(name, default):
         try:
-            with open(os.path.join(dash, name), encoding='utf-8') as f:
-                return json.load(f)
+            return coord_closed.load(os.path.join(dash, name))
         except (OSError, ValueError):
             return default
     answers = load('answers.json', [])

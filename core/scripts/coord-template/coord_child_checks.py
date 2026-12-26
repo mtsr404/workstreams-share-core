@@ -5,10 +5,10 @@
 - 暗い図: チケットの図 (PNG・JPEG) の平均の明るさが DARK_LUMA より暗い、または開くページ (HTML) が OS の暗い配色に切り替わる書き方なら止める。
   文を読む確認では地の色が見えないため、画素で測る
 - 同じ件への本人の前のコメント: 読み手 (item_reader) に渡し、言われたことが入っていないかを読ませる"""
-import json
 import os
 import re
 
+import coord_closed
 import layers
 
 DARK_LUMA = 110  # 0 (黒)〜255 (白)。明るい地の画面は 200 を超え、暗い配色の画面は 60 前後
@@ -115,10 +115,8 @@ def stem(name):
 def past_comments(dash, child, name, limit=COMMENTS_MAX):
     """同じ担当の同じ件 (名前の幹が同じチケット) への本人のコメント [(時刻, チケット, 原文)]、古い順の最後の limit 件"""
     try:
-        with open(os.path.join(dash, 'answers.json'), encoding='utf-8') as f:
-            answers = json.load(f)
-        with open(os.path.join(dash, 'state.json'), encoding='utf-8') as f:
-            state = json.load(f)
+        answers = coord_closed.load(os.path.join(dash, 'answers.json'))
+        state = coord_closed.load(os.path.join(dash, 'state.json'))
     except (OSError, ValueError):
         return []
     owners = {t.get('id'): (t.get('child') or t.get('task')) for k in ('todo', 'todo_waiting', 'questions') for t in state.get(k) or [] if isinstance(t, dict)}

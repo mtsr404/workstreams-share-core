@@ -6,6 +6,7 @@
 
 - `config.json`: 取り組みの id (run_id)・ポート・本人の名前・作業の記録の区分・担当 (`<worktree 名>: <sessionId>`)。担当を足したら 1 行足して `./restart.sh sync`
 - `dashboard/state.json`: 画面の内容。**coord.py で書く** (ロック・本人の名前の置き換え・updated_at)。手書きしない
+- `dashboard/closed-items.<n>.jsonl`: 閉じたチケット。追記だけのファイルで、`state.json` の `questions` がどこまで確定したかを指す (分けてある窓口だけ)。`state.json` を `json.load` で直に読むと閉じたチケットが見えないので、スクリプトから読むときは `coord_common.read_json` か `coord_closed.load` を使う。件数と読めるかを見る: `python3 coord_closed.py status dashboard/state.json`。1 つのファイルに戻す: `join` (前のバージョンへ戻すときは入れ替えのスクリプトが先に流す)。確定しなかった行・分けた記録は `dashboard/closed-items-log.jsonl`。閉じたチケットが減った・読めないときは、監視が窓口へ `CLOSED-ITEMS` を送る
 - `dashboard/answers.json`: 本人の回答。`processed_at` が空のものが未処理
 - `dashboard/live.json`: sync_live.py が 60 秒ごとに書く担当の状態
 - worktree の `.scratch/` は作業メモの保存先で、チケットの証拠にしない。窓口と担当の worktree の中に、地図・決定・図・下書き・この窓口のフォルダを置き、git に入れない (リポジトリの除外の設定に足す)。チケットの evidence・タスクを閉じる証拠・要求を済みにする証拠には、`.scratch/` の外のもの (PR・commit・URL・答えの番号・文書のファイル) を使う

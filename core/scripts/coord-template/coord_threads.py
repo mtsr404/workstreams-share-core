@@ -8,6 +8,7 @@ import json, os, re, shutil, time
 
 from coord_common import DASH, STATE, ANSWERS, LIVE, read_json, read_jsonl, write_json_atomic, file_lock, quadrant, important_rank  # noqa: F401
 import coord_chat
+import coord_closed
 import coord_topics
 import layers
 
@@ -271,7 +272,7 @@ def backup(files, stamp=None):
     for f in files:
         if os.path.exists(f):
             dst = f'{f}.bak-threads-{stamp}'
-            shutil.copy2(f, dst)
+            (coord_closed.backup if f == STATE else shutil.copy2)(f, dst)
             out.append(dst)
     return out
 

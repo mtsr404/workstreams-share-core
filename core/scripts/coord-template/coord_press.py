@@ -9,6 +9,7 @@ import json
 import os
 import time
 
+import coord_approved
 import coord_common
 from coord_common import DASH, TODO_WAITING
 
@@ -56,6 +57,22 @@ def answer_refusal(data, state, answers):
     if last > str(data.get('last_at') or ''):  # last_at は、押した時の画面が知っていた最後の答えの時刻
         return 'answered'
     return None if same_content(then, item) else 'changed'
+
+
+def no_commit(data, state):
+    """押した時に見えていた内容に、コミットの記録がまだ無かった PR。答えに残す欄 {'no_commit': [PR]} (無ければ空)。
+    出した直後は記録がまだ入っていないので、答えは受け取る。その答えがどのコミットを指すかは、窓口がチケットの本文のコミットと照らす"""
+    then = data.get('press_seen')
+    item = item_of(state, data.get('question_id')) if isinstance(then, dict) else None
+    left = [n for n in coord_approved.asked_prs(item) if not (then.get('heads') or {}).get(n)] if item else []
+    return {'no_commit': left} if left else {}
+
+
+def no_commit_note(answer):
+    """窓口に見せる、コミットの記録がまだ無かった答えの 1 行。無ければ空"""
+    left = answer.get('no_commit') or []
+    return (f"コミットの記録がまだ無かった (PR {', '.join(map(str, left))}): 押した時の画面に、コミットの記録が入っていなかった。"
+            '承認として渡す前に、チケットの本文のコミットと照らす') if left else ''
 
 
 def flag_refusal(data, state):

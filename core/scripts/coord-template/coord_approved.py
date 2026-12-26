@@ -36,12 +36,17 @@ def shown_at(item):
     return max(str(item.get(k) or '') for k in ('published_at', 'reply_at', 'replaced_at'))
 
 
-def wanted(item):
-    """頭を記録する PR の番号 [番号]。入れる承認を聞くチケットだけ。もう今の見せ方で記録してあれば空"""
+def asked_prs(item):
+    """チケットが入れる承認を聞いている PR の番号 [番号]。入れる承認を聞くチケットでなければ空"""
     import coord_ask_gates as gates
     if not words() or not item.get('pr') or not shown_at(item) or not gates.ordered_item(item):
         return []
-    prs = [n for n in (gates.pr_number(p) for p in coord_common.pr_field_refs(item.get('pr'))) if n]
+    return [n for n in (gates.pr_number(p) for p in coord_common.pr_field_refs(item.get('pr'))) if n]
+
+
+def wanted(item):
+    """頭を記録する PR の番号 [番号]。もう今の見せ方で記録してあれば空"""
+    prs = asked_prs(item)
     kept = item.get('pr_head') or {}
     return [n for n in prs if kept.get('shown_at') != shown_at(item) or n not in (kept.get('heads') or {})]
 

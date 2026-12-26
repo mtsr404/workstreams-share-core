@@ -14,7 +14,7 @@ import os
 import re
 import sys
 
-from coord_report import find_child, runtime, agent, layers  # noqa: F401
+from coord_report import coord_closed, find_child, runtime, agent, layers  # noqa: F401
 
 # 窓口が担当を作るときの依頼 (child-protocol.md の取り決めの頭)。担当の最初の発言として残る
 def child_dispatch():
@@ -189,8 +189,7 @@ def known_children(coord_dir, config):
     """窓口が作った担当の名前: config の children と、一覧のカード (外した担当の children_archived も)"""
     names = set(config.get('children') or {})
     try:
-        with open(os.path.join(coord_dir, 'dashboard', 'state.json'), encoding='utf-8') as f:
-            state = json.load(f)
+        state = coord_closed.load(os.path.join(coord_dir, 'dashboard', 'state.json'))
         if isinstance(state, dict):
             names |= {c.get('key') for k in ('children', 'children_archived') for c in state.get(k) or [] if isinstance(c, dict)}
     except (OSError, ValueError):

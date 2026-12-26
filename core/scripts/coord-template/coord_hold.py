@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 
+import coord_closed
 import coord_lang
 from coord_common import DASH, HEAVY_ITEM_KEYS, TODO_WAITING
 
@@ -35,7 +36,7 @@ def declared(entry):
 
 
 def held_items(state):
-    return [t for t in state.get('questions') or [] if isinstance(t, dict) and isinstance(t.get('held'), dict)]
+    return coord_closed.held(state)
 
 
 def rows_of(item):

@@ -6,6 +6,8 @@
 見直しの遅れ: 見直しの時刻を過ぎたタスク。保留の欄は待つと決めた物なので、遅れにも誤りにも数えない (誤りの一種だが、記録が壊れたのではなく見直しが遅れているだけなので、バーでは分けて出す。late と、番の人 turn を付ける)。
 誤り: 記録が食い違っているタスク。見直しの時刻を過ぎた・一覧に無いチケットを待っている・進める人が無い (保留と本人の欄は除く)"""
 
+import coord_closed
+
 NO_MOVER_OK = ('on_hold', 'human')  # 保留と、本人が自分で進めるタスクの欄は、進める人が無くてよい
 ITEM_LISTS = ('todo', 'todo_waiting', 'todo_drafts', 'questions')  # 本人の一覧・待ち・下書き・保留 (閉じたチケット)
 
@@ -34,7 +36,7 @@ def _error(sec, row, now, items):
 
 def summary(state, now):
     """{open: 途中の数, errors: [{id, what, why, who}]}。now は 'YYYY-MM-DD HH:MM' (記録の時刻と同じローカルの時刻)"""
-    items = {t.get('id') for k in ITEM_LISTS for t in state.get(k) or [] if isinstance(t, dict)}
+    items = {t.get('id') for k in ITEM_LISTS if k != coord_closed.KEY for t in state.get(k) or [] if isinstance(t, dict)} | coord_closed.ids(state)
     total, errors, by_mover = 0, [], {}
     for sec, row in _rows(state):
         total += 1

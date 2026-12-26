@@ -12,6 +12,7 @@ import time
 import layers
 import machine
 import coord_chat_flags
+import coord_closed
 import runtime
 import coord_common
 from coord_common import CLOSED_STAGES, DASH, HEAVY_ITEM_KEYS, read_json, spaced, transcript_paths, work_stages, write_json_atomic
@@ -170,7 +171,7 @@ def backup_state(state_path, day, base=None):
     """state.json と config.json を夜の記録にコピー、古い記録は KEEP_BACKUPS 夜分だけ残す"""
     dest = os.path.join(base or NIGHT_DIR, 'backup', day)
     os.makedirs(dest, exist_ok=True)
-    shutil.copy2(state_path, os.path.join(dest, 'state.json'))
+    coord_closed.backup(state_path, os.path.join(dest, 'state.json'))
     config = os.path.join(os.path.dirname(os.path.dirname(state_path)), 'config.json')
     if os.path.exists(config):
         shutil.copy2(config, os.path.join(dest, 'config.json'))

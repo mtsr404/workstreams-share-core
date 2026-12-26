@@ -19,6 +19,7 @@ git を使う (register で worktree の根を git rev-parse で引く)。
 """
 import argparse, json, os, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'coord-template'))  # レイヤーのインターフェース (layers・runtime・machine) を読む
+import coord_closed  # noqa: E402
 import layers  # noqa: E402
 import machine  # noqa: E402
 import runtime  # noqa: E402
@@ -71,8 +72,7 @@ def registry():
 
 def read_json(path, default):
     try:
-        with open(path, encoding='utf-8') as f:
-            return json.load(f)
+        return coord_closed.load(path)
     except (FileNotFoundError, ValueError):
         return default
 

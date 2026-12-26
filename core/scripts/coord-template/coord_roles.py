@@ -12,6 +12,7 @@ import json
 import os
 import re
 
+import coord_closed
 import layers
 import runtime
 
@@ -31,8 +32,7 @@ def registry_paths(pattern=None):
 
 def read_json(path, default):
     try:
-        with open(path, encoding='utf-8') as f:
-            return json.load(f)
+        return coord_closed.load(path)
     except (OSError, ValueError, TypeError):
         return default
 

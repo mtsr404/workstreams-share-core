@@ -22,6 +22,7 @@ import shlex
 import time
 
 import agent
+import coord_closed
 import runtime
 
 def model():
@@ -157,8 +158,7 @@ def requests_done_of(command):
 
 def _read(path, default):
     try:
-        with open(path, encoding='utf-8') as f:
-            return json.load(f)
+        return coord_closed.load(path)
     except (OSError, ValueError):
         return default
 

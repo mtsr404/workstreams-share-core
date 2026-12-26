@@ -3,6 +3,7 @@ import contextlib, fcntl, hashlib, json, os, re, subprocess, sys, tempfile, time
 from urllib.parse import urlparse
 
 import agent
+import coord_closed
 import coord_lang
 import codehost
 import coord_findings
@@ -481,24 +482,15 @@ def load_config():
 
 def read_json(path, default):
     try:
-        with open(path, encoding='utf-8') as f:
-            return json.load(f)
+        return coord_closed.load(path)
     except FileNotFoundError:
         return default
 
 
 def write_json_atomic(path, obj):
-    # 一時ファイルは書くたびに別の名前にする。決め打ちの .tmp だと、PC 全体で共有するファイル (coord-host-notified.json) を
-    # 窓口ごとの監視が同時に書いたとき、片方の入れ替えが「ファイルが無い」で落ちる
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=os.path.basename(path) + '.', suffix='.tmp')
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump(obj, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        raise
+    # 閉じたチケットを分けた state.json は、閉じた分を先に別のファイルへ追記してから書く (coord_closed)
+    if not coord_closed.write(path, obj):
+        coord_closed.replace(path, obj)
 
 
 def read_jsonl(path, tail_bytes=None):

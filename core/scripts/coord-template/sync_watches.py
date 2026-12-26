@@ -9,6 +9,7 @@ import runtime
 import coord_flow
 import coord_busy
 import coord_wake
+import coord_closed
 import coord_common
 import coord_events
 import coord_route
@@ -660,6 +661,32 @@ def watch_item_tasks(state=None, notify=None, children=None):
     if now != told:
         _sync_live.write_json_atomic(path, now)
     return sorted(new)
+
+
+def watch_closed_items(state=None, notify=None):
+    """閉じたチケットが前に見た時より減ったか、読めなくなったら窓口へ通知する。一覧へ戻した分は、減っても通知しない。
+    減ったままでは、本人の答えと承認の照合が静かに外れる。同じ理由では 1 回だけ"""
+    path = os.path.join(_sync_live.DASH, 'closed-items-seen.json')
+    seen = _sync_live.read_json(path, {}) or {}
+    send = notify or _sync_live.notify_coordinator
+    state = _sync_live.read_json(_sync_live.STATE, None) if state is None else state
+    if not isinstance(state, dict):
+        return None
+    try:
+        now = {str(i) for i in coord_closed.ids(state) if i is not None}
+    except coord_closed.ClosedUnreadable as e:
+        if seen.get('error') != str(e) and send('CLOSED-ITEMS 閉じたチケットを読めない', f'{e}\n答えの照合と、閉じたチケットを読むコマンドはエラーで止まる。'
+                                                '本人の一覧と答えの受け取りは動く。夜の控え (night/backup) から戻す'):
+            _sync_live.write_json_atomic(path, {**seen, 'error': str(e)})
+        return None
+    before = seen.get('ids') or []
+    back, lost = coord_closed.shrunk(before, state)
+    if lost and not send(f'CLOSED-ITEMS 閉じたチケットが {len(before)} 件から {len(now)} 件に減った', f'一覧・待ち・下書きにも無い物が {len(lost)} 件: '
+                         + ' '.join(lost[:20]) + (f'\n一覧などに戻した物は {len(back)} 件' if back else '') + '\n消した覚えが無ければ、夜の控え (night/backup) から戻す'):
+        return None
+    if set(before) != now or 'error' in seen:
+        _sync_live.write_json_atomic(path, {'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'ids': sorted(now)})
+    return lost
 
 
 UNOWNED_PRS_SEEN = os.path.join(_sync_live.DASH, 'unowned-prs-seen.json')

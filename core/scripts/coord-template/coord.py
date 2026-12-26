@@ -27,6 +27,7 @@ if __name__ == '__main__':  # 分けたモジュールが import coord で、動
     sys.modules.setdefault('coord', sys.modules['__main__'])
 import agent
 import codehost
+import coord_closed
 import coord_common
 import layers
 import machine
@@ -40,6 +41,7 @@ import coord_checkpoints
 import coord_decisions
 import coord_events
 import coord_night
+import coord_press
 import coord_worktree_gc
 import coord_topics
 import coord_rejections
@@ -116,7 +118,7 @@ class StateEdit:
         try:
             if exc_type is None:
                 # 表示用の文字列の本人の名前は「あなた」に置き換えて書く (止めない)
-                self.state = replace_owner_names(self.state)
+                self.state = coord_closed.mapped(self.state, replace_owner_names)
                 # 本人に見えるチケットの本文を、レイヤーの OWNER_TEXT_FIXES で直す (「(タスク ◯◯)」を外すなど。止めない)
                 changes, warns = coord_common.plain_owner_items(self.state)
                 # PR の番号があるチケットに PR を開くリンクを足す (止めない)
@@ -736,6 +738,8 @@ def night(a):
         stale = coord_night.stale_rows(s, now_s)
         linked, open_rows = coord_night.linked_rows(s)
         overdue = coord_night.overdue_checks(s, NOW())
+    with file_lock(STATE):
+        coord_closed.compact(STATE)  # 書き直しで残った古い行を片付ける
     plans = [r['id'] for r in coord_decisions.due_plans(coord_decisions.read_rows(DASH), NOW())]
     if moved:
         with open(os.path.join(coord_night.NIGHT_DIR, coord_night.DETAIL_FILE), 'a', encoding='utf-8') as f:
@@ -1096,8 +1100,9 @@ def answers_pending(a):
         print('未処理の回答はない')
     titles = {t['id']: t['title'] for t in read_json(STATE, {}).get('todo', []) + read_json(STATE, {}).get('questions', [])}
     for i, x in rows:
+        note = coord_press.no_commit_note(x)
         title = titles.get(x['question_id']) or (f"依存の図のカード「{x['about'].get('card')}」への指摘" if isinstance(x.get('about'), dict) else '?')
-        print(f"[{i}] {x['at']} {x['question_id']} ({title})\n    選択: {' / '.join(x.get('choices', [])) or '-'}\n    記述: {x.get('note') or '-'}")
+        print(f"[{i}] {x['at']} {x['question_id']} ({title})\n    選択: {' / '.join(x.get('choices', [])) or '-'}\n    記述: {x.get('note') or '-'}" + (f'\n    {note}' if note else ''))
 
 
 def answers_latest(a):
@@ -1121,8 +1126,9 @@ def answers_show(a):
         if not 0 <= idx < len(answers):
             die(f'answers[{idx}] がない (0〜{len(answers) - 1})')
         x = answers[idx]
+        note = coord_press.no_commit_note(x)
         print(f"[{idx}] {x.get('at')} {x.get('question_id')}\n    選択: {' / '.join(x.get('choices') or []) or '-'}\n    記述: {x.get('note') or '-'}"
-              f"\n    処理: {x.get('processed_at') or '未処理'} / 渡し: {x.get('relayed_at') or '-'} {x.get('relayed_to') or ''}")
+              f"\n    処理: {x.get('processed_at') or '未処理'} / 渡し: {x.get('relayed_at') or '-'} {x.get('relayed_to') or ''}" + (f'\n    {note}' if note else ''))
 
 
 def answers_done(a):

@@ -11,7 +11,7 @@
 | `night_report_at` の時刻 | sync_live | 窓口へ `NIGHT-TIDY-REPORT`。窓口は結果のチケットと、担当が下書きした件を一覧に出す |
 
 窓口のスクリプトが済ませること (1 と 4):
-- 片付けの前に state.json と config.json の記録を `dashboard/night/backup/<日付>/` に取る (7 夜分)
+- 片付けの前に state.json と config.json の記録を `dashboard/night/backup/<日付>/` に取る (7 夜分)。閉じたチケットを別のファイルに分けていても、記録の state.json は全部入った 1 つのファイル
 - 閉じた・本人が消した担当のカードを外す (`child archive`。一覧にチケットが残っている担当は外さず、結果に書く)
 - カードもセッションも無い worktree (閉じた担当の worktree) を消す (`worktree gc --apply`)。書き換えが残る物は消さずに、理由を結果の `tidy.worktrees.kept` に書く
 - 外した担当宛ての届かない決まりの宛先を外し、全員に届いた決まりを `rules_done` へ移す

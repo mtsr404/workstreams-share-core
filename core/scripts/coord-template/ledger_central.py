@@ -29,6 +29,7 @@ import hashlib
 import signal
 import time
 
+import coord_closed
 import layers
 import urllib.error
 import urllib.parse
@@ -286,7 +287,8 @@ OWNER_ITEM_KEYS = ('todo', 'questions', 'todo_waiting', 'todo_drafts')
 def owner_items(state):
     """本人のチケットの id (一覧・質問・待ち・下書き)。取り下げの出典に使える"""
     s = state if isinstance(state, dict) else {}
-    return sorted({str(t.get('id')) for k in OWNER_ITEM_KEYS for t in s.get(k) or [] if isinstance(t, dict) and t.get('id') is not None})
+    got = {t.get('id') for k in OWNER_ITEM_KEYS if k != coord_closed.KEY for t in s.get(k) or [] if isinstance(t, dict)} | coord_closed.ids(s)
+    return sorted(str(i) for i in got if i is not None)
 
 
 def _apply(state, body):

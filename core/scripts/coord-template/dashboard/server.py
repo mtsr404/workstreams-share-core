@@ -9,6 +9,7 @@ from coord_common import (opens_without_login, next_morning, DASH, STATE, ANSWER
                           read_json, replace_owner_names, write_json_atomic, auto_relay_child, resolve_worktree)
 import coord_ask_gates  # noqa: E402
 import coord_ci_cost  # noqa: E402
+import coord_closed  # noqa: E402
 import coord_common  # noqa: E402
 import agent  # noqa: E402
 import layers  # noqa: E402
@@ -66,7 +67,7 @@ def state_view(state, answers, requests=None, quiet=None):
     if requests is not None:
         view['request_band'] = coord_requests.band(coord_requests._shape(requests), state, quiet)
     shown_ids = {t.get('id') for t in view['todo'] if isinstance(t, dict)}
-    return view, [a for a in answers if a.get('question_id') in shown_ids], len(answers), len(state.get('questions') or [])
+    return view, [a for a in answers if a.get('question_id') in shown_ids], len(answers), coord_closed.count(state)
 
 
 COPY_TEXT_MAX = 20000
@@ -1026,6 +1027,7 @@ class Handler(SimpleHTTPRequestHandler):
                 said = ' / '.join([*map(str, entry['choices']), entry['note'].strip()]).strip(' /')
                 log_line(f"答えを受け取らなかった ({why}): {entry['question_id']}")
                 return self._json(409, {'why': why, 'error': coord_press.refuse(why, entry['question_id'], entry.get('press'), said, st)})
+            entry.update(coord_press.no_commit(data, st))
             answers.append(entry)
             write_json_atomic(ANSWERS, answers)
             idx = len(answers) - 1
@@ -1079,7 +1081,7 @@ def read_json_unchanged(path, default):
             hit, key = _READ_CACHE.get(path), key_now()
             if hit and hit[0] == key:
                 return hit[1]
-            value = read_json(path, default)
+            value = coord_closed.load(path, shared=True)  # 書き換えない読み手だけなので、閉じたチケットは前に読んだ物を使い回す
             _READ_CACHE[path] = (key, value)
             return value
     except OSError:
@@ -1169,6 +1171,8 @@ def notify_answer(idx, entry, held=False):
     except Exception as e:  # noqa: BLE001  記録に失敗しても inbox へは通知する (回答を落とさない)
         log_line(f'回答 answers[{idx}] を受付の記録に書けなかった: {e!r}')
     body = f"answers[{idx}] {entry['at']}\n選択: {' / '.join(entry['choices']) or '-'}\n記述: {entry['note'] or '-'}\n処理したら coord.py answers done {idx}"
+    if coord_press.no_commit_note(entry):
+        body += '\n' + coord_press.no_commit_note(entry)
     if held:
         body += f"\n窓口のスクリプトがチケットを保留の画面へ移した (閉じなくてよい)。窓口は担当とタスク・要求を保留にする。保留の意味でなければ coord.py todo unhold {entry['question_id']}"
     if not child:

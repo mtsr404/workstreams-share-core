@@ -122,6 +122,17 @@ class Answer(Base):
         self.put(item(pr_head={'heads': {'41': A}}))
         self.assertEqual(self.send('/api/answer', body)[0], 200)
 
+    def test_an_answer_without_a_commit_record_says_so(self):
+        """押した画面にコミットの記録がまだ無かった答えは、受け取った上でそう残し、窓口に見せる"""
+        with mock.patch.object(P.coord_approved, 'asked_prs', lambda t: ['41'] if t.get('pr') == '41' else []):
+            body = self.body()
+            self.put(item(pr_head={'heads': {'41': A}}))
+            self.assertEqual(self.send('/api/answer', body)[0], 200)
+            self.assertEqual(self.send('/api/answer', self.body('p-2', last_at='2031-08-19 10:00:00'))[0], 200)  # 記録が入った後の画面から
+        self.assertEqual([a.get('no_commit') for a in self.rows()], [['41'], None])
+        self.assertIn('コミットの記録がまだ無かった (PR 41)', P.no_commit_note(self.rows()[0]))
+        self.assertEqual(P.no_commit_note(self.rows()[1]), '')
+
     def test_marks_that_do_not_change_what_the_owner_sees(self):
         body = self.body()
         self.put(item(models=['x'], drafted_at='2031-03-04 09:00:00', priority='早く', edited_by_coord=['why']))

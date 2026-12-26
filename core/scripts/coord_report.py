@@ -31,6 +31,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'coord-template'))  # レイヤーのインターフェース (layers・runtime・agent) を読む
 import agent  # noqa: E402
+import coord_closed  # noqa: E402
 import codehost  # noqa: E402
 import layers  # noqa: E402
 import runtime  # noqa: E402
@@ -296,8 +297,7 @@ def task_commits(row_id, cwd=None, run=subprocess.run):
 def task_text(coord_dir, row_id, message=None, commits=task_commits):
     """coord-report task の出力。行が無ければ None。message は inbox の 1 通を引く関数 (既定は実行環境の inbox_message)"""
     try:
-        with open(os.path.join(coord_dir, 'dashboard', 'state.json'), encoding='utf-8') as f:
-            state = json.load(f)
+        state = coord_closed.load(os.path.join(coord_dir, 'dashboard', 'state.json'))
     except (OSError, ValueError):
         return None
     found = find_task(state, row_id)

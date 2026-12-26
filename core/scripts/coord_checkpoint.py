@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 
-from coord_report import find_child, runtime, layers, words_help
+from coord_report import coord_closed, find_child, runtime, layers, words_help
 
 FOLDER = os.path.join('.scratch', 'coord-points')  # .scratch は git に入れないフォルダ (担当が誤って commit しない)
 CHILD_SIDE_SKIP = ('id の欄が無い', 'task の欄が無い')  # id と task は窓口が取り込むときに付ける
@@ -422,8 +422,7 @@ def cmd_pull(a, common, dash, root):
     """読むだけ: 一覧の今のチケットを JSON で出す。担当が直す前に、窓口が直した後の文や計画の要約 (plan_summary) を読むための口。
     担当が窓口の記録を自分で開くと、本体の守りのフックに書き込みと読まれて止められていた (閉じた担当の振り返り)"""
     try:
-        with open(os.path.join(dash, 'state.json'), encoding='utf-8') as f:
-            state = json.load(f)
+        state = coord_closed.load(os.path.join(dash, 'state.json'))
     except (OSError, ValueError) as e:
         print(f'一覧の記録を読めなかった: {e}', file=sys.stderr)
         return 1
