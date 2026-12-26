@@ -712,6 +712,9 @@ def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None, alon
     並びから抜ける PR のうち済んでいないものは、drop に書いたときだけ外す。書く前の表は残す (restore_order で戻す)。
     alone は組に入れずに 1 本で入れる理由で、no なら組に戻す。by は入れる担当で、no ならタスクの担当に戻す。insert (PR, 目印の PR) は、1 本を目印の次に置く (表にあれば動かす)。書いた後の行"""
     path = _path(ORDER)
+    hold = merge_hold(pr_number(pr)) if pr and state == 'go' else ''
+    if hold:
+        raise ValueError(f'書き換えなかった。{pr_word(pr)} を go にできない。{hold}')
     with file_lock(path):
         rows = order_rows()
         before = json.loads(json.dumps(rows))
@@ -806,6 +809,9 @@ def turn_refusal(pr, dash=None, is_merged=None, me=None, children=()):
                 return None  # ほかのブランチへ入れる PR は、この表で順番を決めていない
         return f'{pr_word(pr)} は窓口の決めた順番の表に無いので、まだ入れない。窓口が表に足し、順番が来たら監視が通知する'
     asking = asking_prs(rows, read('state.json', {}), read('answers.json', []))
+    hold = merge_hold(pr)
+    if hold:
+        return f'{pr_word(pr)} は、まだ入れない。{hold}。外れたら監視が順番を通知する'
     held = next((r for r in rows if pr_number(r['pr']) == pr and r.get('state') == 'hold'), None)
     if held:
         return f"{pr_word(pr)} は、窓口が止めている{': ' + str(held['note']) if held.get('note') else ''}。窓口が外し、順番が来たら監視が通知する"

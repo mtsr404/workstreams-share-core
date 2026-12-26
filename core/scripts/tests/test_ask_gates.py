@@ -625,6 +625,18 @@ class Order(Base):
             self.assertEqual(len(self.sent), 2)  # 締める前に通知した組も、始められるようになったのでもう一度送る
             self.assertEqual((self.batch(rows, runner='child-b'), self.sent), ([], []))
 
+    def test_nobody_puts_a_pr_in_while_the_branch_is_held(self):
+        """入れる先を締めた後も、前に通知を受けた担当は入れられ、窓口は go と書けた"""
+        g.set_order(['11', '12'])
+        g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {'turn:11': '2015-04-13 06:00:00'})
+        with mock.patch.object(g, 'merge_hold', side_effect=lambda pr: '' if pr == '12' else '刷り直しの確認中'), mock.patch.object(g, 'approved_refusal', return_value=None):
+            self.assertIn('刷り直しの確認中', g.turn_refusal('11', self.dir, lambda p: False))
+            with self.assertRaisesRegex(ValueError, '刷り直しの確認中'):
+                g.set_order(pr='#11', state='go')
+            g.set_order(pr='11', state='wait', note='書き換えはできる')
+            g.set_order(pr='12', state='go')  # 止めていない PR
+            self.assertEqual([r['state'] for r in g.order_rows()], ['wait', 'go'])
+
     def test_hold_is_read_from_the_layer(self):
         with FakeLayers(project={'impl': "def MERGE_HOLD(pr):\n    return '確認中' if pr == '11' else 1 / 0\n"}):
             self.assertEqual((g.merge_hold('11'), g.merge_hold('12')), ('確認中', ''))  # 読めなければ締めていないと数える
