@@ -519,14 +519,7 @@ def mover_notification(state, notified, now_s, remind=None):
 def absorb_row_reports(notified, now_s):
     """担当の持つタスクの進みの報告を、窓口が読まなくてもタスクの状態に書き写す (1 分ごと)"""
     try:
-        with file_lock(_sync_live.STATE):
-            state = _sync_live.read_json(_sync_live.STATE, {})
-            seen = _sync_live.read_json(coord_common.REPORTS_READ, {})
-            reports = {name: coord_common.read_reports(name) for name in seen.keys() | set(coord_common.unread_reports())}
-            _, new_seen, touched = coord_movers.absorb_row_reports(state, reports, seen, now_s=now_s, tied=coord_requests.tied_rows(_sync_live.DASH))
-            if touched or any(n != seen.get(c, 0) for c, n in new_seen.items()):
-                _sync_live.write_state(state, 'sync_live:担当のタスクの報告')
-                _sync_live.write_json_atomic(coord_common.REPORTS_READ, new_seen)
+        state = coord_movers.take_row_reports(_sync_live.STATE, 'sync_live:担当のタスクの報告', now_s)
         everyone = {os.path.basename(f)[:-6] for f in glob.glob(os.path.join(coord_common.REPORTS, '*.jsonl'))}
         coord_owner_words.close_said_done(state, {c: coord_common.read_reports(c) for c in everyone})  # 担当がタスクか報告で「w-… 済み」と返した発言を一覧でも片付ける
     except Exception as e:  # noqa: BLE001  取り込めなくても監視は止めない (窓口が今までどおり読む)

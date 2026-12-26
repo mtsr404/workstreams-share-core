@@ -1037,6 +1037,7 @@ def reports_done(a):
 def reports(a):
     if getattr(a, 'sub', None) == 'done':
         return reports_done(a)
+    start = read_json(REPORTS_READ, {})
     unread = unread_reports()
     if not unread:
         print('未読の報告はない')
@@ -1045,9 +1046,15 @@ def reports(a):
         for r in rows:
             print(f"  [{r.get('at')}] {r.get('text')}")
     if unread and not a.peek:
+        # 既読にする前に、タスクの報告を state.json に書き写す (監視は既読の位置より後だけを見るので、先に既読にするとタスクの今の文が古いまま残る)
+        try:
+            coord_movers.take_row_reports(STATE, 'coord.py reports')
+        except ledger_central.LedgerUnavailable as e:
+            die(f'報告を既読にしなかった (タスクの記録の保存先の中央が使えず、タスクに書き写せない。中央が戻ったら読み直す): {e}')
         # 読んだ分だけ進める (表示の後に担当が足した行を既読にしない)
-        seen = read_json(REPORTS_READ, {})
-        write_json_atomic(REPORTS_READ, {**seen, **{name: seen.get(name, 0) + len(rows) for name, rows in unread.items()}})
+        with file_lock(STATE):
+            seen = read_json(REPORTS_READ, {})
+            write_json_atomic(REPORTS_READ, {**seen, **{name: max(seen.get(name, 0), start.get(name, 0) + len(rows)) for name, rows in unread.items()}})
 
 
 def unread_reports_report():

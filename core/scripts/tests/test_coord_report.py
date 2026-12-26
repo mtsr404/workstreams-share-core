@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(HERE, '..', 'coord-template'))
 import coord  # noqa: E402
 import coord_common  # noqa: E402
 import coord_report  # noqa: E402
+import ledger_central  # noqa: E402
 from fakes import FakeLayers  # noqa: E402
 
 # 試しの実行環境: 窓口の inbox へ送った通知を記録する (通知の送り方は実行環境のアダプターのテストで確認する)
@@ -120,6 +121,13 @@ class Reports(Base):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
+        self.state = os.path.join(dash, 'state.json')
+        with open(self.state, 'w', encoding='utf-8') as f:
+            json.dump({'ledger': {'found': [{'id': 'row-m', 'status': '数え始め', 'mover': {'kind': 'child', 'name': 'child-k'}}]}}, f)
+        self.central = mock.patch.object(ledger_central, 'write_state', side_effect=lambda path, state, actor, write, read, **k: write(path, state) or [])
+        for p in (mock.patch.object(coord, 'STATE', self.state), self.central):
+            p.start()
+            self.addCleanup(p.stop)
         coord_report.append_report(self.coord_dir, 'child-k', '目盛り 1')
 
     def read(self, peek=False):
@@ -135,6 +143,25 @@ class Reports(Base):
         out = self.read()
         self.assertIn('目盛り 2', out)
         self.assertNotIn('目盛り 1', out)
+
+    def row_status(self):
+        with open(self.state, encoding='utf-8') as f:
+            return json.load(f)['ledger']['found'][0]['status']
+
+    def test_reading_writes_the_row_report_to_the_ledger_first(self):
+        # 監視が見る前に窓口が読んでも、タスクの報告はタスクの今の文になる
+        coord_report.append_report(self.coord_dir, 'child-k', 'row-m 続ける: 棚を数えた')
+        self.assertIn('棚を数えた', self.read())
+        self.assertIn('row-m 続ける: 棚を数えた', self.row_status())
+        self.assertEqual(coord_common.unread_reports(), {})
+
+    def test_reports_stay_unread_when_the_ledger_cannot_be_written(self):
+        coord_report.append_report(self.coord_dir, 'child-k', 'row-m 続ける: 棚を数えた')
+        with mock.patch.object(ledger_central, 'write_state', side_effect=ledger_central.LedgerUnavailable('止まった')), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.read()
+        self.assertEqual(len(coord_common.unread_reports()['child-k']), 2)
+        self.assertEqual(self.row_status(), '数え始め')
 
     def test_peek_keeps_unread(self):
         self.read(peek=True)

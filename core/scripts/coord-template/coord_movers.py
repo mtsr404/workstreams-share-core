@@ -8,6 +8,7 @@
   coord          窓口が決める。見直しは 24 時間以内
   event:<出来事> / person:<人>   外を待つ。見直しは 14 日以内
 """
+import os
 import re
 import time
 
@@ -348,6 +349,27 @@ def absorb_row_reports(state, reports, seen, now_s=None, tied=()):
                 done.append((child, row['id']))
         new_seen[child] = pos
     return done, new_seen, touched
+
+
+def take_row_reports(state_path, actor, now_s=None):
+    """まだ読んだ扱いでない報告を absorb_row_reports で state.json に書き写し、既読の位置を進める。監視 (1 分ごと) と coord.py reports の両方が呼ぶ。
+    窓口が報告を読む側で呼ばずに既読の位置だけを進めると、監視が見る前に読まれたタスクの報告は、どこからも書き写されない。
+    中央が使えなければ LedgerUnavailable を投げ、既読の位置も動かさない"""
+    import coord_common
+    import coord_requests
+    import ledger_central
+    from coord_common import file_lock, read_json, write_json_atomic
+    with file_lock(state_path):
+        state = read_json(state_path, {})
+        seen = read_json(coord_common.REPORTS_READ, {})
+        reports = {name: coord_common.read_reports(name) for name in seen.keys() | set(coord_common.unread_reports())}
+        _, new_seen, touched = absorb_row_reports(state, reports, seen, now_s=now_s or time.time(), tied=coord_requests.tied_rows(os.path.dirname(state_path)))
+        if touched:
+            for line in ledger_central.write_state(state_path, state, actor, write_json_atomic, read_json):
+                print('ledger store:', line, flush=True)
+        if any(n != seen.get(c, 0) for c, n in new_seen.items()):
+            write_json_atomic(coord_common.REPORTS_READ, new_seen)
+    return state
 
 
 GONE_HAND_S = 30 * 60  # セッションが無くなってからこれだけたったら、持ち物を窓口へ移す (起動し直しの間は移さない)
