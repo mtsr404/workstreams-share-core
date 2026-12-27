@@ -102,6 +102,47 @@ class AnswerAndPrToRows(unittest.TestCase):
         self.assertEqual(hit, ['row-c'])
         self.assertIn('answers[0]', st['ledger']['unassigned'][2]['close_candidate'])
 
+    def test_an_answer_that_picks_nothing_marks_no_row(self):
+        for choices in ([], None, ['コメント'], ['差し戻し'], ['差し戻す: 図が小さい', 'コメント']):
+            st = json.loads(json.dumps(STATE))
+            self.assertEqual(cc.mark_close_candidates(st, 'item-p', 0, {**ANSWERS[0], 'choices': choices, 'note': 'これは何の色?'}, '2015-03-14 10:01'), [], choices)
+            self.assertNotIn('close_candidate', json.dumps(st))
+        for choices in (['濃い色にする', 'コメント'], ['コメント欄を下に置く']):  # 選択肢も選んでいれば、答え
+            st = json.loads(json.dumps(STATE))
+            self.assertEqual(cc.mark_close_candidates(st, 'item-p', 0, {**ANSWERS[0], 'choices': choices}, '2015-03-14 10:01'), ['row-c'], choices)
+
+    def test_only_the_row_of_the_ticket_is_marked(self):
+        rows = [{'id': 'row-own', 'what': 'item-p で色を決める', 'mover': {'kind': 'child', 'name': 'worker-e'}},
+                {'id': 'row-wait', 'what': '答えの後に描く', 'mover': {'kind': 'owner', 'name': 'item-p'}},
+                {'id': 'row-said', 'what': '別の図', 'status': 'item-p と同じ許可を待つ', 'mover': {'kind': 'child', 'name': 'worker-e'}},
+                {'id': 'row-next', 'what': '別の図', 'blocked_by': [{'on': 'item-p'}], 'mover': {'kind': 'child', 'name': 'worker-e'}}]
+        for place in ('todo', 'todo_waiting', 'questions'):
+            st = {place: [{'id': 'item-p', 'task': 'row-own'}], 'ledger': {'found': json.loads(json.dumps(rows))}}
+            self.assertEqual(cc.mark_close_candidates(st, 'item-p', 0, ANSWERS[0], '2015-03-14 10:01'), ['row-own', 'row-wait'], place)
+        st = {'todo': [{'id': 'item-p', 'task': 'row-long'}], 'ledger': {'found': [{'id': 'row-long', 'what': '図を全部作る'}]}}
+        self.assertEqual(cc.mark_close_candidates(st, 'item-p', 0, ANSWERS[0], '2015-03-14 10:01'), [])  # 何枚も聞きながら続く仕事
+
+    def test_a_mark_can_be_taken_off(self):
+        st = json.loads(json.dumps(STATE))
+        cc.mark_close_candidates(st, 'item-p', 0, ANSWERS[0], '2015-03-14 10:01')
+        before = json.loads(json.dumps(STATE))
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 's.json')
+            with open(path, 'w') as f:
+                json.dump(st, f)
+            out = io.StringIO()
+            with mock.patch.object(coord, 'STATE', path), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                with mock.patch.object(sys, 'argv', ['coord.py', 'ledger', 'uncandidate', 'row-c', 'row-a']):
+                    coord.main()
+                with self.assertRaises(SystemExit), mock.patch.object(sys, 'argv', ['coord.py', 'ledger', 'uncandidate', 'row-zz']):
+                    coord.main()
+            with open(path) as f:
+                left = json.load(f)['ledger']
+        self.assertNotIn('close_candidate', json.dumps(left))
+        self.assertEqual([r['id'] for r in left['unassigned']], [r['id'] for r in before['ledger']['unassigned']])  # タスクは残る
+        self.assertIn('row-c: 閉じる候補から外した (answers[0]', out.getvalue())
+        self.assertIn('row-a: 閉じる候補でない', out.getvalue())
+
     def test_merged_pr_closes_rows_but_not_release_waits_or_fixes(self):
         st = json.loads(json.dumps(STATE))
         done = cc.close_rows_on_merged_pr(st, '2015-03-14 10:02', pr=PRS.get)

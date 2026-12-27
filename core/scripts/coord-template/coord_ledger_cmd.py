@@ -367,6 +367,15 @@ def ledger_link(a):
     print(f'{a.row_id} は {a.on} を待つ ({a.what.strip()})')
 
 
+def ledger_uncandidate(a):
+    """タスクの「閉じる候補」のフラグを外す (タスクは開いたまま)。1 つでも作業の記録に無ければ、どれも外さない"""
+    with _coord.StateEdit() as s:
+        for r in [ledger_row(s, i) for i in dict.fromkeys(a.row_ids)]:
+            was = r.pop('close_candidate', None)
+            r.pop('close_candidate_at', None)
+            print(f"{r['id']}: 閉じる候補から外した ({was})" if was else f"{r['id']}: 閉じる候補でない")
+
+
 def close_plan(a, verb):
     """閉じると開いたタスクが無くなる依頼の決め方 (coord_request_close.plan)。そろっていなければ止める。coord.py が操作の確認の前に 1 回見て、ここではその結果を使う"""
     import coord_request_close

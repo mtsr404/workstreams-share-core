@@ -2183,6 +2183,8 @@ def main():
     x.add_argument('--checked', help='済んでいそうな PR・コミットを確認した結果 (止められたとき)'); x.set_defaults(fn=ledger_hand)
     x = led.add_parser('remind', help='見直しの時刻を過ぎた担当のタスクを担当へ送り直す (監視が呼ぶ)'); x.set_defaults(fn=ledger_remind)
     x = led.add_parser('due'); x.set_defaults(fn=ledger_due)
+    x = led.add_parser('uncandidate', help='タスクの「閉じる候補」のフラグを外す (タスクは開いたまま)')
+    x.add_argument('row_ids', nargs='+'); x.set_defaults(fn=ledger_uncandidate)
     for name in ('link', 'unlink'):
         x = led.add_parser(name, help='タスクに「何が済めば始められるか」を書く / 外す ')
         x.add_argument('row_id'); x.add_argument('--on', required=True, help='待つ相手: タスクの id・担当の名前・出来事 (短い名詞)')
@@ -2361,6 +2363,7 @@ from coord_ledger_cmd import (  # noqa: E402,F401
     ledger_hand,
     ledger_history,
     ledger_link,
+    ledger_uncandidate,
     ledger_remind,
     ledger_row,
     ledger_set,

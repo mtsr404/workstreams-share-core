@@ -3445,11 +3445,22 @@ def rows_for_item(state, item_id):
     return out
 
 
+NOT_PICKED = re.compile(r'\s*(コメント\s*$|差し戻)')  # 選択肢を選んだことにならない choices の言葉
+
+
 def mark_close_candidates(state, item_id, idx, answer, now_str):
-    """答えが届いたチケットに結びつくタスクに「閉じる候補」のフラグを付ける。付けたタスクの id"""
+    """答えが届いたチケットのタスクに「閉じる候補」のフラグを付ける。付けたタスクの id。付けるのは、チケットに結びつくタスクのうち、チケットの task と、そのチケットの答えを待つ本人のタスクだけ
+    (文にチケットの id が出るだけのタスクは、別の仕事のことが多い。task でも id が出ていなければ、何枚も聞きながら続く仕事なので付けない)。質問・差し戻しだけの答えでは、まだ何も決まっていないので付けない"""
+    if all(NOT_PICKED.match(str(c)) for c in answer.get('choices') or []):
+        return []
+    # 閉じたチケットを読むのは重いので、ほかに無いときだけ最後に見る
+    item = next((t for k in ('todo', TODO_WAITING, 'todo_drafts', 'questions') for t in state.get(k) or [] if isinstance(t, dict) and t.get('id') == item_id), {})
     hit = []
     for _, r in rows_for_item(state, item_id):
-        r['close_candidate'] = f"answers[{idx}] {str(answer.get('at') or '')[_MD_HM]} {' / '.join(answer.get('choices') or []) or 'コメント'}"
+        m = r.get('mover') or {}
+        if r.get('id') != (item.get('task') or '') and (m.get('kind'), m.get('name')) != ('owner', item_id):
+            continue
+        r['close_candidate'] = f"answers[{idx}] {str(answer.get('at') or '')[_MD_HM]} {' / '.join(answer['choices'])}"
         r['close_candidate_at'] = now_str
         hit.append(r['id'])
     return hit
