@@ -25,6 +25,10 @@ class PrRefs(unittest.TestCase):
             self.assertEqual(cc.text_pr_refs('#92 を待つ', 'shop-depot', lambda r: {'state': 'open'}), ['depot#92'])
             self.assertEqual(cc.text_pr_refs('#92 を待つ'), [])  # 主のリポジトリの 2 桁は番号と読まない
             self.assertEqual(cc.pr_field_refs('#431・depot #92'), ['#431', 'depot#92'])
+            for value, want in (([431, 432, 433], ['#431', '#432', '#433']), (['431', '#432'], ['#431', '#432']), ([431], ['#431']), (['431'], ['#431']),
+                                (['depot #92', 431, 'depot#93'], ['depot#92', '#431', 'depot#93']), ('431, 432', ['#431', '#432']), (431, ['#431']),
+                                ([], []), ([None, ''], []), (None, [])):
+                self.assertEqual(cc.pr_field_refs(value), want, value)
 
     def test_waits_on_several_prs_until_all_are_in(self):
         state = {'children': [{'key': 'child-a', 'stage': '待ち: #431 と #432 が入るのを待つ'}]}

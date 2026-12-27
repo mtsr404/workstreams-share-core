@@ -3136,8 +3136,9 @@ def text_pr_refs(text, home='', pr=None, urls=False):
 
 def pr_field_refs(value):
     """チケットの pr の欄を「#<番号>」「<別名>#<番号>」の並びで返す。URL は区切りの / で割る前に読む
-    (割ると、別のリポジトリの PR の URL の末尾の番号だけを、主のリポジトリの PR と読む)"""
-    v = str(value or '')
+    (割ると、別のリポジトリの PR の URL の末尾の番号だけを、主のリポジトリの PR と読む)。
+    配列は 1 件ずつの並びとして読む (そのまま文字にすると、両端の番号が括弧に付いて読めない)"""
+    v = ', '.join(str(x) for x in value if x) if isinstance(value, (list, tuple)) else str(value or '')
     refs = [f'{p}#{n}' for p, n in pr_urls(v)]
     for part in re.split(r'[,、/・]|\s+と\s+', re.sub(r'https?://\S+', ' , ', v)):
         ref = pr_ref(part.strip())

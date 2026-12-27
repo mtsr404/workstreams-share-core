@@ -152,6 +152,12 @@ class Heads(Base):
         done, heads = self.record([self.item(), self.item(id='look', approval='design'), self.item(id='two', pr='#11・#12', pr_commits={'12': C})], lambda n: A)
         self.assertEqual((done, heads), (['q', 'two'], {'q': {'11': A}, 'look': None, 'two': {'11': A, '12': C}}))
 
+    def test_every_pr_of_a_list_gets_its_head(self):
+        heads_of = {'11': A, '12': B, '13': C}
+        want = {'many': heads_of, 'one': {'11': A}, 'words': {'11': A, '12': B}}
+        items = [self.item(id='many', pr=[11, 12, 13]), self.item(id='one', pr=[11]), self.item(id='words', pr=['#11', '#12'])]
+        self.assertEqual(self.record(items, heads_of.get), (['many', 'one', 'words'], want))
+
     def test_it_is_read_once_for_each_showing(self):
         shown = self.item(**self.heads(A))
         self.assertEqual(self.record([shown], lambda n: B), ([], {'q': {'11': A}}))
