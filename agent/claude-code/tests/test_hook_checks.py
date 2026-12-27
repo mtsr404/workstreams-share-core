@@ -1,10 +1,13 @@
 """一覧に出すフックの行 (hook_checks): 止めた文をフックのコードと照らして数え、会話の記録は増えた分だけを読む"""
+import datetime
 import json
 import os
 import sys
 import tempfile
 import time
+import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 for p in (os.path.join(HERE, '..', '..', '..', 'scripts', 'coord-template'), os.path.join(HERE, '..', '..', '..', 'core', 'scripts', 'coord-template')):
@@ -55,6 +58,17 @@ class HookChecks(unittest.TestCase):
     def rows(self, state, since='2015-03-01'):
         got = hc.hook_check_rows(state, since, self.today, roots=[f'{self.d}/log'], home=self.d, repo='')
         return {r['name']: r for r in got['rows']}
+
+    def test_date_in_the_code_of_a_january_hook_is_last_year(self):
+        for made, back, seen in (('2016-01-03', 14, True), ('2016-01-03', 95, False), ('2015-04-10', 21, True), ('2015-04-10', -70, False)):  # 2 か月より前と、後の日付は見ない
+            day = datetime.date.fromisoformat(made) - datetime.timedelta(days=back)
+            self.assertEqual(self.born(made, f'{day.month}/{day.day} の指摘'), day.isoformat() if seen else made, (made, back))
+
+    def born(self, made, code):
+        at = time.mktime(time.strptime(made + ' 12', '%Y-%m-%d %H'))
+        with mock.patch.object(hc.os, 'stat', lambda p: types.SimpleNamespace(st_birthtime=at, st_mtime=at)), mock.patch.object(hc.glob, 'glob', lambda p: []), \
+                mock.patch.object(hc, '_read', lambda p: code):
+            return hc._born('/shelf/color-guard.py')
 
     def test_stops_are_matched_to_the_hook_and_read_once(self):
         state, text = {}, '棚の色は 4 色まで。色を減らしてから流し直す'

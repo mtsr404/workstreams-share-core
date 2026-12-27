@@ -304,7 +304,7 @@ def report_rows(text, held):
 def newer_than_status(row, at):
     """まだ 1 度も報告を反映していないタスクに、時刻 at の報告を反映してよいか。持たせる前の報告と、今の文の頭の時刻より古い報告は反映しない
     (窓口が後から書いた今の文を、たまっていた古い報告で上書きしないため)。
-    分の 1 の位をぼかした時刻は 9 分の側、日付だけならその日の終わりとみなす"""
+    分の 1 の位をぼかした時刻は 9 分の側、日付だけならその日の終わり (足した日なら足した時刻) とみなす"""
     mover, at = row.get('mover') or {}, str(at or '')[:16]
     if at < max(str(mover.get(k) or '')[:16] for k in ('handed_at', 'reported_at')):
         return False
@@ -313,6 +313,9 @@ def newer_than_status(row, at):
         return True
     month, day = int(m.group(1)), int(m.group(2))
     clock = f'{int(m.group(3)):02d}:{m.group(4)}{m.group(5).replace("x", "9")}' if m.group(3) else '24:00'
+    added = str(row.get('added_at') or '')[_MD_HM]
+    if not m.group(3) and added[:5] == f'{month:02d}-{day:02d}':  # 足した日の日付だけの文は、足した時に書いた物とみなす (その日の終わりとみなすと、足した直後の最初の報告が捨てられる)
+        clock = added[6:]
     head = f'{month:02d}-{day:02d} {clock}'
     if abs(month - int(at[5:7])) > 6:  # 年をまたいだ
         return month > int(at[5:7])
@@ -328,6 +331,7 @@ def next_look(text, now_s, tied=False):
     """担当の報告に書いた「次に見る時刻」のうち、これから来る最も近い物 'YYYY-MM-DD HH:MM'。無ければ None。
     4 時間より先なのに待つ相手 (人・会議・たまるデータなど) が書いていなければ None (今までどおり期限の通知を送る)。
     本人の依頼に結ばれたタスク (tied) は、24 時間より先へは送らない (それより待たせるかは本人が決める)"""
+    import coord_common
     import coord_item_checks
     import coord_lang
     text, times = str(text or ''), []
@@ -337,9 +341,7 @@ def next_look(text, now_s, tied=False):
             continue
         year, month, day, hour, minute = m.groups()
         try:
-            at = time.mktime(time.strptime(f'{year or time.localtime(now_s).tm_year}-{month}-{day} {hour}:{minute}', '%Y-%m-%d %H:%M'))
-            if not year and at < now_s - 180 * 86400:  # 年の終わりに書いた翌年の日付
-                at = time.mktime(time.strptime(f'{time.localtime(now_s).tm_year + 1}-{month}-{day} {hour}:{minute}', '%Y-%m-%d %H:%M'))
+            at = time.mktime(time.strptime(f'{year}-{month}-{day} {hour}:{minute}', '%Y-%m-%d %H:%M')) if year else coord_common.near_year_s(month, day, hour, minute, now_s)
         except ValueError:
             continue
         if at > now_s:

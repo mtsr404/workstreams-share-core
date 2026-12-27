@@ -1009,8 +1009,8 @@ def waits_until_card_time(state, child, now_s):
     """カードの段階が「待ち」と先の日時 (時刻まで) を書いている。過ぎたら定期チェック (past_card_next) と、ここの通知が出る。
     時刻を待つ担当に、その時刻まで 2 時間ごとに通知が来て、監査役は「カードどおり」と返すだけだった"""
     card = next((c for c in (state or {}).get('children') or [] if isinstance(c, dict) and c.get('key') == child), {})
-    stage, year = str(card.get('stage') or ''), time.localtime(now_s).tm_year
-    return '待ち' in stage and any(m.group(3) and coord_common.card_date_s(m, year, now_s) > now_s for m in coord_common.CARD_DATE.finditer(stage))
+    stage = str(card.get('stage') or '')
+    return '待ち' in stage and any(m.group(3) and coord_common.card_date_s(m, now_s) > now_s for m in coord_common.CARD_DATE.finditer(stage))
 
 
 def waits_until_card_field(state, child, now_s):

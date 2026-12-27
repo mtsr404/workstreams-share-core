@@ -1460,9 +1460,9 @@ def far_deadlines(text, now_s):
         year, month, day, plus = now.tm_year, now.tm_mon, now.tm_mday, 1 if g.get('next') else 0
         if g.get('month'):
             month, day = int(g['month']), int(g['day'])
-            year += 1 if month < now.tm_mon - 6 else 0  # 年末に書いた年明けの日付
         try:
-            due = time.mktime((year, month, day + plus, int(g['hour']), int(g['minute']), 0, 0, 0, -1))
+            due = (_coord_common.near_year_s(month, day, g['hour'], g['minute'], now_s) if g.get('month') else
+                   time.mktime((year, month, day + plus, int(g['hour']), int(g['minute']), 0, 0, 0, -1)))
         except (ValueError, OverflowError):
             continue
         if not g.get('month') and not plus and not g.get('today') and due < now_s:

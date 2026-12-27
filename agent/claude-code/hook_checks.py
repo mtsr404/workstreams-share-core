@@ -103,8 +103,10 @@ def _born(path):
     if not days:
         return ''
     first = min(days)
-    said = [f'{first[:4]}-{int(a):02d}-{int(b):02d}' for a, b in re.findall(r'(?<![\d/])(1[0-2]|[1-9])/(\d{1,2})(?=[ 、の本(])', _read(path)[:4000])]
-    return min([first] + [d for d in said if d[5:7] >= f'{max(int(first[5:7]) - 2, 1):02d}'])
+    year, month = int(first[:4]), int(first[5:7])
+    # 作った月より 2 か月前までの日付だけを見る。作った月より後の月は、前の年に書いた物
+    said = [f'{year - (int(a) > month)}-{int(a):02d}-{int(b):02d}' for a, b in re.findall(r'(?<![\d/])(1[0-2]|[1-9])/(\d{1,2})(?=[ 、の本(])', _read(path)[:4000]) if (month - int(a)) % 12 <= 2]
+    return min([first] + said)
 
 
 # ---- 記録の増えた分を数える ----

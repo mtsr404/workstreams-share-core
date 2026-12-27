@@ -1,5 +1,5 @@
 # coord.py・dashboard/server.py・sync_live.py が共有する、設定・JSON の読み書き・名前の扱い・通知
-import contextlib, fcntl, hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.request
+import contextlib, datetime, fcntl, hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.request
 from urllib.parse import urlparse
 
 import agent
@@ -2231,15 +2231,23 @@ def card_waits_on_child_without_mention(state):
 CARD_RESULT_LOOK = re.compile(r'[^。\n]{0,40}?結果を\s*(\d{1,2}):(\d{2})\s*に(?:見|確かめ|確認)')
 
 
-def card_date_s(m, year, now_s, look=None):
-    """CARD_DATE の当たり m を秒にする (look があれば時刻はそちら)。1 月に 12 月の日付を書いたときは前の年。読めなければ 0"""
+def near_year_s(month, day, hour, minute, now_s):
+    """年を書いていない月日と時刻を、now_s に一番近い年の秒にする (年末に書いた 1 月は次の年、年明けに書いた 12 月は前の年)。
+    今年と決めると、年末に書いた年明けの予定が「過ぎた日時」になる。無い日付・読めない時刻は 0"""
+    year, found = time.localtime(now_s).tm_year, []
+    for y in (year - 1, year, year + 1):
+        try:
+            datetime.date(y, int(month), int(day))
+            found.append(time.mktime((y, int(month), int(day), int(hour), int(minute), 0, 0, 0, -1)))
+        except (OverflowError, ValueError):
+            continue
+    return min(found, key=lambda at: abs(at - now_s)) if found else 0
+
+
+def card_date_s(m, now_s, look=None):
+    """CARD_DATE の当たり m を秒にする (look があれば時刻はそちら)。年は near_year_s が決める。読めなければ 0"""
     hour, minute = (int(look.group(1)), int(look.group(2))) if look else (int(m.group(3)), int(m.group(4))) if m.group(3) else (23, 59)
-    when = (int(m.group(1)), int(m.group(2)), hour, minute, 0, 0, 0, -1)
-    try:
-        at = time.mktime((year, *when))
-        return time.mktime((year - 1, *when)) if at - now_s > 180 * 86400 else at
-    except (OverflowError, ValueError):
-        return 0
+    return near_year_s(m.group(1), m.group(2), hour, minute, now_s)
 
 
 def waiting_line_until_s(text, now_s):
@@ -2248,9 +2256,8 @@ def waiting_line_until_s(text, now_s):
     field = coord_lang.waiting_on(text)
     if not field:
         return 0
-    year = time.localtime(now_s).tm_year
     for m in CARD_DATE.finditer(field):
-        at = card_date_s(m, year, now_s) if m.group(3) else 0
+        at = card_date_s(m, now_s) if m.group(3) else 0
         if at > now_s:
             return at
     return 0
@@ -2260,17 +2267,16 @@ def past_card_next(state, now_s, field='next'):
     """担当のカードの「次」(field='stage' なら段階) の日付が過ぎたもの。最初の日付を次の予定とみなす。
     ただし直後に済んだ記録の言葉 (入った・済んだ・出た…) が続く日付は記録として飛ばす (済んだ記録の時刻で当てない)"""
     rows = []
-    year = time.localtime(now_s).tm_year
     for c in state.get('children') or []:
         nxt = str(c.get(field) or '')
         if field == 'stage' and not nxt.lstrip().startswith('待ち'):
             continue  # 段階は「待ち: <日時> の…」と書いたものだけ見る
         text = CARD_RECORD.sub(' ', nxt)
         m = next((x for x in CARD_DATE.finditer(text) if not CARD_DONE_AFTER.search(text[x.end():])), None)
-        at = card_date_s(m, year, now_s, CARD_RESULT_LOOK.match(text[m.end():]) if m.group(3) else None) if m else 0
+        at = card_date_s(m, now_s, CARD_RESULT_LOOK.match(text[m.end():]) if m.group(3) else None) if m else 0
         if not at:
             continue
-        if field == 'stage' and any(card_date_s(x, year, now_s) > now_s for x in CARD_DATE.finditer(text)):
+        if field == 'stage' and any(card_date_s(x, now_s) > now_s for x in CARD_DATE.finditer(text)):
             continue  # 段階に先の日時も書いてあれば待ち先はある
         if now_s - at > PAST_CARD_GRACE_S:
             rows.append(f"{c.get('key')}: {' '.join(nxt.split())[:70]}")
@@ -2307,11 +2313,11 @@ def row_waits(state):
 def row_moved(state, now_s):
     """タスクの文から分かる最後の動き {タスクの id: 'YYYY-MM-DD HH:MM'}。状態を書いた時刻・動かす人を決めた時刻・状態の文の、今より前の日付のうち一番遅いもの。
     中央に動きの跡が無いタスク (取り込んだだけのタスク) の放置を、足した日で数えないため"""
-    year, out = time.localtime(now_s).tm_year, {}
+    out = {}
     for r in _ledger_open_rows(state):
         mover = r.get('mover') if isinstance(r.get('mover'), dict) else {}
         times = [str(x)[:16] for x in (r.get('status_at'), mover.get('at')) if re.match(r'\d{4}-\d\d-\d\d \d\d:\d\d', str(x or ''))]
-        dates = [card_date_s(m, year, now_s) for m in CARD_DATE.finditer(str(r.get('status') or ''))]
+        dates = [card_date_s(m, now_s) for m in CARD_DATE.finditer(str(r.get('status') or ''))]
         # 日付だけの書き方は、その日の終わりと読む (card_date_s)。今日の日付は今とみなす
         times += [time.strftime('%Y-%m-%d %H:%M', time.localtime(min(at, now_s))) for at in dates if 0 < at <= now_s + 86400]
         if times:
@@ -2327,20 +2333,14 @@ LEDGER_DATE_WAIT = re.compile(r'(?<![\d/])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9]
 
 def past_date_ledger_rows(state, now_s):
     rows = []
-    year = time.localtime(now_s).tm_year
     for section, items in (state.get('ledger') or {}).items():
         for r in items or []:
             if not isinstance(r, dict) or r.get('due') or r.get('revisit_at'):  # 見直しの時刻は revisit_at にも入る
                 continue
             for m in LEDGER_DATE_WAIT.finditer(str(r.get('status') or '')):
                 hour, minute = (23, 59) if m.group(3) == 'まで' else (12, 0)
-                try:
-                    at = time.mktime((year, int(m.group(1)), int(m.group(2)), hour, minute, 0, 0, 0, -1))
-                except (OverflowError, ValueError):
-                    continue
-                if at - now_s > 180 * 86400:
-                    at = time.mktime((year - 1, int(m.group(1)), int(m.group(2)), hour, minute, 0, 0, 0, -1))
-                if at < now_s:
+                at = near_year_s(m.group(1), m.group(2), hour, minute, now_s)
+                if at and at < now_s:
                     rows.append(f"作業の記録 {section} {r.get('id')}: {' '.join(str(r.get('status') or '').split())[:70]}")
                     break
     return rows

@@ -401,6 +401,14 @@ class AbsorbRowReports(unittest.TestCase):
             self.assertEqual((bool(done), touched), (want, True), status)
             self.assertEqual('段を数えた' in s['ledger']['found'][0]['status'], want, status)
 
+    def test_first_report_on_the_day_a_dated_row_was_added_is_absorbed(self):
+        # 足した時の文が日付だけで始まる行。足した後の報告は写し、足す前の報告と、別の日に足した行の文は今までどおり守る
+        for added, want in (('2015-04-12 10:01', True), ('2015-04-12 10:05', True), ('2015-04-12 10:08', False), ('2015-04-11 09:00', False), ('', False)):
+            s = self.state()
+            s['ledger']['found'][0].update(status='4/12 朝の整理で足した', added_at=added)
+            done, _, _ = self.absorb(s, [{'at': '2015-04-12 10:05', 'text': 'row-m 受けた: 段を数える'}])
+            self.assertEqual(bool(done), want, added)
+
     def test_plain_reports_are_left_for_the_coordinator(self):
         self.assertEqual(self.absorb(self.state(), [{'at': 'a', 'text': '棚の写真を撮った'}]), ([], 0, False))
 
