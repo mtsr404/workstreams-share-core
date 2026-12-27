@@ -1,13 +1,14 @@
 # 窓口の返事の差し戻しのボタン (「窓口とのやりとり」のタブの組と、一覧のチケットの返事の欄)。
 # 窓口に伝える種類は 3 つ: 答えになっていない・違うものが入っている・返事が無い。
 # 押した物は dashboard/chat-flags.jsonl に 1 行ずつ足す (書き換えない)。行の種類:
-#   押した:       {"id", "at", "kind", "where", "pair_at", "said", "reply", "reply_at", "item_id", "title", "note", "from"}
+#   押した:       {"id", "at", "kind", "where", "pair_at", "said", "asked" (owed_comments), "reply", "reply_at", "item_id", "title", "note", "from"}
 #   一言を足した: {"note_for": <id>, "at", "note"}
 #   通知し直した: {"told": <id>, "at"}
 #   答え直した:   {"done": <id>, "at", "answer_at", "by", "note"}
 # 画面 (dashboard/index.html) は view() のラベルを組とチケットに付け、監視 (sync_notices) は 15 分ごとの通知し直しと、
 # 返事を待つ組の 10 分の通知を出し、統計のページ (stats.html) は summary() を出す
 # 一覧のチケットで押すと、答え直すまでチケットを本人の一覧から下げ (lower_item)、答え直したと閉じた時に元の場所へ戻す (restore_item)。
+# 答え直しを求める文だけを見ると何への返事か読めないので、画面と通知には、まだ答えていない元のコメントも一緒に出す (owed_comments)
 # 下げたチケットには flag_wait {"ids", "reply" (押した時の返事), "at", "place" (一覧の何番目にあったか)} が付く
 import hashlib
 import json
@@ -16,6 +17,7 @@ import re
 import time
 
 import coord_common
+import coord_lang
 from coord_common import DASH, TODO_WAITING, file_lock
 
 FLAGS = os.path.join(DASH, 'chat-flags.jsonl')
@@ -84,6 +86,46 @@ def target_of(flag):
     return flag.get('item_id') if flag.get('where') == 'item' else flag.get('pair_at')
 
 
+def owed_comments(item_id, answers, flags=()):
+    """チケットへの最後のコメントが答え直しを求める文のとき、まだ答えていない元のコメントからそこまでを古い順に返す
+    [{'at', 'note', 'kind': question (元の質問) / comment (元のコメント) / again (答え直しを求める文)}]。さかのぼる物が無ければ空。
+    答え直しを求めたと見るのは、文がそう言うとき (言葉 asks_again) と、前のコメントの後に差し戻しを押し、答え直しが済む前に次のコメントを書いたとき。
+    flags は merged() の行。選択肢で答えた所より前へはさかのぼらない"""
+    mine = sorted((a for a in answers or [] if a.get('question_id') == item_id and (str(a.get('note') or '').strip() or coord_common.is_decided_answer(a))), key=lambda a: str(a.get('at') or ''))
+    pressed = [f for f in flags if f.get('where') == 'item' and f.get('item_id') == item_id]
+    again = coord_lang.pattern('asks_again')
+    out = []
+    for i in range(len(mine) - 1, -1, -1):
+        a = mine[i]
+        if coord_common.is_decided_answer(a):
+            break
+        at, note = str(a.get('at') or ''), str(a['note']).strip()
+        before = str(mine[i - 1].get('at') or '') if i and not coord_common.is_decided_answer(mine[i - 1]) else None
+        more = before is not None and bool(again.search(note) or any(before <= str(f['at']) <= at and not (f.get('done') and str(f['done'].get('at')) <= at) for f in pressed))
+        out.append({'at': at, 'note': note, 'kind': 'again' if more else 'question' if coord_lang.pattern('asks_back').search(note) else 'comment'})
+        if not more:
+            break
+    return out[::-1] if len(out) > 1 else []
+
+
+def owed_by_item(items, answers, path=None):
+    """画面に渡す {チケットの id: owed_comments}。さかのぼる物があるチケットだけ"""
+    ids, by = {t.get('id') for t in items or [] if isinstance(t, dict)}, {}
+    for a in answers or []:
+        if a.get('question_id') in ids:
+            by.setdefault(a['question_id'], []).append(a)
+    flags = list(merged(read_rows(path)).values()) if by else []
+    return {i: got for i, got in ((i, owed_comments(i, rows, flags)) for i, rows in by.items()) if got}
+
+
+ASKED_NAMES = {'question': '元の質問', 'comment': '元のコメント', 'again': 'その後の、答え直しを求める文'}
+
+
+def _said_lines(flag):
+    asked = flag.get('asked') or []
+    return [f"{ASKED_NAMES[c['kind']]} (原文、{c['at'][slice(5, 16)]}): {c['note']}" for c in asked] or ([f"本人の文 (原文): {flag['said']}"] if flag.get('said') else [])
+
+
 def _quote_line(said):
     # 文の頭の【…】(どこから来たかを示す頭。coord_chat.quotes も見ない) は引かない
     head = ' '.join(re.sub(r'^\s*【[^】]*】', '', str(said or '')).split())[:QUOTE_HEAD]
@@ -98,13 +140,13 @@ def notice(flag, again=False):
     notes = [flag['note']] if flag.get('note') else []
     notes += [n['note'] for n in flag.get('notes') or [] if n.get('note')]
     lines = [f"本人が {str(flag['at'])[slice(11, 16)]} に{where}で「{kind}」を押した ({flag['id']})。"]
-    if flag.get('said'):
-        lines.append(f"本人の文 (原文): {flag['said']}")
+    lines += _said_lines(flag)
     lines.append(f"その時の窓口の返事 ({str(flag.get('reply_at') or '')[slice(11, 16)] or '—'}): {flag['reply']}" if flag.get('reply') else 'その時の窓口の返事: 無し')
     if notes:
         lines.append('本人の一言: ' + ' / '.join(notes))
     if flag.get('where') == 'item':
-        lines.append(f"返事の欄を読み直し、本人のコメントに答え直す (todo edit {flag.get('item_id')} --field reply)。"
+        lines.append(f"返事の欄を読み直し、{'元の質問・コメントの全部に' if flag.get('asked') else '本人のコメントに'}答え直す (todo edit {flag.get('item_id')} --field reply)。"
+                     + ('答え直しを求める文に別の話があれば、それにも答える。' if flag.get('asked') else '')
                      + ('チケットは本人の一覧から下げてある。返事を書き直して done を流すと、一覧の元の場所へ戻る (返事が前と同じ文だと戻らない)。' if flag.get('lowered') else ''))
     else:
         lines.append(f"チャットで答え直す。1 行目に「{_quote_line(flag.get('said'))}」と本人の文を引く (引くと同じ組の返事に入る)。")
@@ -117,8 +159,8 @@ def _new_id(at, where, target, kind):
     return 'cf-' + at[slice(2, 16)].replace('-', '').replace(' ', '').replace(':', '') + '-' + hashlib.sha1(f'{where}|{target}|{kind}|{at}'.encode()).hexdigest()[:4]
 
 
-def add(kind, where, *, pair_at=None, said='', reply=None, reply_at=None, item_id=None, title='', note='', origin='pc', press=None, now_s=None, path=None):
-    """押した物を残す。返す: (押した行を合わせた物, 'new' | 'note' | 'same' | 'dup')。dup は、同じ番号 (press) がもう届いていた。
+def add(kind, where, *, pair_at=None, said='', reply=None, reply_at=None, item_id=None, title='', note='', origin='pc', press=None, asked=None, now_s=None, path=None):
+    """押した物を残す。asked は owed_comments。返す: (押した行を合わせた物, 'new' | 'note' | 'same' | 'dup')。dup は、同じ番号 (press) がもう届いていた。
     同じ組・チケットに同じ種類の開いた差し戻しがあれば、新しくは作らず、一言があれば足す ('note')、無ければ何もしない ('same')。
     (スマホの中継は押した行の id を返さないので、押した後の一言も同じ形で送る。続けて 2 度押しても 1 件)"""
     path = path or FLAGS
@@ -157,7 +199,7 @@ def add(kind, where, *, pair_at=None, said='', reply=None, reply_at=None, item_i
             closed['notes'].append({'at': at, 'note': note})
             return closed, 'note'
         row = {'id': _new_id(at, where, target, kind), 'at': at, 'kind': kind, 'where': where, 'pair_at': pair_at, 'said': str(said or '')[:TEXT_MAX],
-               'reply': str(reply)[:TEXT_MAX] if reply else None, 'reply_at': reply_at, 'item_id': item_id, 'title': title, 'note': note, 'from': origin, **mark}
+               'reply': str(reply)[:TEXT_MAX] if reply else None, 'reply_at': reply_at, 'item_id': item_id, 'title': title, 'note': note, 'from': origin, **({'asked': [{**c, 'note': c['note'][:TEXT_MAX]} for c in asked]} if asked else {}), **mark}
         _append(row, path)
     return {**row, 'notes': [], 'told': [], 'done': None}, 'new'
 

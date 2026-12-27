@@ -90,6 +90,9 @@
   .todo .task-id { display:inline-block; white-space:nowrap; font-size:12px; font-weight:700; color:var(--green); background:var(--green-weak); border-radius:6px; padding:1px 8px; margin:0 8px 4px 0; vertical-align:middle; line-height:20px; font-variant-numeric:tabular-nums; }  /* チケットが結ぶタスクの id (作り直しても変わらない) */
   .todo .reply { background:#eef6f1; border-left:3px solid #0b7a55; border-radius:4px; padding:10px 12px; margin:8px 0; }
   .todo .reply .asked { color:var(--sub); font-size:13px; margin-bottom:6px; white-space:pre-wrap; }
+  /* 答え直しを求めた後: 元の質問・答え直しを求めた文・返事を、名前と時刻を付けて上から順に並べる (返事が、最後の文でなく元の質問への答えだと読めるように) */
+  .todo .reply .asked.step { margin-bottom:10px; padding-bottom:10px; border-bottom:1px solid #d3e4da; }
+  .todo .reply .step-name { display:block; font-size:12px; font-weight:700; color:var(--green); margin-bottom:2px; }
   ol.todo > li.sent::before { color:#B7BDC3; }
   /* 空のときの「いまはありません。」には番号も枠も付けない (空なのに 1 と出さない) */
   ol.todo > li.empty { counter-increment:none; border:0; background:transparent; box-shadow:none; padding:4px 0; margin:0; }
@@ -176,6 +179,9 @@
   .todo .md ul, .todo .md ol { margin:0 0 0 1em; padding-left:20px; }  /* 箇条書きは段階の頭より一段下げる */
   .todo .md li { margin:0; }
   .todo .md p { margin:2px 0; }
+  /* 質問と答えを並べた返事: 質問の行を太字にし、前の答えとの間を空ける */
+  .todo .reply .md p.reply-q { font-weight:700; }
+  .todo .reply .md p.reply-q:not(:first-child) { margin-top:16px; }
   .todo .md .gap { margin-top:6px; }
   .todo .md b.lead { font-weight:700; }
   .todo .md table { margin:6px 0 10px; display:block; max-width:100%; overflow-x:auto; }
@@ -548,7 +554,10 @@ const mdLite = src => {
     else if (li || ol) {
       if (!list) { const c = cls(); out.push(ol ? `<ol${c}${ol[1] !== '1' ? ` start="${ol[1]}"` : ''}>` : `<ul${c}>`); list = kind; }
       out.push(`<li>${lead(li ? li[1] : ol[2])}</li>`);
-    } else out.push(`<p${cls()}>${lead(line)}</p>`);
+    } else {
+      const q = /^\s*[QＱ]\d*\s*[「『.．:：]/.test(line), g = gap && out.length; gap = false;  // 「Q「…」」の行 (質問と答えを並べた返事)
+      out.push(`<p${q || g ? ` class="${[g && 'gap', q && 'reply-q'].filter(Boolean).join(' ')}"` : ''}>${lead(line)}</p>`);
+    }
   }
   close();
   return out.join('');
@@ -908,6 +917,15 @@ function priorityBar(t) {
   const now = ((window.__priority || {})[t.id] || {}).level || 'mid';
   return `<div class="prio" role="group" aria-label="優先">${['high', 'mid', 'low'].map(l => `<button type="button" class="prio-btn${l === now ? ' on' : ''}" data-id="${esc(t.id)}" data-level="${l}" aria-pressed="${l === now}">${PRIORITY_NAMES[l]}</button>`).join('')}</div>`;
 }
+const OWED_NAMES = { question: 'あなたの元の質問', comment: 'あなたの元のコメント', again: 'あなたの差し戻し' };
+// 返事の欄の、返事の上に出す本人のコメント。答え直しを求めた後は、まだ答えていない元のコメントから並べる (server の owed)
+function askedBlock(t, cs, held) {
+  const last = cs[cs.length - 1], owed = (window.__owed || {})[t.id];
+  if (!held && last && owed && owed[owed.length - 1].at === last.at)
+    return owed.map(c => `<div class="asked step"><span class="step-name">${OWED_NAMES[c.kind]} (${esc(commentAt(c))})</span>${esc(c.note)}</div>`).join('')
+      + (t.reply ? `<span class="step-name">窓口の返事${t.reply_at ? ` (${esc(commentAt({ at: t.reply_at }))})` : ''}</span>` : '');
+  return (held ? cs : last ? [last] : []).map(c => `<div class="asked">あなたのコメント (${esc(commentAt(c))}): ${esc(c.note)}</div>`).join('');
+}
 function itemCard(t, comments, lowered, held) {
     const cs = comments[t.id] || []; const lastC = cs[cs.length - 1];
     const low = lowered[t.id];
@@ -916,7 +934,7 @@ function itemCard(t, comments, lowered, held) {
       ${(refusedNow[t.id] || {}).why === 'changed' ? `<p class="refused"><b>${esc(refusedNow[t.id].text)}</b>${refusedNow[t.id].said ? `<br>${esc(mdhm(refusedNow[t.id].at))} に届いた答え: ${esc(refusedNow[t.id].said)}` : ''}</p>` : ''}
       <h3>${esc(t.title)}</h3>
       ${(t.criteria || []).length ? `<details class="criteria"><summary>外す基準 (${t.criteria.length})</summary><table>${t.criteria.map(c => `<tr><th>${esc(c.label)}</th><td>${esc(c.detail)}</td></tr>`).join('')}</table></details>` : ''}
-      ${(t.reply || lastC) ? `<div class="reply">${(held ? cs : lastC ? [lastC] : []).map(c => `<div class="asked">あなたのコメント (${esc(commentAt(c))}): ${esc(c.note)}</div>`).join('')}${t.reply ? `<div class="md">${mdLite(t.reply)}</div>${flagBar('item', t.id, true, (window.__itemFlags || {})[t.id])}` : ''}</div>` : ''}
+      ${(t.reply || lastC) ? `<div class="reply">${askedBlock(t, cs, held)}${t.reply ? `<div class="md">${mdLite(t.reply)}</div>${flagBar('item', t.id, true, (window.__itemFlags || {})[t.id])}` : ''}</div>` : ''}
       <div class="more-body folded">
       ${(t.images && t.images.length) ? `<div class="shots">${t.images.map(im => `<figure><img src="/api/img?path=${encodeURIComponent(im.path)}"${im.w > 0 && im.h > 0 ? ` class="sized" style="--w:${+im.w};--h:${+im.h}"` : ''} alt="${esc(im.title || '')}"><figcaption>${im.title ? `<b>${esc(im.title)}</b>` : ''}${esc(im.caption || '')}</figcaption></figure>`).join('')}</div>` : ''}
       ${(t.flows && t.flows.length) ? `<div class="flows">${t.flows.map(f => `<div class="flow"><div class="flow-title">${esc(f.option || '')}${f.scene ? `<span>${esc(f.scene)}</span>` : ''}</div><div class="flow-steps">${(f.steps || []).map((st, k) => `<figure><img src="/api/img?path=${encodeURIComponent(st.path)}" alt="${esc(st.what || '')}"><figcaption><b>${k + 1}</b>${esc(st.what || '')}</figcaption></figure>`).join('')}</div></div>`).join('')}</div>` : ''}
@@ -1435,9 +1453,9 @@ async function load(force) {
   const got = await fetch('/api/state', { cache:'no-store' }).then(r => r.json()).then(d => (d && d.state ? d : null)).catch(() => null);
   if (!got && !lastGot) return;
   if (got) lastGot = got;
-  const { state, answers, answers_total, done_count, live, live_age_s, page_version, meta, lowered, events, busy, commented, priority, item_flags, refused } = got || lastGot;
+  const { state, answers, answers_total, done_count, live, live_age_s, page_version, meta, lowered, events, busy, commented, priority, item_flags, owed, refused } = got || lastGot;
   if (seq < loadShown) return; loadShown = seq;
-  refusedNow = refused || {}; window.__itemFlags = item_flags || {}; window.__priority = { ...(priority || {}), ...Object.fromEntries(Object.entries(prioLocal).filter(([, v]) => Date.now() - v.t < 120000)) };
+  refusedNow = refused || {}; window.__itemFlags = item_flags || {}; window.__owed = owed || {}; window.__priority = { ...(priority || {}), ...Object.fromEntries(Object.entries(prioLocal).filter(([, v]) => Date.now() - v.t < 120000)) };
   window.__liveAge = live_age_s || 0;  // 監視が止まると checked_at が古いまま変わらない (画面から分かるようにする)
   // 混み具合は回答を打っている間も描き直す (一覧は入力が消えないよう描き直さない)
   renderBusy(busy || [], events);

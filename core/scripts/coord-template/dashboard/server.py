@@ -483,6 +483,8 @@ class Handler(SimpleHTTPRequestHandler):
             shown['busy'] = coord_busy.read()
             shown['refused'] = replace_owner_names(coord_press.refused(shown_answers))  # 押した後に内容が変わったなどで受け取らなかった物 (チケットの id → 理由)
             shown['item_flags'] = coord_chat_flags.view()['item']  # チケットの返事の欄の差し戻しのラベル (チケットの id → 札)
+            # 答え直しを求めた文の前の、まだ答えていない元のコメント (チケットの id → 古い順の並び)
+            shown['owed'] = replace_owner_names(coord_chat_flags.owed_by_item(state.get('todo'), answers))
             shown['meta'] = {'image_window': runtime.image_window(self.headers.get('User-Agent', '')), 'title': cfg.get('title', '窓口'), 'coordinator': cfg.get('coordinator_label', ''), 'ledger_sections': cfg.get('ledger_sections', {}), 'worktree_path': runtime.worktree_path_pattern(), 'pc_words': {k: machine.word(k) for k in ('container', 'browser', 'file_manager')}, 'ask_ui_tool': agent.ask_ui_tool(),
                              # 画面の値のうち、持ち主の見方とプロジェクトの流れに結び付いたもの (どのレイヤーに置いてもよい値)。無ければ一般の既定
                              'stage_colors': stage_colors(), 'chat_name': layers.value('chat_name', ''), 'morning_hour': coord_common.morning_hour(), 'browser_kind_aliases': machine.kind_aliases('browser'),
@@ -938,8 +940,9 @@ class Handler(SimpleHTTPRequestHandler):
             why = None if coord_press.taken(coord_chat_flags.read_rows(), data.get('press')) else coord_press.flag_refusal(data, st)
             if why:
                 return self._json(409, {'why': why, 'error': coord_press.refuse(why, iid, data.get('press'), coord_chat_flags.KINDS.get(kind), st)})
-            said = next((a.get('note') for a in reversed(read_json(ANSWERS, [])) if a.get('question_id') == iid and str(a.get('note') or '').strip()), '')
-            args = dict(item_id=iid, title=t.get('title') or '', said=said, reply=t.get('reply'))
+            answers = read_json(ANSWERS, [])
+            said = next((a.get('note') for a in reversed(answers) if a.get('question_id') == iid and str(a.get('note') or '').strip()), '')
+            args = dict(item_id=iid, title=t.get('title') or '', said=said, reply=t.get('reply'), asked=coord_chat_flags.owed_comments(iid, answers, coord_chat_flags.merged(coord_chat_flags.read_rows()).values()))
         else:
             pair_at = str(data.get('pair_at') or '')
             p = next((x for x in coord_chat.view()['pairs'] if x.get('at') == pair_at), None)

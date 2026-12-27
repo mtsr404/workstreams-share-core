@@ -179,6 +179,49 @@ class WaitingPairsTest(unittest.TestCase):
         self.assertIn('> 動画はどこ', body)
 
 
+class OwedTest(Base):
+    """答え直しを求めた文の前の、まだ答えていない元のコメント"""
+    ASK = '凡例は何色にするの？\n縮尺はどこに置く？\n題は短くできる？\n印刷もできるの？'
+
+    def rows(self, *notes):
+        return [{'question_id': 'item-a', 'choices': r[0] if r else [], 'note': n, 'at': at(s)} for s, n, *r in notes]
+
+    def kinds(self, *notes, flags=()):
+        return [(c['kind'], c['note']) for c in F.owed_comments('item-a', self.rows(*notes), flags)]
+
+    def test_the_question_comes_with_the_words_that_send_the_reply_back(self):
+        self.assertEqual(self.kinds((0, self.ASK), (750, '答えになっていない', ['コメント'])), [('question', self.ASK), ('again', '答えになっていない')])
+
+    def test_sending_back_twice_goes_to_the_first_question(self):
+        got = self.kinds((-900, '前の話？'), (0, self.ASK), (300, '答えになってないよ'), (600, '最初の質問に答えてください'))
+        self.assertEqual(got, [('question', self.ASK), ('again', '答えになってないよ'), ('again', '最初の質問に答えてください')])
+
+    def test_ordinary_comments_stay_alone(self):
+        for note in ('青にして', '質問に答えられない人はどうする？', '回答の案が無い', 'AI が質問に答えた数も出して', '返事が無いときの色は？'):
+            self.assertEqual(self.kinds((0, self.ASK), (300, note)), [], note)
+        self.assertEqual(self.kinds((0, '答えになっていない')), [])
+
+    def test_a_choice_in_between_ends_the_question(self):
+        self.assertEqual(self.kinds((0, self.ASK), (100, '', ['足す']), (300, '答えになっていない')), [])
+        self.assertEqual(self.kinds((0, self.ASK), (300, '答えになっていない', ['足す'])), [])
+
+    def test_pressing_before_the_next_comment_keeps_the_question_until_it_is_answered(self):
+        f, _ = self.add(where='item', s=100)
+        self.assertEqual([k for k, _ in self.kinds((0, self.ASK), (300, '色の話だけでいい'), flags=[f])], ['question', 'again'])
+        self.assertEqual(self.kinds((0, self.ASK), (300, '色の話だけでいい'), flags=[F.close(f['id'], now_s=T0 + 200, path=self.path)]), [])
+        self.assertEqual([k for k, _ in self.kinds((0, self.ASK), (300, '色の話だけでいい'), flags=[F.close(f2['id'], now_s=T0 + 400, path=self.path) for f2 in [self.add(where='item', s=150)[0]]])], ['question', 'again'])
+
+    def test_notice_carries_the_whole_question_every_time(self):
+        asked = F.owed_comments('item-a', self.rows((0, self.ASK), (750, '答えになっていない')))
+        self.add(where='item', said='答えになっていない', asked=asked, s=900)
+        kept = list(F.merged(F.read_rows(self.path)).values())[0]
+        for again in (False, True):
+            body = F.notice(kept, again=again)[1]
+            self.assertIn(f'元の質問 (原文、{at(0)[5:16]}): {self.ASK}', body)
+            self.assertIn(f'答え直しを求める文 (原文、{at(750)[5:16]}): 答えになっていない', body)
+            self.assertIn('元の質問・コメントの全部に答え直す', body)
+
+
 def load_server():
     spec = importlib.util.spec_from_file_location('dashboard_server_flags', os.path.join(TEMPLATE, 'dashboard', 'server.py'))
     server = importlib.util.module_from_spec(spec)
@@ -263,6 +306,19 @@ class ServerTest(unittest.TestCase):
         for part in ('凡例の案', '青にして', '赤に直した', 'todo edit item-a --field reply'):
             self.assertIn(part, body)
         self.assertEqual(self.post({'where': 'item', 'item_id': 'item-b', 'kind': 'wrong'})[0], 404)  # 返事の無いチケット
+
+    def test_item_flag_and_state_carry_the_question_before_the_words_that_sent_it_back(self):
+        with open(self.answers, 'w') as f:
+            json.dump([{'question_id': 'item-a', 'choices': [], 'note': '何色にするの？', 'at': '2031-03-04 09:00:00'},
+                       {'question_id': 'item-a', 'choices': ['コメント'], 'note': '答えになっていない', 'at': '2031-03-04 09:12:00'}], f)
+        with urllib.request.urlopen(self.base + '/api/state', timeout=30) as r:
+            owed = json.load(r)['owed']
+        self.assertEqual([(c['kind'], c['note']) for c in owed['item-a']], [('question', '何色にするの？'), ('again', '答えになっていない')])
+        self.assertEqual(list(owed), ['item-a'])
+        self.post({'where': 'item', 'item_id': 'item-a', 'kind': 'not_answer'})
+        self.wait_sent(1)
+        self.assertIn('何色にするの？', self.sent[0][1])
+        self.assertIn('答えになっていない', self.sent[0][1])
 
     def test_flags_are_shown_on_chat_and_state(self):
         self.post({'where': 'chat', 'pair_at': '2031-03-04 09:50:00', 'kind': 'wrong'})
