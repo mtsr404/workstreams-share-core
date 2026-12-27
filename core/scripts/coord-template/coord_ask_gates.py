@@ -467,13 +467,14 @@ def _forget_sent(names, dash=None):
         write_json_atomic(path, {k: v for k, v in read_json(path, {}).items() if k not in names})
 
 
-def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=None, is_merged_now=None):
+def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=None, is_merged_now=None, note=None):
     """順番の来た PR の担当へ 1 回だけ通知する。通知した名前 (turn_notice) の並び。送れなければ次の回にもう一度送る。
     順番の表・タスク・答えから毎回引くので、表を書く前に答えたチケットも、窓口が手で出したチケットも漏れない。
     担当を決められない PR は、推測で送らず tell (件名, 本文) で窓口に渡す。
     まとめて入れる組は、値 merge_batch の runner の担当にだけ流させ、組の PR の担当には待つように送る (runner が無ければ先頭の PR の担当が流す)。
     並べ直して前の通知 (turn:) を忘れても、同じコミットの同じ通知は送り直さない (sent:)。送り直すのは、前に入った PR が済んで番が戻ったとき (behind:)・
     番の前だと断ったとき・締めが外れたとき。入れる先が締められている間 (merge_hold) は送らない (下書きのまま始められず、5 分ごとに先頭が次へ移って組の全員へ送り続ける)。
+    自分では入れずに待つ担当には note (担当, 記録の名前, 文) で、起こさずに次の連絡へ添える (無ければ send)。順番が来たら、まだ届いていないその記録は消す。
     入ったと分かった PR の行は済みにする。is_merged は前に読んだコピーを使うので、通知の直前に is_merged_now で読み直す"""
     rows = order_rows()
     if not rows:
@@ -489,6 +490,7 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
         if n not in facts:
             facts[n] = bool(read(n))
         return facts[n]
+    leave = (lambda child, pr, subject, text: note(child, f'pr:{pr}', text)) if note else (lambda child, pr, subject, text: send(child, subject, text))
     marks, again = {}, []  # 送らずに書く記録と、消す記録
 
     def once(key, what, go):
@@ -555,6 +557,9 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
             text += batch_notice(group)
         key, what = ('sent:batch', ' '.join(f"{pr_number(x['pr'])}:{x['sha']}" for x, _ in group)) if group and runner else (f'sent:{pr}', f"turn {name} {r.get('sha') or ''}{' by ' + by if by else ''}")
         repeated = told.get(key) == what
+        if note and child and not repeated:
+            for n in [pr_number(x['pr']) for x, _ in group] or [pr]:
+                note(child, f'pr:{n}', '')
         if once(key, what, lambda: send(child, subject, text + '。入れる先が締められている間は、外れるまで待つ') if child else tell(subject, text + (f'。組を入れる担当 {runner} (値 merge_batch の runner) が担当の一覧に無いので、窓口が値を直して渡す' if group else f'。入れる担当 {by} が担当の一覧に無いので、窓口が --by を書き直す' if by else '。どの担当の PR か記録から決められないので、窓口が担当へ渡す'))):
             told[name] = time.strftime('%Y-%m-%d %H:%M:%S')
             sent.append(name)
@@ -562,10 +567,10 @@ def turns_come(send, tell, is_merged=merged, state=None, answers=None, children=
             if not repeated:
                 turns[f'start:{pr}'] = told[f'start:{pr}'] = told[name]
             if by and not group and owner and owner != by:
-                once(f'keep:{pr}', f"{by} {r.get('sha') or ''}", lambda: send(owner, f'{by} が入れる: {pr_word(pr)}', f'{pr_word(pr)} の順番が来た。窓口が {by} に任せたので、自分では入れずに待つ。入ったら、変えた画面を確認する'))
+                once(f'keep:{pr}', f"{by} {r.get('sha') or ''}", lambda: leave(owner, pr, f'{by} が入れる: {pr_word(pr)}', f'{pr_word(pr)} の順番が来た。窓口が {by} に任せたので、自分では入れずに待つ。入ったら、変えた画面を確認する'))
             by = f'{runner} ' if group and runner else f'{pr_word(pr)} の担当'
             for r, other in waits:
-                once(f"sent:{pr_number(r['pr'])}", f"batch {by}{r['sha']}", lambda r=r, other=other: send(other, f"まとめて入れる組に入った: {pr_word(r['pr'])}", f"{pr_word(r['pr'])} は {by}がまとめて入れるので、自分では入れずに待つ。"
+                once(f"sent:{pr_number(r['pr'])}", f"batch {by}{r['sha']}", lambda r=r, other=other: leave(other, pr_number(r['pr']), f"まとめて入れる組に入った: {pr_word(r['pr'])}", f"{pr_word(r['pr'])} は {by}がまとめて入れるので、自分では入れずに待つ。"
                      '入ったら、変えた画面を確認する。' + (f'組から外れても、続けて {by}が 1 本で入れる' if r is group[0][0] else '外れたら、順番が来たときに改めて通知する')))
     for r in rows:
         if r.get('state') != 'done' and facts.get(pr_number(r['pr'])):

@@ -10,6 +10,7 @@ import coord_flow
 import coord_busy
 import coord_wake
 import coord_closed
+import coord_movers
 import coord_common
 import coord_events
 import coord_route
@@ -43,6 +44,42 @@ def send_to_child(child, subject, body):
         SEND_WHY[child] = ' '.join((r.stderr or r.stdout or '').split())[-300:] or f'終わりの値 {r.returncode}。理由の出力が無い'
         print(time.strftime('%Y-%m-%d %H:%M:%S'), f'send error {child} ({subject[:60]}): {SEND_WHY[child]}', flush=True)
     return r.returncode == 0
+
+
+def note_to_child(child, key, text):
+    """返事の要らない記録を担当への次の連絡に添える (coord_common.set_note)。担当を起こさない。text が空なら、まだ届いていない記録を消す"""
+    with file_lock(_sync_live.STATE):
+        state = _sync_live.read_json(_sync_live.STATE, {})
+        if coord_common.set_note(state, child, key, text, time.strftime('%Y-%m-%d %H:%M')):
+            write_state(state, 'sync_live:返事の要らない記録')
+    return True
+
+
+def rules_can_wait(child, now_s):
+    """添えられていない決まりを、今は送らなくてよいか。送信キューに連絡があれば、それに添わる。手が空くまで待つ担当 (別の機械) へは、
+    作業が 60 分を超えるまで送らない (途中で送ると、後で内容の無い続きの依頼になる。runtime.hold_until_idle)"""
+    return bool(coord_common.peek_outbox(child)) or _held_until_idle(child) and not coord_common.long_busy(child, now_s)
+
+
+def send_rules(child, between=None):
+    """添えられていない決まりを、作業中の担当に今の操作の後で読ませる。新しい番を作らず、返事も求めない。この送り方が無いか断られたら、ふつうの通知で送る。送れたか"""
+    config = _sync_live.load_config() or {}
+    sid = (config.get('children') or {}).get(child)
+    rules = coord_common.pending_rules_for(_sync_live.read_json(_sync_live.STATE, {}), child)
+    if not sid or not rules:
+        return False
+    body = f'{AUTO_HEADER}\n決まりが増えた。返事は要らない\n' + coord_common.with_pending_rules(rules, '').strip()
+    code, out = (between or runtime.send_between_steps)(config, sid, coord_common.sendable(body), subject='増えた決まり (返事は要らない)',
+                                                        sender=coord_flow.coordinator_handle(config.get('run_id')), tmp_dir=_sync_live.DASH)
+    if code != 0:
+        return _sync_live.send_to_child(child, '決まりが増えました', '今の作業から従ってください。')
+    coord_common.mark_just_sent(child)
+    coord_events.add('coord_send', child=child, body=body[:500], auto=True, between_steps=True)
+    with file_lock(_sync_live.STATE):
+        state = _sync_live.read_json(_sync_live.STATE, {})
+        coord_common.mark_rules(state, child, rules)
+        write_state(state, 'sync_live:届いた決まり')
+    return True
 
 
 # 混み具合の点に読む inbox の件数 (新しい順。child-asks と同じ数)。窓口が担当へ返した reply は宛先が担当なので、
@@ -82,7 +119,7 @@ def reply_outbox_while_busy(child, now_s=None, inbox=None, reply=None, between=N
       (今のツールの呼び出しが終わった所で読まれる) で渡す。応答を終えて裏の処理を待つ担当は、実行環境の状態が作業中のまま変わらず、手が空くのを待つと届かない
     1 つの送り方が断られたら次を試す。理由を残さず同じ送り方だけを繰り返すと、届かないまま何時間も溜まる"""
     now_s = time.time() if now_s is None else now_s
-    rows = coord_common.peek_outbox(child)
+    rows = coord_movers.fresh_outbox(child, _sync_live.read_json(_sync_live.STATE, {}))
     config = _sync_live.load_config() or {}
     sid = (config.get('children') or {}).get(child)
     if not rows or not sid:
@@ -213,7 +250,7 @@ def _flush_child(child, live, send):
     if state.get('working'):
         # 作業を続けたまま窓口へ送り続ける担当は、手が空かず送信キューが出ない (届かないまま、移した仕事を重ねて作ってしまう)。作業中でも届く送り方で渡す
         return reply_outbox_while_busy(child)
-    rows = coord_common.peek_outbox(child)
+    rows = coord_movers.fresh_outbox(child, _sync_live.read_json(_sync_live.STATE, {}))
     if not rows or _held_until_idle(child) and coord_common.just_sent(child):  # 送った直後は、記録がまだ作業中に替わっていないことがある
         return False
     code = send(child, coord_common.outbox_body(rows))

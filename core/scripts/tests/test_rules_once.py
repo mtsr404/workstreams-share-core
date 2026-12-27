@@ -71,9 +71,9 @@ class RulesOnce(unittest.TestCase):
             return ok, ''
         return sync_live.reply_outbox_while_busy(KID, now_s, inbox=lambda *a: (msgs, None), reply=reply)
 
-    def flush(self, notified, now_s):
+    def flush(self, notified, now_s, **kw):
         """監視の 1 周。未読が 1 通ある作業中の担当なので、送りは送信キューに入る"""
-        return sync_notices.flush_stale_rules(self.read(), BUSY, notified, now_s, send=lambda c: cc.hold_for_busy_child(c, '決まりが増えました', {}, force=True))
+        return sync_notices.flush_stale_rules(self.read(), BUSY, notified, now_s, send=lambda c: cc.hold_for_busy_child(c, '決まりが増えました', {}, force=True), **kw)
 
     def test_busy_child_gets_the_text_once(self):
         """作業を続ける担当 (別の機械の担当も同じ道) に、毎分の監視が 3 時間回っても、本文の付いた 1 通だけが届く"""
@@ -89,7 +89,11 @@ class RulesOnce(unittest.TestCase):
     def test_not_delivered_waits_two_hours(self):
         """送っても届いた記録が付かない間は、同じ担当に 2 時間あけて送る"""
         notified = {}
-        self.assertEqual([m for m in range(250) if self.flush(notified, self.now + m * 60)], [0, 120, 240])
+        self.assertEqual([m for m in range(250) if self.flush(notified, self.now + m * 60, wait=lambda *a: False)], [0, 120, 240])
+
+    def test_rules_ride_on_a_message_already_in_the_queue(self):
+        """送信キューに連絡が残っている間は、決まりだけの連絡を足さない (その連絡に添わる)"""
+        self.assertEqual([m for m in range(250) if self.flush({}, self.now + m * 60)], [0])
 
     def test_time_is_saved_before_sending(self):
         """送りの途中で落ちても、送った時刻は残っていて次の回に重ねて送らない"""

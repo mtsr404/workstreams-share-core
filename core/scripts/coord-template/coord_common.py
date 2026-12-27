@@ -1063,8 +1063,22 @@ def pending_rules_for(state, child):
 def with_pending_rules(rules, text):
     if not rules:
         return text
-    lines = '\n'.join(r['text'] for r in rules)
-    return f'【待機中に増えた決まり。今の作業から従ってください】\n{lines}\n\n{text}'
+    notes = '\n'.join(f"- {str(r.get('at') or '')[_MD_HM]} {r['text']}" for r in rules if r.get('note'))
+    lines = '\n'.join(r['text'] for r in rules if not r.get('note'))
+    return (f'【待機中に増えた決まり。今の作業から従ってください】\n{lines}\n\n' if lines else '') + (f'【記録。返事は要らない】\n{notes}\n\n' if notes else '') + text
+
+
+def set_note(state, child, key, text, now):
+    """返事の要らない記録を、担当 child への次の連絡に添える (担当を起こさない)。同じ key のまだ届いていない記録は、新しい物に替える。
+    text が空なら消すだけ。state を変えたか (保存は呼ぶ側)"""
+    rules = state.get('pending_rules') or []
+    keep = [r for r in rules if not (r.get('note') == key and child in (r.get('targets') or []) and child not in (r.get('delivered') or []))]
+    if text:
+        keep.append({'id': f'note-{key}-{child}-{now}', 'note': key, 'text': text, 'at': now, 'targets': [child], 'delivered': []})
+    if keep == rules:
+        return False
+    state['pending_rules'] = keep
+    return True
 
 
 def mark_rules(state, child, rules):

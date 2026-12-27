@@ -130,6 +130,8 @@ def drop_unreachable_rules(state, active):
             r.setdefault('unreachable', []).extend(gone)
             dropped += len(gone)
         if all(t in (r.get('delivered') or []) for t in r.get('targets') or []):
+            if r.get('note'):  # 1 回読めば済む記録は、届いた後に残さない
+                continue
             state.setdefault('rules_done', []).append({**r, 'closed_at': now})
             closed += 1
         else:

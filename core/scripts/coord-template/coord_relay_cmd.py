@@ -12,6 +12,7 @@ import coord_checkpoints
 import coord_decisions
 import coord_events
 import coord_flow
+import coord_movers
 import coord_wake
 from coord_common import (AUTO_HEAD, COORD_HEAD, LIVE, TODO_WAITING, auto_relay_child, auto_relay_note, file_lock, owner_words_text, pending_rules_for, relay_text,
                           secret_errors, with_coord_header, with_pending_rules, write_json_atomic)
@@ -97,7 +98,7 @@ def deliver_answer_now(cfg, child, sid, raw):
     担当の手が空いている・実行環境がこの送り方を持たない・届かなかったときは False (呼ぶ側がふつうの送りで届ける)"""
     if not working_now(cfg, child, sid):
         return False
-    held = coord_common.peek_outbox(child)
+    held = coord_movers.fresh_outbox(child, _coord.read_json(_coord.STATE, {}))
     text = coord_common.outbox_body(held + [{'at': _coord.NOW(), 'text': raw}]) if held else raw
     rules = pending_rules_for(_coord.read_json(_coord.STATE, {}), child)
     body = with_reply_hint(with_coord_header(with_pending_rules(rules, text)), cfg)
@@ -210,6 +211,8 @@ def list_rules(state):
     """配り終えていない決まりの一覧の文 (id・配った時刻・まだ添えていない担当・頭の 1 行)"""
     out = []
     for r in state.get('pending_rules') or []:
+        if r.get('note'):
+            continue
         left = [c for c in r.get('targets') or [] if c not in (r.get('delivered') or [])]
         head = next((ln.strip() for ln in str(r.get('text') or '').splitlines() if ln.strip()), '')
         out.append(f"{r.get('id')}  {r.get('at')}  まだ {len(left)} 人 / {len(r.get('targets') or [])} 人{' (' + ', '.join(left) + ')' if left else ''}\n  {head[:100]}")

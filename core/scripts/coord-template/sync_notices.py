@@ -186,6 +186,8 @@ def due_notifications(state, notified, now_s, now_str, pr=None):
     for sec, r in rows:
         if coord_movers.status_says_done(r):
             continue  # 担当は済んだと返した。担当へ送り直さず、窓口の側の MOVER-DUE の「済んだと返した」で、確認して閉じる
+        if (r.get('mover') or {}).get('kind') == 'child' and coord_movers.just_reported(r, now_s):
+            continue
         prs = row_pr_states(state, r, pr)
         if child_row_waits_on_open_item(state, r, open_ids, prs):
             continue
@@ -229,7 +231,7 @@ def due_notifications(state, notified, now_s, now_str, pr=None):
         sent_pr_at.update({r['id']: now_s for _, r in due if r['id'] in pr_now})
         lines = [f"[{sec}] {r['id']} ({r.get('status')}): {str(r.get('what'))[:60]}" for sec, r in due[:LEDGER_NOTIFY_ROWS]]
         more = f'\nほか {len(due) - LEDGER_NOTIFY_ROWS} 件' if len(due) > LEDGER_NOTIFY_ROWS else ''
-        subject = {'steward': f'LEDGER-DUE {len(due)} 件', 'coord': f'COORD-LEDGER-DUE {len(due)} 件'}.get(kind) or f'CHILD-LEDGER-DUE {name} {len(due)} 件'
+        subject = {'steward': f'LEDGER-DUE {len(due)} 件', 'coord': f'COORD-LEDGER-DUE {len(due)} 件'}.get(kind) or f'{coord_movers.DUE_SUBJECT} {name} {len(due)} 件'
         # 担当のローカルに coord.py は無いので、担当へは担当が打つコマンドで書く (coord.py ledger done と書いて探させる往復があった)
         how = (f"1 件ずつ、済んだら {layers.skill_path('scripts', 'coord-report')} \"<タスクの id> 済み: <何で済んだか>\"。"
                f"本人の判断が要るなら材料を揃えて質問で窓口へ、続けるなら次に何をいつするかを coord-report に書く (「次は <月/日 時:分> に見る」と書くと、その時刻まで通知しない。4 時間より先なら、何を待つかも書く)。"
@@ -321,6 +323,8 @@ def stale_rule_children(state, live_children, now_str_cutoff):
     """2 時間たっても添えられていない決まりがある、作業中の担当 [担当]。待機中の担当は、次に窓口が送る文に添わるので再開させない"""
     out = []
     for r in state.get('pending_rules', []):
+        if r.get('note'):  # 返事の要らない記録は、次の連絡に添わるまで置く
+            continue
         if str(r.get('at') or '') > now_str_cutoff:
             continue
         for child in r.get('targets', []):
@@ -329,19 +333,19 @@ def stale_rule_children(state, live_children, now_str_cutoff):
     return out
 
 
-def flush_stale_rules(state, live_children, notified, now_s, send=None, save=None):
-    """窓口の連絡が 2 時間無い作業中の担当に、添えられていない決まりをまとめて 1 通で送る (送る文の先頭に deliver が添える)。
+def flush_stale_rules(state, live_children, notified, now_s, send=None, save=None, wait=None):
+    """窓口の連絡が 2 時間無い作業中の担当に、添えられていない決まりをまとめて 1 通で読ませる (sync_watches.send_rules。今の操作の後に届き、番を増やさない)。
     送れても送信キューに入っただけなら、まだ届いていない。毎分の回で積み足さないように、同じ担当へは 2 時間あける。
     送った時刻は送る前に save で書く (この後の処理が落ちて記録が消えると、次の回にまた送る)"""
     cutoff = time.strftime('%Y-%m-%d %H:%M', time.localtime(now_s - RULES_FLUSH_S))
     sent = {c: at for c, at in (notified.get('rules_flushed_s') or {}).items() if now_s - at < RULES_FLUSH_S}
-    children = [c for c in stale_rule_children(state, live_children, cutoff) if c not in sent]
+    children = [c for c in stale_rule_children(state, live_children, cutoff) if c not in sent and not (wait or _sync_live.rules_can_wait)(c, now_s)]
     if not children:
         return []
     notified['rules_flushed_s'] = {**sent, **dict.fromkeys(children, now_s)}
     if save:
         save(notified)
-    send = send or (lambda child: _sync_live.send_to_child(child, '決まりが増えました', '今の作業から従ってください。'))
+    send = send or _sync_live.send_rules
     return [c for c in children if send(c)]
 
 
@@ -817,7 +821,7 @@ def order_turns():
     """本人の答えが済んだ PR の順番が来たら、担当へ通知する (担当を決められない PR だけ窓口へ)"""
     try:
         import coord_ask_gates
-        coord_ask_gates.turns_come(_sync_live.send_to_child, _sync_live.notify_coordinator)
+        coord_ask_gates.turns_come(_sync_live.send_to_child, _sync_live.notify_coordinator, note=_sync_live.note_to_child)
     except Exception as e:  # noqa: BLE001  通知できなくても監視は止めない
         print('order turns error', e, flush=True)
     return None
@@ -1414,6 +1418,7 @@ def notify_due(live_children=None):
     before = json.dumps(notified, sort_keys=True)
     now_s, now_str = time.time(), time.strftime('%Y-%m-%d %H:%M')
     advance_owner_asks(notified, now_s)
+    absorb_row_reports(notified, now_s)  # 担当の最新の報告を写してから、見直しの時刻の催促を作る (後にすると、済みと返した直後のタスクにも送る)
     state, answers, config = _sync_live.read_json(_sync_live.STATE, {}), _sync_live.read_json(_sync_live.ANSWERS, []), _sync_live.load_config() or {}
     auditor = config.get('auditor')
     try:
@@ -1453,7 +1458,6 @@ def notify_due(live_children=None):
              ('chat_wait_notification', chat_wait_notification(notified, now_s), None),
              ('mover_notification', mover_notification(state, notified, now_s), None),
              ('request_daily_notification', request_daily_notification(notified, now_s), None),
-             ('absorb_row_reports', absorb_row_reports(notified, now_s), None),
              ('shadow_routes', shadow_routes(notified, now_s), None),
              ('order_turns', order_turns(), None),
              ('remind_unmarked_decisions', remind_unmarked_decisions(state, notified, now_s), None),

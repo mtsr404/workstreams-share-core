@@ -18,6 +18,8 @@ KINDS = ('child', 'owner', 'coord', 'event', 'person')
 COORD_MAX_S = 24 * 3600
 OUTSIDE_MAX_S = 14 * 86400
 FIRST_LOOK_S = 4 * 3600  # 日時を書かないタスクの見直し。翌朝に置くと、すぐ始められる作業も朝まで置かれる
+REMIND_HEAD = 'あなたが持っているタスクの見直しの時刻が来た'
+DUE_SUBJECT = 'CHILD-LEDGER-DUE'  # 見直しの時刻を過ぎたタスクを、持っている担当へ送る通知の件名の頭 (sync_notices.due_notifications)
 REMIND_LIMIT = 2  # 担当へ 2 回送り直しても動かなければ窓口へ上げる
 ROW_MARK = '[タスク {}]'
 _MD_HM = slice(5, 16)  # 'YYYY-MM-DD HH:MM' の月日と時分
@@ -96,7 +98,7 @@ def hand_text(rows, child, reminded=False):
     from coord_item_checks import ORIGIN_HEAD  # 出所の書き方は、質問の止めるチェック (origin_missing_errors) と同じ形
     ask = spaced(runtime.word('ask_kind'))  # 担当が窓口へ答えを待つ質問として送るメッセージの種類 (実行環境の言葉)
     lines = [f'タスクを {len(rows)} 件あなたに持たせた (窓口が決めた。タスクの id で窓口へ返す)。' if not reminded else
-             f'あなたが持っているタスクの見直しの時刻が来た ({len(rows)} 件)。進みを返す。']
+             f'{REMIND_HEAD} ({len(rows)} 件)。進みを返す。']
     for r in rows:
         lines.append(f"- {ROW_MARK.format(r['id'])} {str(r.get('what') or '')[:160]}" + (f" / 要るもの: {str(r.get('needs'))[:100]}" if r.get('needs') else ''))
     lines.append('全文 (切れていない内容・元の 1 通の本文・その id を書いた commit) は coord-report task <タスクの id> で読む (読むだけ)。')
@@ -238,6 +240,46 @@ def close_candidate_lines(found, state, answers):
 CLOSE_HOW = '1 件ずつ、報告の文でなく実物 (PR・画面・記録) で確認し、ledger done <タスクの id> --note "<何で済んだか>" --verified "<何で確認したか>" で閉じる'
 ASK_HOW = ('本人の質問への返事が記録に無い。どこで答えたかを確認し、答えていれば ledger set <タスクの id> --status に、今の文を残したまま'
            '「質問への返事: <どこで答えたか>」を書き足す (書くと閉じる候補へ移る)。答えていなければ本人に答える')
+
+
+def due_ids(text):
+    """見直しの時刻の催促 (hand_text の reminded と、件名 DUE_SUBJECT の通知) が挙げるタスクの id。催促でない文と、全部を挙げていない催促 (「ほか N 件」) は空"""
+    lines = str(text or '').splitlines()
+    if any(ln.startswith(REMIND_HEAD) for ln in lines[:3]):
+        return [m.group(1) for ln in lines if (m := re.match(r'- ' + re.escape(ROW_MARK).replace(re.escape('{}'), r'([\w.-]+)'), ln))]
+    if any(ln.startswith(DUE_SUBJECT + ' ') for ln in lines[:3]) and not any(re.match(r'ほか \d+ 件$', ln) for ln in lines):
+        return [m.group(1) for ln in lines if (m := re.match(r'\[[^\]]*\] ([\w.-]+) \(', ln))]
+    return []
+
+
+def settled_reminder(text, at, rows, reports):
+    """時刻 at に送信キューに入れた催促 text が、もう要らないか。挙げたタスクのどれも、担当の手を離れた (閉じた・移した) か、担当が at 以後に id を書いて返した"""
+    ids, held = due_ids(text), {r['id'] for r in rows}
+    return bool(ids) and all(i not in held or any(str(r.get('at') or '')[:16] >= str(at or '')[:16] and re.search(r'(?<![\w-])' + re.escape(i) + r'(?![\w-])', str(r.get('text') or ''))
+                                                  for r in reports) for i in ids)
+
+
+def fresh_outbox(child, state, dash=None):
+    """担当 child の送信キューの文のうち、今も送る物。待つ間に担当が返した催促は、渡す直前にここで消す (済みと返した後に、同じタスクの催促が届いていた)"""
+    import coord_common
+    rows = coord_common.peek_outbox(child, dash)
+    if not any(due_ids(r.get('text')) for r in rows):
+        return rows
+    mine, reports = rows_of_child(state, child), coord_common.read_reports(child)
+    old = [r for r in rows if settled_reminder(r.get('text'), r.get('at'), mine, reports)]
+    if old:
+        coord_common.drop_outbox(child, old, dash)
+        print(time.strftime('%Y-%m-%d %H:%M:%S'), f'{child} への催促 {len(old)} 通は、待つ間に担当が返したので送らない', flush=True)
+    return [r for r in rows if r not in old]
+
+
+RECENT_REPORT_S = 1800
+
+
+def just_reported(row, now_s):
+    """担当がこのタスクの進みを返したばかりか。次に見る時刻を書かずに「続ける」と返したタスクへ、直後に催促を送らない"""
+    at = str((row.get('mover') or {}).get('reported_at') or '')
+    return bool(at) and at[:16] >= str((row.get('mover') or {}).get('handed_at') or '')[:16] and after_reopened(row, at) and 0 <= now_s - _s(at[:16]) < RECENT_REPORT_S
 
 
 def waiting_on_child(state, child, now_s, said):

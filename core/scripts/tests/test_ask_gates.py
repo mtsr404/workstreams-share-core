@@ -457,6 +457,29 @@ class Order(Base):
         self.assertEqual((self.batch(rows, runner='child-b'), self.sent), ([], []))  # 1 回だけ
         self.assertIsNone(g.turn_refusal('11', self.dir, lambda n: False))  # 組をやめたとき、先頭を 1 本で入れられる
 
+    def test_waiting_is_a_note_that_wakes_nobody_and_goes_away_on_the_turn(self):
+        """「組に入った」は待つだけの通知なので、起こさずに次の連絡へ添える。自分の番が来たら、届いていない「待つ」は消してから送る"""
+        order = []
+        rows = [self.ROW('11'), self.ROW('12')]
+        g.write_json_atomic(os.path.join(self.dir, g.ORDER), {'rows': rows})
+        items = [{'id': f"i{r['pr']}", 'pr': r['pr'], 'approval': 'print', 'child': 'child-a' if r['pr'] == '11' else 'child-b'} for r in rows]
+        answers = [{'question_id': i['id'], 'choices': ['刷る'], 'at': '2015-04-13 06:00:00'} for i in items]
+
+        def turn():
+            with FakeLayers(project={'layer.json': {'ordered_approvals': ['print'], 'merge_batch': {'command': './press.sh', 'max': 3, 'runner': 'child-b'}}}):
+                g.turns_come(lambda c, s, b: order.append(('送り', c, s)) or True, lambda *a: True, lambda n: False, {'questions': items}, answers,
+                             {'child-a', 'child-b'}, lambda n: False, note=lambda c, k, x: order.append(('記録' if x else '消す', c, k)) or True)
+        turn()
+        self.assertEqual(order, [('消す', 'child-b', 'pr:11'), ('消す', 'child-b', 'pr:12'), ('送り', 'child-b', 'まとめて入れる組の順番が来た: #11'), ('記録', 'child-a', 'pr:11')])
+        order.clear()
+        turn()
+        self.assertEqual(order, [])
+        self.lower('11')
+        rows[1]['sha'] = ''
+        g.write_json_atomic(os.path.join(self.dir, g.ORDER), {'rows': rows})
+        turn()
+        self.assertEqual(order, [('消す', 'child-a', 'pr:11'), ('送り', 'child-a', '順番が来た: #11')])
+
     def test_one_pr_still_goes_to_its_own_child_with_a_runner(self):
         self.batch([self.ROW('11'), self.ROW('12', sha='')], runner='child-b')
         self.assertEqual([(s[0], s[1]) for s in self.sent], [('child-a', '順番が来た: #11')])
