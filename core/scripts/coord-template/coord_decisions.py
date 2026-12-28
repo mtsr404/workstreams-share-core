@@ -275,6 +275,22 @@ def where_texts(path, cwd):
     return out
 
 
+CANDIDATES, CANDIDATE_CHARS = 3, 160
+NOT_CANDIDATE = re.compile(r'(?i)merge\b|[\w-]+-by:|https?://\S+$')  # マージの既定の題・署名の行・URL だけの行
+
+
+def quote_candidates(quote, texts):
+    """引いた文が無かったときに見せる、そのまま引ける行 (引いた文と 2 字の並びが多く重なる順)。本人の言葉の引用のある行は、引いても止まるので出さない"""
+    import coord_owner_quotes
+    pairs = lambda t: {t[i:i + 2] for i in range(len(t) - 1)}  # noqa: E731
+    want = pairs(re.sub(r'\s+', '', quote or ''))
+    lines = dict.fromkeys(line.strip() for t in texts for line in t.splitlines())
+    ok = [x for x in lines if 8 <= len(x) <= CANDIDATE_CHARS and re.search(r'\w', x) and not NOT_CANDIDATE.match(x)]
+    score = {x: len(want & pairs(re.sub(r'\s+', '', x))) / (len(pairs(re.sub(r'\s+', '', x))) or 1) for x in ok}
+    near = [x for x in sorted((x for x in ok if score[x]), key=lambda x: -score[x])[:CANDIDATES * 4] if not coord_owner_quotes.hits(x)][:CANDIDATES]
+    return '\nそのまま引ける、近い文:\n' + '\n'.join(f'  {x}' for x in near) if near else ''
+
+
 def merged_errors(where, quote, cwd):
     """「#<PR>@<commit>」を確認する: この worktree の git に commit があり、共有のブランチ (remote_refs) のどれかに入っていて、commit の文に
     その PR の番号があり、--quote の文が commit の文か、題に番号のあるマージで入った PR の commit の文にある (マージの既定の題だけを引くのは不可)。確認できない形は通さない"""
@@ -300,7 +316,7 @@ def merged_errors(where, quote, cwd):
         own = subprocess.run(['git', '-C', cwd, 'log', '--no-merges', '-z', '--format=%B', f'{sha}^1..{sha}^2', '--'], capture_output=True, text=True)
         texts += own.stdout.split('\0') if own.returncode == 0 else []
     if not any(squash(quote) in squash(t) for t in texts):
-        return [f'--quote の文が、commit {sha} の文にも、そのマージで入った PR の commit の文にも無い。どれかの題か本文にある一文をそのまま引く']
+        return [f'--quote の文が、commit {sha} の文にも、そのマージで入った PR の commit の文にも無い。どれかの題か本文にある一文をそのまま引く' + quote_candidates(quote, texts)]
     if re.match(r'(?i)merge\b', quote.strip()) or re.fullmatch(r'\(?' + re.escape(pr) + r'\)?', quote.strip()):
         return ['--quote にマージの既定の題や PR の番号だけを引かない。何を決めたかが分かる一文を引く']
     return []
@@ -339,7 +355,7 @@ def quote_errors(where, quote, cwd):
     squash = lambda t: re.sub(r'\s+', '', t)
     if not any(squash(quote) in squash(text) for text in texts):
         return [f'--quote の文が {path} に無い。そのファイルにある決定の一文をそのまま引く。'
-                'コードに残す文が無い決定 (入れる時期だけの決定など) は --none "<理由>" で付ける']
+                'コードに残す文が無い決定 (入れる時期だけの決定など) は --none "<理由>" で付ける' + quote_candidates(quote, texts)]
     return []
 
 

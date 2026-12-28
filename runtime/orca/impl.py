@@ -1476,14 +1476,27 @@ def far_text(body):
     return TO_RUN.sub(r'\1', str(body))
 
 
+def _hooks(name):
+    """どのレイヤーのアダプターにもある登録の並び name の関数"""
+    mods = [layers.impl(kind) for kind in layers.KINDS]
+    return [fn for mod in mods if mod for fn in (getattr(mod, name, None) or ()) if callable(fn)]
+
+
 def remote_send(cfg, r, body, queue=True, tmp_dir=None, runner=None):
     """別の機械の担当へ orchestration send --to dispatch:<id> --type handoff で送る (件名は本文の最初の行)。queue でなければ --interrupt。
     本文はファイルで渡す。(終わりの値, 出力の文)。成否は終わりの値と --json の答えの ok で決める"""
     import tempfile
-    r = {**r, 'dispatch': current_dispatch(cfg, r, runner) or r.get('dispatch')}
+    newest, body = current_dispatch(cfg, r, runner), far_text(body)
+    # 相手の Orca につながらなくても、この送りは受け付けられて (accepted) この機械に残り、つながった後に届く。ほかの届け方は、ここで先に選ぶ
+    firsts = _hooks('REMOTE_SEND_FIRST')
+    reachable = bool(firsts) and (newest is not None or remote_ps(cfg, r['host'], runner) is not None)
+    for fn in firsts:
+        done = layers.guarded(fn, '別の機械への送りを先に受ける登録', None)(cfg, r, body, queue=queue, reachable=reachable)
+        if done is not None:
+            return done
+    r = {**r, 'dispatch': newest or r.get('dispatch')}
     if not r.get('dispatch'):
         return 1, f"{r['child']} の Dispatch の id が config の child_hosts に無いので送れない"
-    body = far_text(body)
     subject = next((ln.strip() for ln in body.splitlines() if ln.strip()), '')[:60] or f"{r['child']} へ"
     fd, body_file = tempfile.mkstemp(prefix='coord-send-', suffix='.txt', dir=tmp_dir)
     with os.fdopen(fd, 'w', encoding='utf-8') as f:

@@ -3381,14 +3381,38 @@ def pr_state(num, dash=None, now_s=None, run=subprocess.run):
     hit = cache.get(str(num))
     if hit and now_s - hit.get('at', 0) < PR_CACHE_S:
         return hit.get('pr')
+    return _ask_pr(num, path, cache, now_s, run)
+
+
+def _ask_pr(num, path, cache, now_s, run):
+    """PR をコードホストで読み、コピーに残す。読めなかったときは、最後に読めた状態と時刻を seen に残す (pr_state_now が出す)"""
+    hit = cache.get(str(num)) or {}
     repo, n = pr_repo_num(num)
     pr = codehost.pr_view(n, run=run, repo=repo, fields='state,merged_at,base') if repo else None
-    cache[str(num)] = {'at': now_s, 'pr': pr}
+    seen = {'at': hit.get('at', 0), 'pr': hit['pr']} if hit.get('pr') else hit.get('seen')
+    cache[str(num)] = {'at': now_s, 'pr': pr, **({'seen': seen} if seen and not pr else {})}
     try:
         write_json_atomic(path, dict(list(cache.items())[-200:]))
     except OSError:
         pass
     return pr
+
+
+def pr_state_now(num, dash=None, now_s=None, run=subprocess.run):
+    """文に添える PR の (状態, 今読めなかったときだけ、その状態を読んだ時刻)。一度も読めていなければ (None, None)。
+    マージした PR はもう変わらないのでコピーを使い、ほかは毎回読み直す。5 分のコピーを使うと、マージした後の PR を「open」と添え、
+    「文と食い違えば記録が正」と読んだ担当が、マージ待ちのまま止まった"""
+    now_s = now_s or time.time()
+    path = os.path.join(dash or DASH, 'pr-cache.json')
+    cache = read_json(path, {})
+    hit = cache.get(str(num)) or {}
+    if (hit.get('pr') or {}).get('state') == 'merged':
+        return hit['pr'], None
+    pr = _ask_pr(num, path, cache, now_s, run)
+    if pr:
+        return pr, None
+    seen = cache[str(num)].get('seen') or {}
+    return seen.get('pr'), seen.get('at')
 
 
 def facts_for_text(text, state, answers, live_children, children=(), pr=None, limit=8):
@@ -3401,9 +3425,10 @@ def facts_for_text(text, state, answers, live_children, children=(), pr=None, li
     repos = [c['repo'] for c in state.get('children') or [] if isinstance(c, dict) and c.get('repo') and c.get('key') and (c['key'] in children or c['key'] in text)]
     home = next((r for r in repos if any(r in names for _, names in _other_repos())), '')
     for ref in text_pr_refs(text, home, pr)[:4]:
-        p = (pr or pr_state)(ref)
+        p, seen_at = (pr(ref), None) if pr else pr_state_now(ref)
         if p:
-            lines.append(f"{pr_shown(ref)}: {p.get('state')}" + (f" ({str(p.get('merged_at') or '')[:16].replace('T', ' ')} に {p.get('base')} へ)" if p.get('merged_at') else f" (向き先 {p.get('base')})"))
+            old = f" ({time.strftime('%m-%d %H:%M', time.localtime(seen_at))} に読んだ状態。今は読めなかったので、変わっていることがある)" if seen_at else ''
+            lines.append(f"{pr_shown(ref)}: {p.get('state')}" + (f" ({str(p.get('merged_at') or '')[:16].replace('T', ' ')} に {p.get('base')} へ)" if p.get('merged_at') else f" (向き先 {p.get('base')})") + old)
     open_rows = {str(r.get('id')): (sec, r) for sec, rows in (state.get('ledger') or {}).items() if isinstance(rows, list) for r in rows if isinstance(r, dict)}
     done_rows = {str(r.get('id')): r for r in state.get('ledger_done') or [] if isinstance(r, dict)}
     for rid in [w for w in dict.fromkeys(re.findall(r'[A-Za-z][\w.-]{3,}', text)) if w in open_rows or w in done_rows][:limit]:

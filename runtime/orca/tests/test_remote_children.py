@@ -356,5 +356,43 @@ class RemoteThroughCoord(unittest.TestCase):
             coord.child_reset(argparse.Namespace(child='kid-far', dry_run=True))
 
 
+class SendFirst(unittest.TestCase):
+    """登録 REMOTE_SEND_FIRST: 相手の Orca につながるかを添えて先に聞き、答えがあれば Orca では送らない"""
+
+    def send(self, orca, answer):
+        asked = []
+
+        def first(cfg, r, body, queue=True, reachable=True):
+            asked.append((r['child'], reachable, queue))
+            return answer
+        with mock.patch.object(impl, '_hooks', lambda name: [first] if name == 'REMOTE_SEND_FIRST' else []):
+            return impl.remote_send(CFG, impl.remote_children(CFG)[impl.session_key(TERM)], '窓口からです。\n続き', runner=lambda argv: orca.answer(argv)), asked
+
+    def test_reachable_and_no_answer_sends_by_orca(self):
+        orca = FakeOrca()
+        (code, _), asked = self.send(orca, None)
+        self.assertEqual((code, asked, len(orca.bodies)), (0, [('kid-far', True, True)], 1))
+
+    def test_unreachable_is_told(self):
+        orca = FakeOrca(ps_code=1)
+        real = orca.answer
+        orca.answer = lambda argv: (1, '', 'offline') if argv[1:3] == ['orchestration', 'worker-list'] else real(argv)
+        (code, said), asked = self.send(orca, (0, '別の道で届けた'))
+        self.assertEqual((code, said, asked, orca.bodies), (0, '別の道で届けた', [('kid-far', False, True)], []))
+
+    def test_a_broken_registration_is_skipped(self):
+        def boom(*args, **kw):
+            raise RuntimeError('試しの壊れた登録')
+        orca = FakeOrca()
+        with mock.patch.object(impl, '_hooks', lambda name: [boom]), contextlib.redirect_stderr(io.StringIO()):
+            code, _ = impl.remote_send(CFG, impl.remote_children(CFG)[impl.session_key(TERM)], '窓口からです。', runner=lambda argv: orca.answer(argv))
+        self.assertEqual((code, len(orca.bodies)), (0, 1))
+
+    def test_unreachable_and_no_answer_is_left_to_orca(self):
+        orca = FakeOrca(ps_code=1)
+        (code, _), _ = self.send(orca, None)
+        self.assertEqual((code, len(orca.bodies)), (0, 1))
+
+
 if __name__ == '__main__':
     unittest.main()

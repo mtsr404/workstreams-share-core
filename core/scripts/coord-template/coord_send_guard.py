@@ -794,8 +794,9 @@ def number_error(text):
     return f'「{hit}」: チケットは題 (何の話か) で指す。番号は閉じるたびにずれ、窓口がそのまま本人に書くと本人には何の話か分からない。題に書き直して送り直す。'
 
 
-def text_errors(found, text):
+def text_errors(found, text, kind=None):
     """窓口へ送る前の文 text に、送る時と同じ文のチェックを全部掛けた直すことの並び (coord-report check)。
+    kind (送る種類) を渡すと、ほかの種類で送るときだけの直すことを外す。渡さなければ、どの種類の分も出す。
     送る時は最初に当たった 1 つで止まるので、直して送るたびに次の 1 つで止まっていた。記録・カード・本文のファイルには書かない"""
     coord_dir, config, child = found
     if scripts_dir() not in sys.path:
@@ -814,9 +815,9 @@ def text_errors(found, text):
             out += [f'下書き {os.path.basename(path)}: {e}' for e in draft_errors(coord_dir, path)]
     if not limited:
         out.append(self_service_error(text))
-        ask = missing_draft_error(text)
+        ask = missing_draft_error(text) if kind in (None, _ask()) else None
         out.append(ask and f'{_ask()} で送るとき: {ask}')
-    if not NEEDS_COORD.search(text):
+    if kind in (None, _status()) and not NEEDS_COORD.search(text):
         out.append(f'{_status()} で送るとき: 「窓口に頼むこと: <窓口にしてほしいこと>」の行が無いので、inbox に入らずカードに残る。頼むことが無ければ coord-report で残す')
     return [str(x) for x in out if x]
 

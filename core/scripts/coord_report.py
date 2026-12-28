@@ -8,10 +8,13 @@
   coord-report step done <id> --evidence "<何で確認したか>" / step drop <id> --why "<やめた理由>" / step list
   coord-report task <タスクの id>   (読むだけ。窓口が持たせたタスクの全文の欄・元の受信箱の 1 通の本文・その id を書いた commit を出す。
                                     手渡しの文は 1 行を 160 字で切るので、全文はここで読む)
-  coord-report check [--fix] <送る文のファイル>   (送らずに見るだけ。窓口へ送る時と同じ文のチェックを全部流し、直すことを一度に出す。
+  coord-report check [--fix] [--as <送る種類>] <送る文のファイル>   (送らずに見るだけ。窓口へ送る時と同じ文のチェックを全部流し、直すことを一度に出す。
                                     送る時は 1 つずつ止まるので、長い文は先にこれで見る。
+                                    --as (status・question・reply) を書くと、その種類で送るときに直すことだけを出す。
                                     --fix は、置き換え先が 1 つに決まる言い換えをファイルの中で替えてから見る。
                                     報告・card・to は、送る前に同じ置き換えを自動でする。「」・` `・> の行は替えない)
+  coord-report check-pr --title "<題>" [--reason "<別の PR にする理由>"] <本文のファイル>   (PR を作らずに見るだけ。
+                                    作る時に 1 つずつ止まるチェックを、今の worktree で全部流し、直すことを一度に出す)
   coord-report to <担当の名前> "<伝えること>"   (ほかの担当へ直接送る。窓口の受信箱には入らない。相手の宛先が見えない別の機械の担当も同じに使う。
                                     結果の受け渡し・確認・同じ作業の調整に使い、仕事を増やす・持ち主を変える依頼は窓口に送る)
 
@@ -47,6 +50,45 @@ def __getattr__(name):
 
 
 MAX_CHARS = 2000
+CHECK_PR_USAGE = '使い方: coord-report check-pr --title "<題>" [--reason "<別の PR にする理由>"] <本文のファイル>'
+
+
+def parse_options(argv, flags=(), values=()):
+    """引数の {書いたオプション: 値, 'file': ファイル 1 つ}。知らないオプション・値の無いオプション・ファイルが 1 つでないときは None"""
+    out, files, rest = {}, [], list(argv)
+    while rest:
+        x = rest.pop(0)
+        if x in flags:
+            out[x] = True
+        elif x in values and rest:
+            out[x] = rest.pop(0)
+        elif x.startswith('--'):
+            return None
+        else:
+            files.append(x)
+    return {**out, 'file': files[0]} if len(files) == 1 else None
+
+
+def check_pr(argv):
+    """(終わりの値, 出す文)。何を見るかはレイヤーの PR_CREATE_ERRORS が決める (コアは PR の決まりを持たない)"""
+    args = parse_options(argv, values=('--title', '--reason'))
+    if args is None or not args.get('--title'):
+        return 2, CHECK_PR_USAGE
+    path = os.path.abspath(args['file'])
+    if not os.path.isfile(path):
+        return 2, f'{path} を読めない'
+    fn = layers.impl_value('PR_CREATE_ERRORS')
+    if fn is None:
+        return 2, 'PR を作る前のチェックが、どのレイヤーにも無い (PR_CREATE_ERRORS)'
+    try:
+        errors, unseen = fn(os.getcwd(), args['--title'], path, args.get('--reason') or '')
+    except Exception as e:  # noqa: BLE001  レイヤーの不具合を「通る」にも「直すこと」にも見せない
+        return 2, f'チェックを流せなかった ({type(e).__name__}: {e})。本文は見ていない'
+    note = f'\n見られなかった物: {"・".join(unseen)}' if unseen else ''
+    if not errors:
+        return 0, '通る' + note
+    return 1, f'直すこと {len(errors)} 件:\n' + '\n'.join(f'- [{name}] {text}' for name, text in errors) + note
+
 # 窓口への依頼・止まっていること。coord_common.report_asks と同じ (このスクリプトは窓口のフォルダの外で動くのでコピーを持つ)
 # 担当が「worktree を用意してほしい」を報告に書いて止まっても、窓口が報告を読むまで誰も気づかない
 REPORT_ASKS = re.compile(r'して(ほ|欲)しい|頼(みたい|みます|んで(止|待))|用意して(ほ|欲|くだ)|(?:窓口に頼むこと|窓口の手)\s*[:：](?!\s*(なし|無し|不要|要らない|いらない))')  # 「窓口に頼むこと: なし」は依頼でない (依頼と取ると、窓口が読んでいない依頼として監査役への詰まりの通知 BUSY-DUE に数えられる)
@@ -367,10 +409,12 @@ def main():
         print(out, file=sys.stdout if code == 0 else sys.stderr)
         return code
     if len(sys.argv) >= 2 and sys.argv[1] == 'check':
-        fix, files = '--fix' in sys.argv[2:], [x for x in sys.argv[2:] if x != '--fix']
-        if len(files) != 1:
-            print('使い方: coord-report check [--fix] <送る文のファイル>', file=sys.stderr)
+        args = parse_options(sys.argv[2:], flags=('--fix',), values=('--as',))
+        kinds = (runtime.word('status_kind'), runtime.word('ask_kind'), 'reply')
+        if args is None or args.get('--as', 'reply') not in kinds:
+            print(f'使い方: coord-report check [--fix] [--as {"|".join(kinds)}] <送る文のファイル>', file=sys.stderr)
             return 2
+        fix, files = '--fix' in args, [args['file']]
         found = find_child(runtime.session_id(), layers.registry_files())
         if not found:
             print(f'このセッションは窓口の{layers.child_word()}として登録されていない', file=sys.stderr)
@@ -382,9 +426,13 @@ def main():
         if fix:
             fix_file(files[0])
         text = coord_send_guard.read_text_file(files[0])
-        errors = coord_send_guard.text_errors(found, text)
+        errors = coord_send_guard.text_errors(found, text, args.get('--as'))
         print(f'直すこと {len(errors)} 件:\n' + '\n'.join(f'- {e}' for e in errors) if errors else '通る')
         return 1 if errors else 0
+    if len(sys.argv) >= 2 and sys.argv[1] == 'check-pr':
+        code, out = check_pr(sys.argv[2:])
+        print(out, file=sys.stderr if code == 2 else sys.stdout)
+        return code
     if len(sys.argv) >= 2 and sys.argv[1] == 'card':
         pairs = card_pairs(sys.argv[2:])
         if pairs is None:

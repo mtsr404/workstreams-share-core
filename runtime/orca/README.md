@@ -71,6 +71,8 @@ orca orchestration worker-start --on <サーバーの名前> --worktree new-top-
   - 会話を空にして続けて入力を送るもの (`coord.py child reset`)・選択肢のウィンドウの取り消しは断る
 - `resume` は、サーバーの worktree のうち親が窓口の worktree のもの (`worktree ps --environment` の `parent.selector`。`--worktree new-child` で立てたときだけ付く) も窓口の担当に数え、config に無ければ要対応に出す。この機械の `childWorktreeIds` には入らない。見るサーバーは config の `child_hosts` と、値 `remote_hosts` の `orca_env`
 - 別の機械の担当は窓口の機械のスクリプト (カードを直す `coord-report`) を使えないので、監視が、その担当から窓口へ届いたいちばん新しい連絡 (status・question・worker_done) の頭の 1 行をカードの now にコピーする (`sync_watches.remote_card_now`)
+- つながっていないサーバーへの送り: `--to dispatch:<id>` の送りは、サーバーにつながらなくても受け付けられて (`accepted`) この機械に残り、つながった後に届く。送りの失敗にはならないので、失敗を見てほかの道で送り直す形は作れない (2 回届く)。ほかの道で届けるなら、レイヤーのアダプターに登録 `REMOTE_SEND_FIRST` (関数の並び) を置く。関数は (config, 担当 `{child, host, dispatch, terminal, path}`, 本文, `queue`, `reachable` (サーバーにつながるか)) を受け、(終わりの値, 文) を返せばその送りは Orca に渡さない。None なら次の関数、どれも None なら Orca で送る。例外を出した関数は飛ばす。読むのは `impl.remote_send`
+- サーバーの上の Orca で直に送るとき: 差出人に窓口のアドレス (`peer:…`) は付けられない (`forbidden`。ペアリングした Orca だけが名乗れる)。差出人は端末の名前になり、自動で付く Reply の宛先は窓口に届かない。`orca agent send` は差出人の行が付かず、本人が打った文と見分けられないので使わない
 - `coord.py child archive` は `child_hosts` も外し、記録のカードの `host` に残す。サーバーの worktree は、レイヤーの登録 `REMOTE_WORKTREE_RM` があればそれで消す (無ければ消さずに 1 行出す)
 - 担当の起動の画面 (プロジェクトの MCP の選択・権限を聞かない形の受け入れ) は、サーバーの側のエージェントの設定で出ないようにしておく (エージェントの手順)。ほかのエージェントの画面に窓口が端末の入力で答えない
 - 消すのはレイヤーのコマンド (`coord.py remote rm <サーバーの名前> <worktree のパス>`)。サーバーの側で流したスタックが root で書いたファイルが残ると、`orca worktree rm` は消しきれない

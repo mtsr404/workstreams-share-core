@@ -58,7 +58,7 @@ class Report(unittest.TestCase):
 
     def test_check_changes_the_file_only_with_fix(self):
         import coord_send_guard
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(coord_send_guard, 'text_errors', lambda f, t: ['x'] if 'ひかえ' in t else []):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(coord_send_guard, 'text_errors', lambda f, t, kind=None: ['x'] if 'ひかえ' in t else []):
             path = os.path.join(d, 'body.md')
             for argv, code, left in (((path,), 1, 'ひかえ'), (('--fix', path), 0, '記録'), ((path, '--fix'), 0, '記録')):
                 with open(path, 'w', encoding='utf-8') as f:
