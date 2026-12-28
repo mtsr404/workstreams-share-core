@@ -72,17 +72,6 @@ def sentence(doc):
 
 # ---- スキルのチェック ----
 
-def _functions():
-    """登録の並びにある関数 {名前: 関数}"""
-    import coord_item_checks
-    out = {}
-    for name in ('ITEM_ERRORS', 'PUBLISH_ERRORS', 'ITEM_WARNINGS', 'WRITTEN_TEXT_ERRORS', 'RELAY_TEXT_ERRORS', 'REJECTED_ITEM_ERRORS',
-                 'OPEN_QUESTION_ERRORS', 'CHILD_DRAFT_ERRORS', 'REMAKE_ERRORS'):
-        for n, fn in coord_item_checks.registered(name):
-            out.setdefault(n, fn)
-    return out
-
-
 def _sources():
     """スキルの Python のファイル {道: 文}"""
     here, out = os.path.dirname(os.path.abspath(__file__)), {}

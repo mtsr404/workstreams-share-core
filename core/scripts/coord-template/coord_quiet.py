@@ -9,7 +9,6 @@
 import json
 import os
 import re
-import time
 from concurrent.futures import ThreadPoolExecutor
 
 import coord_lang

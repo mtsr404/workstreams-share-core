@@ -1,7 +1,6 @@
 """閉じた担当の worktree の片付け。
 
-閉じた担当のカードは記録 (children_archived) に移っても、 git worktree は実行環境に残り続けていた。
-resume は「閉じた担当の worktree が残っている」を要対応にせず、片付ける流れが無かったので、 worktree が数十に積もった。
+閉じた担当のカードは記録 (children_archived) に移っても、 git worktree は実行環境に残るので、ここで片付ける。
 
 ここは「消してよいか」の判定と、消す呼び出しだけを持つ。呼ぶのは child archive の最後・coord.py worktree gc・夜の整理。
 - 消してよい: git status に何も無い / 出ているのが生成物 (レイヤーの値 worktree_generated の形) だけ

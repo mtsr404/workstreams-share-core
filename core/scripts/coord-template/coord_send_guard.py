@@ -546,8 +546,7 @@ def body_file_path(command, cwd=None):
 
 def search_into_body_file(command, coord_dir, child, limit=5, cwd=None):
     """本文をファイルで渡した question なら、件名と本文のチケット・作業の名前 (英数字の語) と担当の名前で本人の過去の答えを探し、
-    「探した決定:」の行を本文のファイルに足す。足したら True。担当が coord-decision find を打ち、止められて送り直す往復
-    (質問の数だけ起きていた) を、送る時のチェックが代わりにする。窓口は足した行を読んで、当てはまる答えがあれば質問を一覧に出さずに返す"""
+    「探した決定:」の行を本文のファイルに足す。足したら True。担当が coord-decision find を打ち、止められて送り直す往復を、送る時のチェックが代わりにする。窓口は足した行を読んで、当てはまる答えがあれば質問を一覧に出さずに返す"""
     m = message(command)
     path = body_file_path(command, cwd)
     if not path or not os.path.isabs(path) or not os.path.isfile(path) or not coord_dir:
@@ -589,7 +588,7 @@ def unsearched_question_refusal(command, session_id, find, cwd=None):
         return None
     path = body_file_path(command, cwd)
     if path and ('$' in path or not os.path.isfile(path)):
-        # 作るのと送るのを 1 回の呼び出しでつなぐと、チェックが動く時にはまだファイルが無い (止めた回の多くがこの形だった)
+        # 作るのと送るのを 1 回の呼び出しでつなぐと、チェックが動く時にはまだファイルが無い
         return (f'止めた理由: 本文のファイル {path} がまだ無い (同じ呼び出しで作っているか、道の変数をチェックが読めない)。'
                 '送る時のチェックは呼び出しの前に動くので、まだ無いファイルには「探した決定:」の行を足せない。'
                 'ファイルを別の呼び出しで先に作ってから、送るだけを呼び直す (道は絶対パスか、同じ呼び出しで 変数=… と決めた変数で書く)。'
@@ -797,7 +796,7 @@ def number_error(text):
 def text_errors(found, text, kind=None):
     """窓口へ送る前の文 text に、送る時と同じ文のチェックを全部掛けた直すことの並び (coord-report check)。
     kind (送る種類) を渡すと、ほかの種類で送るときだけの直すことを外す。渡さなければ、どの種類の分も出す。
-    送る時は最初に当たった 1 つで止まるので、直して送るたびに次の 1 つで止まっていた。記録・カード・本文のファイルには書かない"""
+    送る時は最初に当たった 1 つで止まるので、ここでは全部を出す。記録・カード・本文のファイルには書かない"""
     coord_dir, config, child = found
     if scripts_dir() not in sys.path:
         sys.path.insert(0, scripts_dir())

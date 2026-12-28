@@ -8,7 +8,6 @@ coordinator_worktree (窓口の worktree)、登録の時の担当の記録 child
 エージェントのフック (窓口の決まりを機械で確認するアダプター) は、ここを通して自分の役を知る。読めない登録は飛ばす。
 """
 import glob
-import json
 import os
 import re
 

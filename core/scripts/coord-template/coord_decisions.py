@@ -157,7 +157,7 @@ COORD_RECORD = re.compile(r'(^|/)dashboard/[^/:]+\.jsonl?(:|$)')
 
 
 # マージで済んだ決定の --in の形: 「#<PR の番号>@<マージの commit>」。ファイルの行に残す文が無く、PR のマージで済む決定
-# (共有のブランチに入れる・出す) を、ファイルと行しか受けない --in で付けられなかった。別のリポジトリの PR は、そのリポジトリの worktree で付ける
+# (共有のブランチに入れる・出す) に使う。別のリポジトリの PR は、そのリポジトリの worktree で付ける
 MERGED_PR = re.compile(r'^([\w.-]*)#(\d+)@([0-9a-f]{7,40})$')
 
 
@@ -497,7 +497,7 @@ def plans_left(rows, children, state):
 
 def held_by(decision_id):
     """タスクの文に決定が書いてあるかを見る正規表現。長い id (d7-<担当>) と、短い id (d7。後ろに数字・英字・「-」が続かない。d7-<別の担当> は別の決定) の両方を数える。
-    タスクは短い id で書くことが多く、長い id だけで探すと持たれている決定を「持たれていない」と取り違え、担当を閉じる操作を止めていた"""
+    タスクは短い id で書くことが多く、長い id だけで探すと持たれている決定を「持たれていない」と取り違える"""
     long_ = rf'(?<![\w-]){re.escape(decision_id)}(?![\w-])'
     m = re.match(r'(d\d+)-', str(decision_id))
     return long_ if not m else rf'{long_}|(?<![\w-]){m.group(1)}(?![\w-])'
@@ -567,8 +567,8 @@ def search_each(rows, words, limit=10):
 
 def done_report_for_none(row, reports, items):
     """「形に効かない」を付けようとした決定に、「<その決定に結ぶ id> 済み」と書いた作業の報告があればその報告 (付けさせずに --in で記録させる)。無ければ None。
-    結ぶ id (row_keys: 決定の id・d<番号>・チケットとタスクの id) の直後の「済み」だけを数える。報告のどこかの「確認済み」「取り込み済み」に当たって、
-    マージで済んだ決定の記録まで止めていた"""
+    結ぶ id (row_keys: 決定の id・d<番号>・チケットとタスクの id) の直後の「済み」だけを数える
+    (報告のどこかの「確認済み」「取り込み済み」には当てない)"""
     hit = last_report(row, reports, items)
     if not hit:
         return None

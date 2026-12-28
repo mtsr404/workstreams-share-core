@@ -267,7 +267,7 @@ def held_rows_of(coord_dir, child):
 
 def ci_watch_rewrite(command):
     """裏の監視に渡すコマンドの書き換え。書き換えなければ None。
-    - coord-ci-watch を名前だけで呼んでいれば、絶対パスにする (スクリプトは PATH に無く、command not found で落ちてから絶対パスで呼び直していた)
+    - coord-ci-watch を名前だけで呼んでいれば、絶対パスにする (スクリプトは PATH に無い)
     - プロジェクトの CI 待ちのスクリプト (レイヤーの値 ci_watch_script) を直に流すなら、coord-ci-watch を通す形にする。直に流すと通知なくてよい行
       (ci_watch_quiet、通った回の行) も 1 行ごとに担当を起こす"""
     import shlex

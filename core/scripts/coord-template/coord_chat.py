@@ -86,8 +86,7 @@ def quotes(reply, said):
 def read_new(path, offset, pending, budget):
     """offset から先の完全な行を読み、(新しい出来事, 次の offset, 返事の候補, 読んだバイト数)。
     窓口の本文は、次に何かが届くまでの最後の 1 つが返事になる。届いた時点で候補を出来事にし、途中の本文は貯めない (頭に「>」で発言を引いた本文だけは残す)。
-    ただし本人の発言を引いて答えた本文の後に、引いていない別件の本文が続いたら、引いた方を返事に残す
-    (質問に答えた直後に別のチケットの通知を書くと、通知の方が返事として出ていた)。
+    ただし本人の発言を引いて答えた本文の後に、引いていない別件の本文が続いたら、引いた方を返事に残す。
     もう 1 つ: 作業の終わりの通知など (区切りにはしない届いた文) が間に入ったら、その前の本文は別の返事として残す
     (残さないと、通知への対応の本文が答えを上書きし、答えが一覧に出ない)。
     候補は [時刻, 本文, 本人の発言, それ以前の返事 [[時刻, 本文], ...]]"""
@@ -115,7 +114,7 @@ def read_new(path, offset, pending, budget):
                 said = pending[2] if pending and len(pending) > 2 else said_last
                 cur = pending[1] if pending else ''
                 if cur and cur.lstrip().startswith('>') and text != cur:
-                    # 頭に「>」で発言を引いた答えは、後の本文で上書きせずに別の返事として残す (続けて 2 つの発言に答えたとき、前の答えが消えていた)
+                    # 頭に「>」で発言を引いた答えは、後の本文で上書きせずに別の返事として残す
                     pending = [at, text, said, (pending[3] if len(pending) > 3 else []) + [[pending[0], cur]]]
                 elif not (cur and quotes(cur, said) and not quotes(text, said)):
                     pending = [at, text, said, (pending[3] if pending and len(pending) > 3 else [])]
@@ -192,8 +191,7 @@ def replies(data):
 def pairs(data):
     """本人の発言と窓口の返事の組を、新しい順に。
     返事は、頭に本人の発言を引いた本文 (引いた発言の組に入る。前の発言でもよい) と、本人の発言から次に連絡が届くまでの間の本文。
-    連絡の後に来た、どの発言も引いていない本文は、その時点の一番新しい組の reports (この間の窓口の報告) に畳む
-    (前は連絡の後の本文を組に入れず、連絡をはさんだ答えがどの組にも出なかった)"""
+    連絡の後に来た、どの発言も引いていない本文は、その時点の一番新しい組の reports (この間の窓口の報告) に畳む"""
     events = sorted((data.get('events') or []) + pending_replies(data), key=lambda e: e[0])
     out, current = [], None
 

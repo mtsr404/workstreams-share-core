@@ -789,7 +789,7 @@ INBOX_INTAKE_LIMIT = 200
 
 def intake_inbox(seen, inbox=None, now_s=None):
     """inbox の新しい連絡だけを受付の記録に写し、すぐ振り分ける。写した件数。seen は見た id の集合 (呼ぶ側が持つ)。
-    監視の 1 周は 100 秒ほどかかり、質問を写すのは 5 分に 1 回だったので、出すまでに 6 分ほどかかり、窓口が先に手で出していた"""
+    監視の 1 周 (100 秒ほど) を待たずに出すためのもの"""
     config = _sync_live.load_config() or {}
     if config.get('route', 'shadow') == 'off' or not config.get('run_id'):
         return 0
@@ -1035,7 +1035,7 @@ def answered_mark(card, listed):
 def mark_idle_cards_waiting(states, now_s, state_path=None):
     """手が空いて 30 分を過ぎ、自分の出したチケットが一覧に開いているのに、カードが待ちを書いていない担当の段階を
     「待ち: チケット <id> の本人の答え」に書き換える (相手が本人の答えしか無いので、窓口のスクリプトが書ける)。書き換えた担当の名前を返す。
-    監査役が CHILD-IDLE-DUE を受けて、同じ書き換えを 1 日に何度も手でしていた。前に書いた待ちのチケットが一覧から無くなっていれば、待ちを外す"""
+    前に書いた待ちのチケットが一覧から無くなっていれば、待ちを外す"""
     idle = [k for k, st in states.items() if st.get('state') == '手が空いて待っている']
     path, done = state_path or _sync_live.STATE, []
     with file_lock(path):
@@ -1074,7 +1074,7 @@ def child_idle_notification(states, open_asks, notified, now_s, state=None):
         if state is not None and (waits_on_open_owner_item(state, child) or waits_until_card_time(state, child, now_s)):
             continue
         if coord_common.waiting_line_until_s(st.get('text'), now_s) or waits_until_card_field(state, child, now_s):
-            continue  # 最後の本文の waiting: かカードの wait-until に書いた先の時刻まで待つ (段階に待ちと時刻が無い担当に 30 分ごとに鳴り直していた)
+            continue  # 最後の本文の waiting: かカードの wait-until に書いた先の時刻まで待つ
         key = f"{child}:{int(st['since_s'] or 0)}"
         if sent.get(child) == key:
             continue

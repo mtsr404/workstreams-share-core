@@ -172,7 +172,7 @@ def route(ev, state=None, config=None, check=None):
         same = [t['id'] for t in state.get('todo') or [] if (t.get('child') or t.get('task')) == ev.get('child') and t.get('status', 'open') == 'open'
                 and t.get('kind') == 'question']
         text = _text(item.get('title'), item.get('decide'), item.get('why'))
-        # 自分のチケットの差し替えには掛けない (もう一覧に出した話で、理由の文にほかの担当の範囲の語があるだけで窓口に回っていた)
+        # 自分のチケットの差し替えには掛けない (もう一覧に出した話なので、理由の文にほかの担当の範囲の語があっても窓口に回さない)
         # 同じ話の答えの無いチケットの差し替えにも掛けない (出した担当が別でも、足さずに 1 枚のまま直す)
         revises = revises_own_item(m.group(1), ev.get('child'), state) or open_twin(path, item, ev.get('child'), state)
         over = [] if revises else overlapping_children(text, ev.get('child'), config.get('child_areas'), state)

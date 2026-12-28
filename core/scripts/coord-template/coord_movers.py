@@ -260,7 +260,7 @@ def settled_reminder(text, at, rows, reports):
 
 
 def fresh_outbox(child, state, dash=None):
-    """担当 child の送信キューの文のうち、今も送る物。待つ間に担当が返した催促は、渡す直前にここで消す (済みと返した後に、同じタスクの催促が届いていた)"""
+    """担当 child の送信キューの文のうち、今も送る物。待つ間に担当が返した催促は、渡す直前にここで消す"""
     import coord_common
     rows = coord_common.peek_outbox(child, dash)
     if not any(due_ids(r.get('text')) for r in rows):
@@ -359,8 +359,7 @@ def absorb_row_reports(state, reports, seen, now_s=None, tied=()):
     (そこで止めると、窓口がその報告を読むまで、担当が「続ける」と書いてもタスクの今の文が古いまま残る)。
     読んだ扱いにするのは、未読の先頭から続くタスクの報告だけ。ほかの報告から後ろは、転記したものも窓口が読む分として残す。
     どこまで見たかはタスクの mover.report_pos (報告の番号) に残し、同じ報告を 2 度転記しない。
-    now_s があれば、報告に書いた次に見る時刻を、見直しの時刻にする。前は状態の文だけを書き換えていたので、担当が「次は 2 週間後」と返しても、
-    過ぎた見直しの時刻が残り、期限の通知が 3 時間ごとに届き続けた。tied は本人の依頼に結ばれたタスクの id (next_look)
+    now_s があれば、報告に書いた次に見る時刻を、見直しの時刻にする。tied は本人の依頼に結ばれたタスクの id (next_look)
     返す: (転記した [(担当, タスクの id)], 新しい既読の位置, タスクを書き換えたか)"""
     done, new_seen, touched = [], dict(seen), False
     rows = {}

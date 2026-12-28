@@ -65,8 +65,8 @@ LOWERED_LONG_HOURS = 24  # 下げたままこれを超えたら audit で目立�
 
 
 # ---- 本人のフラグ (下げた状態・高中低) はタスクに付ける ----
-# 本人がどのチケットで高・下げにしても、同じタスク (チケットの task) の今と後のチケット全部に効かせる。チケットを作り直すたびにフラグが消え、
-# 一覧の上・中に戻っていた。ファイル (lowered.json・priority.json) には task:<タスクの id> のキーで持つ。タスクの無いチケットだけチケットの id。
+# 本人がどのチケットで高・下げにしても、同じタスク (チケットの task) の今と後のチケット全部に効かせる。チケットを作り直してもフラグは消えない。
+# ファイル (lowered.json・priority.json) には task:<タスクの id> のキーで持つ。タスクの無いチケットだけチケットの id。
 # 前の版がチケットの id で付けたフラグも、同じタスクのチケットに広げて読む (移し替えなしで効く)
 MARK_TASK = 'task:'
 MARK_KINDS = ('todo', 'todo_drafts', 'todo_waiting', 'questions')
@@ -356,7 +356,7 @@ def add_pr_rows(state, now):
     have = {pr_ref(r.get('pr')) for rows in led.values() if isinstance(rows, list) for r in rows if isinstance(r, dict)}
     ids = {str(r.get('id')) for rows in led.values() if isinstance(rows, list) for r in rows if isinstance(r, dict)}
     # 閉じたタスク (ledger_done) の PR も足し直さない。PR が入って監視が閉じたタスクを、チケットに番号が残っているせいで次の書き込みで足し直し、
-    # 閉じる・足すを繰り返していた。開いたままの PR にタスクが無ければ毎朝の PR-NO-ROW が拾う
+    # 閉じる・足すを繰り返す。開いたままの PR にタスクが無ければ毎朝の PR-NO-ROW が拾う
     done = [r for r in state.get('ledger_done') or [] if isinstance(r, dict)]
     have |= {pr_ref(r.get('pr')) for r in done}
     ids |= {str(r.get('id')) for r in done}
@@ -643,8 +643,7 @@ def has_work(state):
 
 def close_candidates(state, live_children, now_s, open_heads=None, branches=None):
     """仕事の無い担当 (= 閉じる候補) を名前の順で返す。live_children は config.json の children (まだ閉じていない担当) の状態。
-    仕事の無い担当: 開いたタスクの動かす人でなく、一覧・待ち・下書きのチケットにも点検にも無く、開いた PR も無い担当
-    (前の「カードが完了・PR 待ちで 3 時間止まった」の判定は、カードが作業中・待ちのまま仕事の無い担当を拾えず、何人いても 0 件と出していた)。
+    仕事の無い担当: 開いたタスクの動かす人でなく、一覧・待ち・下書きのチケットにも点検にも無く、開いた PR も無い担当。
     open_heads: 開いた PR の head のブランチの集合、branches: 担当 → worktree のブランチ。open_heads が None (読めなかった) なら PR は見ない。
     外す担当 (安全な側): 常駐の担当・口を出さない担当・動いている・許可を待っている・10 分以内に動いた・カードが本人待ち・一時停止。
     未コミット・push していないコミットは coord.py audit (close_report) が閉じる前に確認する"""
@@ -956,9 +955,7 @@ CARD_FIELDS = ('stage', 'now', 'next', 'note', 'wait_until')
 
 def retarget_card_ids(state, child, old_ids, new_id):
     """担当のカードの欄 (CARD_FIELDS) に出る古いチケットの id を、新しい id に書き換える。書き換えた欄の名前を返す。
-    id は前後が英数字・ハイフンでない所だけを当てる (古い id map-a が新しい id map-ab の頭に当たらないように)。
-    置き換えのたびに担当へ「カードの待ちを書き換える」と送っていたのをやめ、窓口のスクリプトが書き換える
-    (数えた 1 日では、書き換える要があった通知の半分を担当が書き換えずに残した)"""
+    id は前後が英数字・ハイフンでない所だけを当てる (古い id map-a が新しい id map-ab の頭に当たらないように)。"""
     card = next((c for c in state.get('children') or [] if isinstance(c, dict) and c.get('key') == child), None)
     if not card or not new_id:
         return []
@@ -1415,7 +1412,7 @@ def recent_owner_rejections(rows, items, child, now_s, hours=SECOND_EYE_HOURS):
 
 # 窓口から担当へ本人の言葉を渡す文の欄。relay_text と send --owner-words が同じ見出しを使う
 OWNER_WORDS_HEADING = '【本人の言葉 (原文のまま)】'
-# 本人の言葉の欄の見出しの下に付ける 1 行。担当が原文を PR・commit・コード・文書へコピーしていた
+# 本人の言葉の欄の見出しの下に付ける 1 行
 OWNER_WORDS_NO_COPY = '(この欄はリポジトリに写さない。PR・commit・コード・文書には決定の番号と言い換えた要約で書く)'
 COORD_NOTE_HEADING = '【窓口の補足 (本人の言葉ではない)】'
 # 窓口が足した作業を補足と分けて届ける見出し (本人が言っていない作業を本人の意図のように書かない)
@@ -1738,8 +1735,7 @@ def opens_without_login(url, timeout=2):
     """ログインも Basic 認証も要らないページか。ローカルの HTML と、localhost で同じパスのまま 200 を返すページ (モックや文書のビューア)と、
     実行環境の画面で読むと決めた外のサイト (値 view_urls。PR のページなど) のうちログインの引き渡し (handoff_urls) の要らないもの。
     外のサイトのログインは実行環境の画面が持っていて引き渡しはしないので、引き渡しのスクリプトを通すと起動と読み込みの待ち (5〜30 秒) だけが増える。
-    プロジェクトのレイヤーの値 login_urls (正規表現。引き渡しでログインするサイト) があれば、それに当たらない外のサイトは全部、引き渡しを通さない
-    (公開のページが引き渡しを通り、20 秒待って開かなかった)。無ければ、外のサイトは view_urls のほか引き渡しを通す。
+    プロジェクトのレイヤーの値 login_urls (正規表現。引き渡しでログインするサイト) があれば、それに当たらない外のサイトは全部、引き渡しを通さない。無ければ、外のサイトは view_urls のほか引き渡しを通す。
     ログインが切れていれば、開いた後の確認 (パスワード欄のある別のパス) が開けなかったと返す"""
     if not needs_handoff(url) and layers.value('view_urls') and opens_in_view(url):
         return True
@@ -2251,8 +2247,7 @@ def card_date_s(m, now_s, look=None):
 
 
 def waiting_line_until_s(text, now_s):
-    """本文の欄 waiting: に書いた、時刻まである先の日時 (月/日 時:分) を秒で返す。無ければ 0。
-    「waiting: 時刻 <月/日 時:分>」と書いて待つ担当を、手が空いたと読んで通知続けていた"""
+    """本文の欄 waiting: に書いた、時刻まである先の日時 (月/日 時:分) を秒で返す。無ければ 0"""
     field = coord_lang.waiting_on(text)
     if not field:
         return 0

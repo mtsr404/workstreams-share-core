@@ -1763,7 +1763,7 @@ def child_worktree_match(cfg, me, byname, archived):
     """resume の 2b: 窓口の下の worktree と config.json の children を突き合わせる。
     返す物: (担当の worktree の名前, config に無い名前, 閉じた担当の worktree, セッションの無い名前, 担当でない worktree)。
     閉じた担当 (children_archived) の worktree が残っているのは要対応にしない (閉じた担当が毎回多く並び、本物の要対応が埋もれる)。
-    担当でない worktree (config.json の tool_worktrees。例: 順番の確保専用の worktree) も外す (毎回「config.json に無い」「セッションが無い」で要対応に出ていた)"""
+    担当でない worktree (config.json の tool_worktrees。例: 順番の確保専用の worktree) も外す"""
     tool_names = {str(t) for t in cfg.get('tool_worktrees') or []}
     # 別の機械の担当 (child_hosts) は、この機械の worktree の一覧に無いので、ここでは数えない (resume が別に見る)
     remote = set(cfg.get('child_hosts') or {})

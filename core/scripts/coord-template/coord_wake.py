@@ -38,7 +38,7 @@ except ImportError:  # 部品の無い古いフォルダでは、持っている
 
 CLOSED_STAGES = ('閉じた', '本人が消した')  # coord_common と同じ。フックがこのファイルだけを読むのでコピーする
 # 本人の保留で待っている担当のカードの stage の頭 (保留の担当を止まるたびに再開させない)
-# 「保留:」「保留 (本人)」「保留中」「保留」のどれでも (コロンだけに当てていて、本人が保留にした担当を止まるたびに差し戻した)。
+# 「保留:」「保留 (本人)」「保留中」「保留」のどれでも当てる。
 # 「保留のラベルを外す作業」のように保留が作業の名前の一部のときは当てない
 HELD_STAGE = re.compile(r'^\s*保留(?:$|[:：\s(（]|中)')
 
@@ -48,7 +48,7 @@ def is_held(stage):
 
 
 # 作業をほかの担当へ引き継ぎ、窓口に閉じられるのを待つ担当のカードの stage の頭。
-# 持っているタスクが無ければ止まってよい (止まるたびに差し戻され、閉じられるまで止まれなかった)
+# 持っているタスクが無ければ止まってよい
 HANDED_STAGE = re.compile(r'^\s*引き継ぎ済み')
 
 
@@ -94,7 +94,7 @@ def scheduled_wait(tail, main, now_s=None):
 WAIT_VERB = coord_lang.pattern('wait')
 def field_waits_on_coord(field):
     """waiting: の欄が窓口・本人を待つか。窓口・本人の名があれば待つ。承認・答えの語だけなら、ほかの人・物の名が無いときに限り待つと読む
-    (「waiting: 取引先の担当者さんの承認」を、承認の語で窓口待ちと読んで差し戻していた)"""
+    (「waiting: 取引先の担当者さんの承認」は窓口待ちでない)"""
     if coord_lang.pattern('wait_on_coordinator_who').search(field):  # 言語の値は使う時に読む
         return True
     return bool(coord_lang.pattern('wait_on_coordinator').search(field)) and not coord_lang.pattern('wait_on_other_party').search(field)
@@ -129,7 +129,7 @@ def stop_order(text):
 
 def owner_said_stop(text):
     """担当へ届いた文の、本人の言葉の部分に止める語があるか。窓口の補足だけにある止める語は数えない
-    (補足の「まとめた元の PR は、入った後に閉じてよい」を、本人が担当を止めたと読んで通知した)"""
+    (補足の「まとめた元の PR は、入った後に閉じてよい」は、本人が担当を止めた文でない)"""
     body = FACTS_BLOCK.sub('', delivered(text)['text'])
     parts = [g for m in coord_lang.pattern('owner_part').finditer(body) for g in m.groups() if g]
     return any(coord_lang.pattern('owner_stop').search(coord_lang.pattern('owner_part_skip').sub('', p)) for p in parts)
@@ -335,8 +335,8 @@ def listed_items(state, answers, child):
 
 def named_items(state, answers, text):
     """本文かカードの「待」のある行に id が書いてある、一覧の開いたチケット (担当の名前で結ばれていなくてよい)。
-    窓口が書き起こしたチケットや、担当の名前が替わる前に出したチケットは child の欄で結べず、質問を出した担当を「出していない」と差し戻していた
-    (閉じた担当の振り返り: 本文にチケットの id を書いても通らなかった)。ほかのチケットに触れただけの行は待ちに数えない。
+    窓口が書き起こしたチケットや、担当の名前が替わる前に出したチケットは child の欄で結べないため。
+    ほかのチケットに触れただけの行は待ちに数えない。
     本人に見えない待ちのチケット (todo_waiting) は数えない (答えは来ないので、stop_reason が作り直しを返す)"""
     rows = [t for t in open_items(state, answers) if isinstance(t, dict) and t.get('id') and t.get('status', 'open') == 'open']
     lines = [ln for ln in str(text or '').splitlines() if '待' in ln]
@@ -509,7 +509,7 @@ def main_line(card):
 
 def stop_reason(state, answers, child, transcript_path, open_asks=(), final_text=None):
     """担当が止まる前のフックの返す文。止まってよければ None。open_asks は監視が書く窓口の返していない担当の質問 (dashboard/dep-asks.json)。
-    final_text はフックが受け取った最後の本文。会話記録にまだ書かれていないことがあり、記録の末尾だと 1 つ前の本文 (waiting: の無い途中の文) を読んでいた"""
+    final_text はフックが受け取った最後の本文。会話記録にまだ書かれていないことがあり、記録の末尾は 1 つ前の本文 (waiting: の無い途中の文) のことがある"""
     tail = transcript_tail(transcript_path)
     if str(final_text or '').strip():
         tail['text'] = str(final_text)

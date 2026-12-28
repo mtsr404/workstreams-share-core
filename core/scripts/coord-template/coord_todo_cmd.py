@@ -3,7 +3,7 @@ import sys as _sys
 if 'coord' not in _sys.modules:  # 先にこちらが読まれたときは、元 (coord) を読み、元が末尾で読み込む本物をこの名前に置く (読み込みが回らないように)
     _sys.modules.pop(__name__, None)
     import coord  # noqa: F401,E402
-import contextlib, copy, io, json, os, re, sys, time
+import contextlib, copy, io, json, os, sys, time
 import coord_common
 import coord_findings
 import coord_item_checks
