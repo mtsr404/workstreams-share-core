@@ -484,7 +484,8 @@ def coordinator_replied(msg_id, messages=None, marks=None):
     asked = next((m for m in messages or [] if m.get('id') == msg_id), None)
     if not asked:
         return None
-    hit = next((m for m in messages if m.get('thread_id') == msg_id and m.get('to_handle') == asked.get('from_handle')
+    from coord_common import not_an_answer
+    hit = next((m for m in messages if m.get('thread_id') == msg_id and not not_an_answer(m) and m.get('to_handle') == asked.get('from_handle')
                 and m.get('from_handle') != asked.get('from_handle') and not OUTBOX_REPLY.match(str(m.get('body') or ''))), None)
     if hit:
         return str(hit.get('body') or '').strip()[:80] or '(本文なし)'

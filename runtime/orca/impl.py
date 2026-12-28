@@ -185,6 +185,40 @@ def reply(cfg, msg_id, body, sender=None, timeout=60):
     return code == 0, (out + err).strip()
 
 
+# 窓口が答えずに応答を終えた・質問が読まれずに消えた・窓口が居ないとき、Orca が質問の返事として自動で送る文の頭
+NOT_ANSWER_PREFIXES = ('Your coordinator stopped without answering your question', 'Your question was removed before your coordinator read it',
+                       'No one coordinates Run ')
+
+
+def _is_ask(message):
+    """orchestration ask の質問か (payload に question がある)。send --type question の質問には無い"""
+    payload = message.get('payload')
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            return False
+    return isinstance(payload, dict) and 'question' in payload
+
+
+def auto_answers(cfg, message):
+    """別の機械の担当が send --type question で送った質問だけ。同じ機械の担当には Orca の自動の文が届いた記録が無い。
+    orchestration ask の質問は、1 回の reply で答え済みになって違う文の 2 回目を断り (answer_conflict)、ほかの送り方では自動の文が止まらない"""
+    message = message if isinstance(message, dict) else {}
+    return bool(message.get('from_handle')) and _remote(cfg, str(message['from_handle'])) and not _is_ask(message)
+
+
+def hold_question(cfg, message, body, sender=None, timeout=60, runner=None):
+    """質問に保留の文を reply で返す。Orca は reply が相手の機械に届いた後に答え済みと記録し、自動の文を出すのをやめる。後の reply も届く。
+    記録の前に窓口の応答が終わると、自動の文も出る"""
+    message = message if isinstance(message, dict) else {}
+    if not message.get('id') or not auto_answers(cfg, message):
+        return False, '別の機械の担当が送った質問でない'
+    argv = [cli(cfg), 'orchestration', 'reply', '--id', str(message['id']), '--body', body]
+    code, out, err = _run(argv + (['--from', sender] if sender else []) + ['--json'], runner, timeout)
+    return _answer(code, out)[0], (out + err).strip()
+
+
 def inbox(cli_path, limit, to=None, timeout=120, run=None):
     """orchestration inbox --json の答え {result: {messages: […]}}"""
     r = (run or subprocess.run)([cli_path or cli(), 'orchestration', 'inbox', '--json', '--full', '--limit', str(limit)] + (['--terminal', to] if to else []),

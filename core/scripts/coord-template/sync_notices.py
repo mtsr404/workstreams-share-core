@@ -796,6 +796,10 @@ def intake_inbox(seen, inbox=None, now_s=None):
     messages, reason = (inbox or inbox_messages)(config, INBOX_INTAKE_LIMIT, None, 20)
     if reason or not messages:
         return 0
+    try:
+        coord_common.hold_asks(messages, config, now_s or time.time(), own=coord_flow.coordinator_handle(config['run_id']))
+    except Exception as e:  # noqa: BLE001  保留の文を返せなくても、質問の記録と振り分けは続ける
+        print('ask hold error', e, flush=True)
     to = runtime.run_handle(config['run_id'])
     new = [m for m in messages if m.get('id') and m['id'] not in seen and m.get('to_handle') == to]
     if not new:

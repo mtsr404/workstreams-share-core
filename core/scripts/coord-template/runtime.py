@@ -5,7 +5,7 @@
 問い合わせは空か None、送る・開くは「できなかった」、案内の文は一般の言い方。
 
 アダプターの形 (どれも省ける。省いたものは下の既定になる):
-- 定数: NAME・SESSION_ENV・WORDS・WORKTREE_PATH・CHAT_PREFIXES・NOT_OWNER_PREFIXES・VIEW_LOCAL_EXTS
+- 定数: NAME・SESSION_ENV・WORDS・WORKTREE_PATH・CHAT_PREFIXES・NOT_OWNER_PREFIXES・NOT_ANSWER_PREFIXES・VIEW_LOCAL_EXTS
 - 関数: このファイルの関数と同じ名前・同じ引数
 - 関数 remote_session_keys(cfg): 別の機械で動く担当 (窓口の設定 child_hosts) のうち開いているものの集合 (session_key の形)。
   read_open_session_keys が足す。別の機械の担当への送り・状態・会話の読みは、アダプターの send_to_session などが sid で見分けて振り分ける
@@ -221,6 +221,24 @@ def reply(cfg, msg_id, body, sender=None, timeout=60):
     """inbox のメッセージ msg_id へ body で返事をする (sender は送り手のセッションの名前)。(届いたか, 実行環境の答えか届かなかった理由の文)"""
     fn = _fn('reply')
     return fn(cfg, msg_id, body, sender=sender, timeout=timeout) if fn else (False, '実行環境のアダプターが無いので返事はできない')
+
+
+def hold_question(cfg, message, body, sender=None, timeout=60, runner=None):
+    """答えを待つ質問 message (normalize_message の形) へ、答えではない保留の文 body を返す。後から本当の答えを返せる送り方で送る。
+    (届いたか, 実行環境の答えか届かなかった理由の文)。アダプターに無ければ (False, 理由)"""
+    fn = _fn('hold_question')
+    return tuple(fn(cfg, message, body, sender=sender, timeout=timeout, runner=runner)) if fn else (False, '実行環境のアダプターに保留の返事が無い')
+
+
+def auto_answers(cfg, message):
+    """この質問に、実行環境が窓口の名前で「自分で決めてよい」の文を出し、hold_question で止められるか。アダプターに無ければ偽 (保留の文は返さない)"""
+    fn = _fn('auto_answers')
+    return bool(fn(cfg, message)) if fn else False
+
+
+def not_answer_prefixes():
+    """実行環境が、窓口の名前で質問の返事として自動で出す文の頭の tuple (アダプターの NOT_ANSWER_PREFIXES)。窓口の答えとは数えない。無ければ空"""
+    return tuple(_const('NOT_ANSWER_PREFIXES', ()) or ())
 
 
 def inbox(cfg, limit, to=None, timeout=120, run=None):

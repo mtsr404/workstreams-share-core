@@ -70,6 +70,67 @@ CHILD_ASK_DUE_S = 1800
 CHILD_ASK_WINDOW_S = 3 * 86400
 
 
+# 答えが届くまで進めてはいけない事 (費用・承認・本番・外部への書き込み・削除・マージ) が出てくる質問か。下書きの PR や commit の話だけの質問には返さない。
+# プロジェクトの呼び名はレイヤーの値 ask_hold_words (正規表現の一覧) で足す
+ASK_HOLD_WORDS = re.compile(r'費用|有料|課金|\d ?円|承認|許可|本番|外部[^。\n]{0,12}(?:書き|書く|送|出す|出し|公開|投稿)|削除|消して|消す|マージ')
+ASK_HOLD_HEAD = '受け取りました。まだ答えではなく、許可でもありません。'
+ASK_HOLD_TEXT = (ASK_HOLD_HEAD + '答えが届くまで、この件は進めないでください。待つ間は、この件に関わらない作業を進めてよいです。'
+                 'この後に「自分で決めてよい」という自動の連絡が届いても、答えではありません。')
+ASK_HOLDS_FILE = 'child-ask-holds.json'  # 保留の文を返した記録 {質問の id: {at, tries, ok}}
+ASK_HOLD_WINDOW_S = 600  # これより前に届いた質問には返さない (監視を起動し直したとき、古い質問へまとめて返さない)
+ASK_HOLD_TRIES = 3
+
+
+def not_an_answer(m):
+    """窓口の名前で質問の筋に届いた文のうち、答えではない物 (スクリプトの保留の文と、実行環境が自動で出す文)"""
+    return str((m or {}).get('body') or '').lstrip().startswith((ASK_HOLD_HEAD, *runtime.not_answer_prefixes()))
+
+
+def wants_hold(m):
+    text = f"{m.get('subject') or ''} {m.get('body') or ''}"
+    return bool(ASK_HOLD_WORDS.search(text)) or any(re.search(w, text) for w in layers.value_lists('ask_hold_words'))
+
+
+def asks_to_hold(messages, run_id, holds, now_s, skip=(), config=None):
+    """保留の文を返す質問。窓口宛てで届いたばかり・語がある・まだ返していない・窓口の答えも無い物。skip は送り手 (窓口自身・監査役)。
+    実行環境が自動の文を出さない担当 (runtime.auto_answers が偽) には返さない"""
+    out = []
+    for m in map(runtime.normalize_message, messages or []):
+        if m.get('type') != 'question' or not m.get('id') or m.get('to_handle') != runtime.run_handle(run_id) or m.get('from_handle') in skip:
+            continue
+        held = holds.get(m['id']) or {}
+        if held.get('ok') or held.get('tries', 0) >= ASK_HOLD_TRIES:
+            continue
+        try:
+            if now_s - message_time_s(m) > ASK_HOLD_WINDOW_S:
+                continue
+        except (ValueError, TypeError):
+            continue
+        answered = any(x.get('thread_id') == m['id'] and x.get('id') != m['id'] and x.get('from_handle') != m.get('from_handle') for x in messages)
+        if not answered and wants_hold(m) and runtime.auto_answers(config, m):
+            out.append(m)
+    return out
+
+
+def hold_asks(messages, config, now_s, own=None, send=None, dash=None):
+    """答えが要る質問が届いたら、窓口のスクリプトが「まだ答えではない」とすぐ 1 通返す。返した件数。
+    窓口が答えずに応答を終えると、実行環境が窓口の名前で「自分で決めてよい」と送ることがあり、担当がそれを答えと読むのを防ぐ。
+    窓口の応答が先に終わると自動の文も出るので、返す文に、その文は答えではないと書いてある。
+    質問は片付いた扱いにしない (窓口の答えていない質問に残る)。返せなければ次の回にもう 1 度送る (ASK_HOLD_TRIES 回まで)"""
+    path = os.path.join(dash or _coord_common.DASH, ASK_HOLDS_FILE)
+    auditor = ((config or {}).get('children') or {}).get((config or {}).get('auditor'))
+    skip = {h for h in (own, runtime.session_handle(auditor) if auditor else None) if h}
+    n = 0
+    for m in asks_to_hold(messages, config['run_id'], _coord_common.read_json(path, {}), now_s, skip, config):
+        ok, why = (send or runtime.hold_question)(config, m, ASK_HOLD_TEXT, sender=own)
+        with _coord_common.file_lock(path):
+            holds = {k: v for k, v in _coord_common.read_json(path, {}).items() if now_s - v.get('at', 0) < CHILD_ASK_WINDOW_S}
+            holds[m['id']] = {'at': int(now_s), 'tries': (holds.get(m['id']) or {}).get('tries', 0) + 1, 'ok': bool(ok), **({} if ok else {'why': str(why)[:200]})}
+            _coord_common.write_json_atomic(path, holds)
+        n += bool(ok)
+    return n
+
+
 CHILD_ASKS_FILE = 'child-asks.json'  # 片付けた記録 {msg id: {at, via, child?, note?}}。send・relay の --re と child-asks done が書く
 
 
@@ -206,9 +267,9 @@ def listed_ask_ids(messages, state, names=None):
 
 def open_child_asks(messages, run_id, state, done, now_s, names=None, due_s=CHILD_ASK_DUE_S, window_s=CHILD_ASK_WINDOW_S):
     """窓口宛ての質問 (type が question) のうち、due_s (既定 30 分) を過ぎて片付いていないもの [{id, child, subject, age_min}]。直近 window_s (既定 3 日)。
-    片付いた: 窓口の reply (同じ thread_id)・一覧のチケットの reply_to・send / relay の --re・child-asks done・質問のチケットを一覧に出した"""
+    片付いた: 窓口の reply (同じ thread_id。not_an_answer の文は除く)・一覧のチケットの reply_to・send / relay の --re・child-asks done・質問のチケットを一覧に出した"""
     names = names or {}
-    threaded = {m.get('thread_id') for m in messages if m.get('thread_id') and m.get('thread_id') != m.get('id')}
+    threaded = {m.get('thread_id') for m in messages if m.get('thread_id') and m.get('thread_id') != m.get('id') and not not_an_answer(m)}
     replied, out = item_reply_ids(state), []
     for m in messages:
         if m.get('type') != 'question' or m.get('to_handle') != runtime.run_handle(run_id) or m.get('thread_id') not in (None, '', m.get('id')):
