@@ -1443,7 +1443,8 @@ def commit_permit_errors(text, carries_owner_answer):
             f"send --answer <番号> か --owner-words で本人の答えを添える。許さないなら「commit・push はしない」と書く"]
 
 
-FAR_DEADLINE_S = 4 * 3600  # ここまでの先の期限は、待つ理由を書かなくてよい
+FAR_DEADLINE_S = 4 * 3600  # ここまでの先の待ち (カードの待つ時刻など) は、待つ理由を書かなくてよい
+RELAY_FAR_DEADLINE_S = 45 * 60  # 担当へ送る文の期限は、ここより先なら待つ理由が要る
 
 
 def wait_reason_given(why):
@@ -1451,8 +1452,15 @@ def wait_reason_given(why):
     return bool(coord_lang.pattern('wait_party').search(str(why or '')))
 
 
-def far_deadlines(text, now_s):
-    """文に書いた「<日> <時:分> までに <出す・返すなど>」のうち、FAR_DEADLINE_S より先の物 [(書いてある文, 何時間先)]"""
+def not_a_request(text, m):
+    """期限に当たった文が、担当への依頼でないか。条件の文 (までに〜なければ) と、ほかの担当や仕組みが届ける時刻の案内 (coord_lang の deadline_not_request)"""
+    clause = re.split(r'[。\n]', text[m.end():m.end() + 80])[0]
+    return bool(coord_lang.pattern('deadline_not_request').search(clause))
+
+
+def far_deadlines(text, now_s, limit_s=FAR_DEADLINE_S):
+    """文に書いた「<日> <時:分> までに <出す・返すなど>」のうち、limit_s より先の物 [(書いてある文, 何時間先)]。
+    依頼でない文 (not_a_request) を外すのは、FAR_DEADLINE_S までの物だけ"""
     out = []
     now = time.localtime(now_s)
     for m in coord_lang.pattern('deadline').finditer(text):
@@ -1467,7 +1475,7 @@ def far_deadlines(text, now_s):
             continue
         if not g.get('month') and not plus and not g.get('today') and due < now_s:
             due += 86400  # 日を書かない、もう過ぎた時刻は次の日
-        if due - now_s > FAR_DEADLINE_S:
+        if due - now_s > FAR_DEADLINE_S or (due - now_s > limit_s and not not_a_request(text, m)):
             out.append((m.group(0).strip(), (due - now_s) / 3600))
     return out
 
@@ -1480,11 +1488,12 @@ def far_deadline_errors(text, carries_owner_answer, now_s=None):
     line = coord_lang.pattern('wait_reason_line').search(text or '')
     if line and wait_reason_given(line.group(1)):
         return []
-    hits = far_deadlines(text or '', time.time() if now_s is None else now_s)
+    hits = far_deadlines(text or '', time.time() if now_s is None else now_s, RELAY_FAR_DEADLINE_S)
     if not hits:
         return []
-    return [f"「{hits[0][0]}」は {hits[0][1]:.0f} 時間先の期限で、待つ理由が無い。その時刻まで待つなら「待つ理由: <だれの何・会議・たまるデータなど>」の行を足す。"
-            f'無ければ日時を外して「できたら」と書くか、{FAR_DEADLINE_S // 3600} 時間以内にする']
+    ahead = f'{hits[0][1] * 60:.0f} 分' if hits[0][1] < 2 else f'{hits[0][1]:.0f} 時間'
+    return [f"「{hits[0][0]}」は {ahead}先の期限で、待つ理由が無い。その時刻まで待つなら「待つ理由: <だれの何・会議・たまるデータなど>」の行を足す。"
+            f'無ければ日時を外して「できたら」と書くか、{RELAY_FAR_DEADLINE_S // 60} 分以内にする']
 
 
 RELAY_TEXT_ERRORS = ('commit_permit_errors', 'far_deadline_errors')

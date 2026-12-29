@@ -85,14 +85,22 @@ class FarDeadline(unittest.TestCase):
             return coord_item_checks.far_deadline_errors(text, False, now_s=self.now)
 
     def test_far_deadlines_are_stopped(self):
-        for text in ('明日 10:00 までに結果を送ってください', '1/3 の 12:00 までに直してください', '09:30 までに返してください', '今日の 23:00 までに報告'):
+        for text in ('明日 10:00 までに結果を送ってください', '1/3 の 12:00 までに直してください', '09:30 までに返してください', '今日の 23:00 までに報告', '20:00 までに返してください'):
             self.assertEqual(len(self.err(text)), 1, text)
 
     def test_a_reason_or_a_near_time_passes(self):
-        for text in ('明日 10:00 までに送ってください\n待つ理由: 10:30 の会議で使う', '21:30 までに送ってください', '今日の 9:00 までに送った物を見る', 'できたら送ってください',
+        for text in ('明日 10:00 までに送ってください\n待つ理由: 10:30 の会議で使う', '18:45 までに送ってください', '20:00 までに送ってください\n待つ理由: 取引先の返事', '19:30 までに直してください\n待つ理由: 19:45 の会議で使う', '今日の 9:00 までに送った物を見る', 'できたら送ってください',
                      '明日 10:00 までに来なければ、次へ進んで報告する', '計測は 10:00 に始まる'):
             self.assertEqual(self.err(text), [], text)
         self.assertEqual(len(self.err('明日 10:00 までに送ってください\n待つ理由: 明日の朝')), 1)
+
+    def test_a_condition_or_someone_elses_arrival_is_not_a_request(self):
+        for text in ('20:00 までに届かなくても、状況を送ってください', '20:00 までにマージされなければ、案内は出さず報告する', '20:00 までに main に入れば出し、入らなければ回します',
+                     '結果は 20:00 までに担当から直接届く', '20:00 までに結果と一覧を送ります', '20:00 までに原因を確認させています'):
+            self.assertEqual(self.err(text), [], text)
+        for text in ('20:00 までに結果を送ってください', '20:00 までに下書きを送る'):
+            self.assertEqual(len(self.err(text)), 1, text)
+        self.assertEqual(len(self.err('明日 10:00 までに結果を返します')), 1)
 
     def test_a_date_far_back_in_the_year_is_next_year(self):
         import coord_item_checks
