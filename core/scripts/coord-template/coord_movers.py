@@ -327,31 +327,55 @@ REASON_FREE_S = 4 * 3600  # ここまでの先の時刻は、待つ理由が無�
 OWNER_TIED_S = 24 * 3600  # 本人の依頼に結ばれたタスクを、担当が自分で先へ送れる長さ (coord_ledger_cmd.long_wait_error と同じ)
 
 
-def next_look(text, now_s, tied=False):
-    """担当の報告に書いた「次に見る時刻」のうち、これから来る最も近い物 'YYYY-MM-DD HH:MM'。無ければ None。
-    4 時間より先なのに待つ相手 (人・会議・たまるデータなど) が書いていなければ None (今までどおり期限の通知を送る)。
-    本人の依頼に結ばれたタスク (tied) は、24 時間より先へは送らない (それより待たせるかは本人が決める)"""
+def _written_look(text, now_s):
+    """報告に「次に見る」と書いた日時の (これから来る最も近い時刻か None, 使えない日時の書いたままの文か None)"""
     import coord_common
-    import coord_item_checks
     import coord_lang
-    text, times = str(text or ''), []
+    text, times, unusable = str(text or ''), [], None
     before, after = coord_lang.pattern('next_look_before'), coord_lang.pattern('next_look_after')
     for m in REPORT_DATE.finditer(text):
-        if not before.search(text[max(0, m.start() - 48):m.start()]) and not after.search(text[m.end():m.end() + 48]):
+        said = after.search(text[m.end():m.end() + 48])
+        if not said and not before.search(text[max(0, m.start() - 48):m.start()]):
             continue
         year, month, day, hour, minute = m.groups()
         try:
             at = time.mktime(time.strptime(f'{year}-{month}-{day} {hour}:{minute}', '%Y-%m-%d %H:%M')) if year else coord_common.near_year_s(month, day, hour, minute, now_s)
         except ValueError:
-            continue
+            at = 0
         if at > now_s:
             times.append(at)
-    if not times:
-        return None
-    at = min(times)
-    if at - now_s > REASON_FREE_S and not coord_item_checks.wait_reason_given(text):
+        elif said:  # 過ぎた日時は済んだ話にも書くので、「…に見る」と続くときだけ
+            unusable = m.group(0)
+    return min(times, default=None), unusable
+
+
+def _far_without_reason(text, at, now_s):
+    """4 時間より先なのに、待つ相手 (人・会議・たまるデータなど) も、入るのを待つ PR の番号も書いていないか"""
+    import codehost
+    import coord_item_checks
+    import coord_lang
+    return at - now_s > REASON_FREE_S and not (coord_item_checks.wait_reason_given(text)
+                                               or coord_lang.pattern('wait_pr', pr=codehost.pr_mark()).search(str(text or '')))
+
+
+def next_look(text, now_s, tied=False):
+    """担当の報告に書いた「次に見る時刻」のうち、これから来る最も近い物 'YYYY-MM-DD HH:MM'。無ければ None。
+    4 時間より先なのに何を待つかが書いていなければ None (_far_without_reason。今までどおり期限の通知を送る)。
+    本人の依頼に結ばれたタスク (tied) は、24 時間より先へは送らない (それより待たせるかは本人が決める)"""
+    at, _ = _written_look(text, now_s)
+    if at is None or _far_without_reason(text, at, now_s):
         return None
     return _fmt(min(at, now_s + OWNER_TIED_S) if tied else at)
+
+
+def unused_look(text, now_s):
+    """報告に「次に見る」と書いたのに next_look が採らない日時があれば、書いた担当に返す 1 行。無ければ None"""
+    import codehost
+    at, unusable = _written_look(text, now_s)
+    if at is not None:
+        return (f'次に見る時刻 {_fmt(at)} は使われない ({REASON_FREE_S // 3600} 時間より先で、何を待つかを読めない)。'
+                f'待つ相手 (人・担当の名前・会議・たまるデータ) か「{codehost.pr_mark()}<番号> が入る」を書いて残し直す') if _far_without_reason(text, at, now_s) else None
+    return f'次に見る時刻 {unusable} は使われない (もう過ぎているか、無い日時)。先の時刻を書いて残し直す' if unusable else None
 
 
 def absorb_row_reports(state, reports, seen, now_s=None, tied=()):

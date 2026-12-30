@@ -53,7 +53,7 @@ def state_view(state, answers, requests=None, quiet=None):
     for t in view['todo']:
         if isinstance(t, dict):
             t['task_id'] = coord_common.item_task(t, names)
-            t['press_seen'] = coord_press.seen(t)  # 押した物と一緒に戻ってくる、見えていた内容の指紋
+            t['press_seen'] = coord_press.shown(t)  # 押した物と一緒に戻ってくる、見えていた内容の指紋
     # 左上にタスクの id が出ない・id が作業の記録に無いチケット。0 枚のはずで、あれば監視が窓口へ通知する (sync_watches.watch_item_tasks)
     view['task_gaps'] = [t.get('id') for t, _ in coord_common.items_without_task(state, names)]
     # 本人のコメントで待ちへ移ったチケットも軽い形で渡す (渡さないと本人の側で一覧から消え、送信先が見えない)
@@ -939,7 +939,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(404, {'error': '返事の付いたチケットが無い'})
             why = None if coord_press.taken(coord_chat_flags.read_rows(), data.get('press')) else coord_press.flag_refusal(data, st)
             if why:
-                return self._json(409, {'why': why, 'error': coord_press.refuse(why, iid, data.get('press'), coord_chat_flags.KINDS.get(kind), st)})
+                return self._json(409, {'why': why, 'error': coord_press.refuse(why, iid, data.get('press'), coord_chat_flags.KINDS.get(kind), st, then=data.get('press_seen'))})
             answers = read_json(ANSWERS, [])
             said = next((a.get('note') for a in reversed(answers) if a.get('question_id') == iid and str(a.get('note') or '').strip()), '')
             args = dict(item_id=iid, title=t.get('title') or '', said=said, reply=t.get('reply'), asked=coord_chat_flags.owed_comments(iid, answers, coord_chat_flags.merged(coord_chat_flags.read_rows()).values()))
@@ -1029,7 +1029,7 @@ class Handler(SimpleHTTPRequestHandler):
             if why:
                 said = ' / '.join([*map(str, entry['choices']), entry['note'].strip()]).strip(' /')
                 log_line(f"答えを受け取らなかった ({why}): {entry['question_id']}")
-                return self._json(409, {'why': why, 'error': coord_press.refuse(why, entry['question_id'], entry.get('press'), said, st)})
+                return self._json(409, {'why': why, 'error': coord_press.refuse(why, entry['question_id'], entry.get('press'), said, st, then=data.get('press_seen'))})
             entry.update(coord_press.no_commit(data, st))
             answers.append(entry)
             write_json_atomic(ANSWERS, answers)

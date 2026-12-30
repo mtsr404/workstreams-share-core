@@ -8,6 +8,7 @@ PHRASES = {
     'next_look_before': r'(?i)\bnext\b[^.\n]{0,40}?$',
     'next_look_after': r'(?i)^\s*(?:I will |to )?(?:look|check|review)',
     'wait_party': r'(?i)\b(?:owner|customer|client|vendor|meeting|release|deploy(?:ment)?|maintenance|billing|deadline|holiday|data|records?|measurements?|answer|reply|review by \w+)\b',
+    'wait_pr': r'(?i)<pr>\d{2,}[^.\n]{0,60}?\b(?:lands|merges|to (?:land|merge)|is merged|goes in)\b',
     'wait': r'(?i)\bwait(?:ing)? (?:for|on)\b|\bonce .{1,40} (?:finishes|returns|lands)\b',
     'wait_on_coordinator': r'(?i)\b(?:you|your|owner|coordinator|approval|decision|answer)\b',
     'wait_on_coordinator_who': r'(?i)\b(?:you|your|owner|coordinator)\b',

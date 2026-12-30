@@ -349,6 +349,22 @@ class AbsorbRowReports(unittest.TestCase):
         end = time.mktime((2015, 12, 31, 22, 0, 0, 0, 0, -1))
         self.assertEqual(cm.next_look('次は 1/1 01:00', end), '2016-01-01 01:00')
 
+    def test_a_far_look_may_wait_for_a_pr_to_go_in(self):
+        for text, at in (('次は 4/14 10:00 に見る (待つ物: #12 が棚に入ること)', '2015-04-14 10:00'), ('待つ物: #12 と #13 の棚入り 次は 4/14 10:00', '2015-04-14 10:00'),
+                         ('#12 が入り次第、棚を並べる。次は 4/14 10:00', '2015-04-14 10:00'),
+                         ('#12 は棚に入った。次は 4/14 10:00', None), ('#12 が入り、棚を並べた。次は 4/14 10:00', None),  # 済んだ話
+                         ('先に入る物を待つ。次は 4/14 10:00', None), ('#12 を直した。次に入る物は無い。次は 4/14 10:00', None)):
+            self.assertEqual(cm.next_look(text, self.NOW), at, text)
+            self.assertEqual(cm.unused_look(text, self.NOW) is None, at is not None, text)
+        self.assertEqual(cm.next_look('次は 4/14 10:00 に見る (待つ物: #12 が棚に入ること)', self.NOW, True), '2015-04-13 10:00')  # 24 時間の頭打ちは PR を待っても同じ
+
+    def test_a_look_that_is_not_used_is_told_in_one_line(self):
+        for text, part in (('次は 4/14 10:00', '何を待つか'), ('次は 4/12 09:00 に見る', 'もう過ぎている'), ('次は 2015-02-30 10:00 に見る', '無い日時')):
+            self.assertIn(part, cm.unused_look(text, self.NOW), text)
+            self.assertNotIn('\n', cm.unused_look(text, self.NOW))
+        for text in ('次は 4/12 12:00', '次は 4/14 10:00。取引先の返事を待つ', '4/12 09:00 に棚へ入った', '次は棚を数える', '次は棚の写真 (4/12 09:00 に撮った) を並べる', '4/12 09:00 に見る。次は 4/12 12:00', ''):
+            self.assertIsNone(cm.unused_look(text, self.NOW), text)
+
     def test_report_moves_the_next_look_of_its_own_row_only(self):
         s = self.state()
         for r in s['ledger']['found']:

@@ -416,20 +416,28 @@ class Order(Base):
             self.assertEqual(self.turn({'ledger': ledger}, []), ['pr:12'])
 
     def test_pr_that_goes_in_alone_is_not_put_in_a_batch(self):
+        """! の行に当たる PR は組に入れない。! の無い行に当たる PR は 1 組に 1 本だけ"""
         import coord_common
         row = lambda pr, **kw: {'pr': pr, 'state': 'wait', 'sha': pr * 20, **kw}  # noqa: E731
         path = os.path.join(self.dir, 'alone.txt')
         with open(path, 'w', encoding='utf-8') as f:
-            f.write('# 刷り直しに許可の要る物\n! plates/*\nmap (old)/a.txt  # 古い地図\n')
-        files = {'11': ['b.txt'], '12': ['plates/1.txt'], '13': ['map (old)/a.txt'], '14': ['c.txt']}
+            f.write('# 刷り直しに許可の要る物\n! plates/*\nmap (old)/*.txt  # 古い地図\n')
+        files = {'11': ['b.txt'], '12': ['plates/1.txt'], '13': ['map (old)/a.txt'], '14': ['c.txt'], '15': ['map (old)/b.txt', 'd.txt'],
+                 '16': ['map (old)/a.txt', 'plates/2.txt'], '17': []}
+        first, joined = '順番が来た: #', 'まとめて入れる組に入った: #'
         with mock.patch.object(coord_common, 'pr_repo_num', side_effect=lambda ref: ('x/y', ref)), \
                 mock.patch.object(g.codehost, 'pr_view', side_effect=lambda n, **kw: {'files': files[n]}):
-            self.batch([row('11'), row('12'), row('13'), row('14')], alone_file=path)
-            self.assertEqual([x[1] for x in self.sent], ['順番が来た: #11', 'まとめて入れる組に入った: #14'])
-            self.sent.clear()
-            self.batch([row('12'), row('14')], alone_file=path)
-            self.assertEqual([x[1] for x in self.sent], ['順番が来た: #12'])
-            self.assertNotIn('press.sh', self.sent[0][2])
+            for prs, told in ((('11', '12', '13', '15', '14'), [first + '11', joined + '13', joined + '14']),  # 2 本目の #15 を飛ばして次を見る
+                              (('13', '15', '14'), [first + '13', joined + '14']),  # 先頭が 1 本目になる
+                              (('11', '16', '17'), [first + '11', joined + '17']),  # 両方の行に当たれば組に入れない
+                              (('13', '15'), [first + '13']), (('12', '14'), [first + '12']), (('16', '14'), [first + '16'])):
+                g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {})
+                self.batch([row(pr) for pr in prs], alone_file=path)
+                self.assertEqual([x[1] for x in self.sent], told, prs)
+                self.assertEqual('press.sh' in self.sent[0][2], len(told) > 1, prs)
+            g.write_json_atomic(os.path.join(self.dir, g.TURN_TOLD), {})
+            self.batch([row('12'), row('14')], alone_file=path + '.none')  # 一覧を読めなければ、まとめるコマンドに任せる
+            self.assertEqual([x[1] for x in self.sent], [first + '12', joined + '14'])
 
     def test_one_pr_is_not_kept_waiting_for_a_batch(self):
         row = lambda pr, **kw: {'pr': pr, 'state': 'wait', 'sha': pr * 20, **kw}  # noqa: E731

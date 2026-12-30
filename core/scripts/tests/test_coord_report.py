@@ -155,6 +155,15 @@ class Reports(Base):
         self.assertIn('row-m 続ける: 棚を数えた', self.row_status())
         self.assertEqual(coord_common.unread_reports(), {})
 
+    def test_a_look_that_is_not_used_is_told_for_the_own_row_only(self):
+        note = lambda text, child='child-k': coord_report.unused_look_note(self.coord_dir, child, text)  # noqa: E731
+        self.assertIn('使われない', note('row-m 続ける: 次は 2015-04-12 10:00 に見る'))
+        for text in ('row-m 続ける: 棚を数えた', 'row-x 続ける: 次は 2015-04-12 10:00 に見る', '次は 2015-04-12 10:00 に見る'):
+            self.assertIsNone(note(text), text)
+        self.assertIsNone(note('row-m 続ける: 次は 2015-04-12 10:00 に見る', 'child-x'))
+        os.remove(self.state)  # 作業の記録を読めなくても、報告は止めない
+        self.assertIsNone(note('row-m 続ける: 次は 2015-04-12 10:00 に見る'))
+
     def test_reports_stay_unread_when_the_ledger_cannot_be_written(self):
         coord_report.append_report(self.coord_dir, 'child-k', 'row-m 続ける: 棚を数えた')
         with mock.patch.object(ledger_central, 'write_state', side_effect=ledger_central.LedgerUnavailable('止まった')), \
@@ -308,6 +317,33 @@ class EditCard(unittest.TestCase):
 
     def test_failure_of_child_edit_is_returned(self):
         self.assertIn('無い', coord_report.edit_card('/coord', 'child-k', 'stage', 's', run=self.run_fake(1, 'child-k のカードが無い')))
+
+    def test_without_arguments_the_card_is_shown_and_not_changed(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, 'dashboard'))
+            path = os.path.join(d, 'dashboard', 'state.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'children': [{'key': 'child-k', 'stage': '着手', 'now': '棚を数えている', 'wait_until': '2015-03-28 09:00 朝の確認'}]}, f)
+
+            def show(child):
+                with mock.patch.object(coord_report, 'find_child', return_value=(d, {}, child)), mock.patch.object(coord_report, 'edit_card') as edit, \
+                        mock.patch.object(sys, 'argv', ['coord-report', 'card']), \
+                        contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                    code = coord_report.main()
+                edit.assert_not_called()
+                return code, out.getvalue()
+            self.assertEqual(show('child-k'), (0, 'stage: 着手\nnow: 棚を数えている\nnext: (空)\nwait-until: 2015-03-28 09:00 朝の確認\n'))
+            self.assertEqual(show('child-x'), (1, ''))
+
+    def test_the_time_is_kept_only_when_the_worker_wrote_its_own_now(self):
+        for who, field, kept in (('child-k', 'now', True), ('child-k', 'next', False), ('child-q', 'now', False), ('', 'now', False)):
+            card = {'key': 'child-k'}
+            edit = mock.MagicMock()
+            edit.return_value.__enter__.return_value = {'children': [card]}
+            with mock.patch.object(coord, 'StateEdit', edit), mock.patch.object(coord_common, 'written_text_errors', return_value=[]), \
+                    mock.patch.dict(os.environ, {'COORD_FROM_CHILD': who}), contextlib.redirect_stdout(io.StringIO()):
+                coord.child_edit(argparse.Namespace(key='child-k', field=field, value='x'))
+            self.assertEqual((card[field], 'now_set_at' in card), ('x', kept), (who, field))
 
     def test_several_fields_in_one_call(self):
         """本人の答えが届くたびに stage・now・next を 3 回打たずに済むよう、欄と値の組を並べて受ける (1 組の形もそのまま)"""

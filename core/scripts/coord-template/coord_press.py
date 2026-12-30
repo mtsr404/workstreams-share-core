@@ -11,6 +11,7 @@ import time
 
 import coord_approved
 import coord_common
+import coord_item_checks
 from coord_common import DASH, TODO_WAITING
 
 REFUSED = os.path.join(DASH, 'press-refused.jsonl')
@@ -26,6 +27,33 @@ def seen(item):
     body = [coord_common.item_body_hash(item), {k: item.get(k) for k in SEEN_FIELDS}]
     return {'stamp': hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20],
             'heads': dict((item.get('pr_head') or {}).get('heads') or {})}
+
+
+def _mark(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:8]
+
+
+def parts(item):
+    """seen の指紋を欄ごとに分けた物 {欄: 指紋}。断った時に、どの欄が違ったかを残すためだけに使い、受け取るかの判定には使わない。
+    図は、並びと説明 (images) と、ファイルの更新時刻 (image_times) に分ける"""
+    images = [im for im in item.get('images') or [] if isinstance(im, dict) and not im.get('judge_round')]
+    times = [os.path.getmtime(im['path']) if im.get('path') and os.path.isfile(str(im['path'])) else None for im in images]
+    values = {**{k: item.get(k) for k in (*coord_item_checks.BODY_FIELDS, *SEEN_FIELDS)}, 'images': images, 'image_times': times}
+    return {k: _mark(v) for k, v in values.items()}
+
+
+def shown(item):
+    """一覧に付けて画面へ渡す物: 判定に使う指紋 (seen) と、欄ごとの指紋 (parts)"""
+    return {**seen(item), 'parts': parts(item)}
+
+
+def changed_fields(then, item):
+    """押した時に見えていた内容と今のチケットで違う欄の名前。コミットが違えば「heads:<PR>」。欄ごとの指紋の無い答え (前の画面から) は None"""
+    old = then.get('parts')
+    if not isinstance(old, dict) or not item:
+        return None
+    heads, now = then.get('heads') or {}, seen(item)['heads']
+    return [k for k, v in parts(item).items() if old.get(k) != v] + [f'heads:{n}' for n, sha in now.items() if heads.get(n) and heads[n] != sha]
 
 
 def same_content(then, item):
@@ -86,15 +114,16 @@ def flag_refusal(data, state):
     return None if item_of(state, data.get('item_id'), (TODO_WAITING,)) else 'closed'
 
 
-def refuse(why, item_id, press, said, state, path=None, now=None):
-    """受け取らなかった物を残す。同じ番号は 1 回だけ。返す: 画面に出す文"""
+def refuse(why, item_id, press, said, state, path=None, now=None, then=None):
+    """受け取らなかった物を残す。同じ番号は 1 回だけ。then (押した時に見えていた内容) があれば、内容が変わった断りに、違った欄 (fields) も残す。返す: 画面に出す文"""
     path = path or REFUSED
     with coord_common.file_lock(path):
         if not taken(coord_common.read_jsonl(path), press) or not press:
             item = next((t for k in ('todo', TODO_WAITING, 'questions') for t in state.get(k) or [] if isinstance(t, dict) and t.get('id') == item_id), {})
+            fields = {'fields': changed_fields(then, item)} if why == 'changed' and isinstance(then, dict) else {}
             with open(path, 'a', encoding='utf-8') as f:
                 f.write(json.dumps({'at': now or time.strftime('%Y-%m-%d %H:%M:%S'), 'press': press, 'item': item_id, 'title': item.get('title') or item_id,
-                                    'why': why, 'said': str(said or '')[:200]}, ensure_ascii=False) + '\n')
+                                    'why': why, 'said': str(said or '')[:200], **fields}, ensure_ascii=False) + '\n')
     return WHY[why]
 
 

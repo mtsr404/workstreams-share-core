@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -163,7 +164,7 @@ class OpenKeysAddRemote(unittest.TestCase):
 
 
 class RemoteCardNow(unittest.TestCase):
-    """別の機械の担当はカードを直すスクリプトを使えないので、窓口へ届いた最新の連絡の頭の 1 行を now に写す (同じ連絡では書き直さない)"""
+    """別の機械の担当のカードの now に、窓口へ届いた最新の連絡の頭の 1 行を写す (同じ連絡と、担当が自分で now を直す前の連絡では書き直さない)"""
 
     def setUp(self):
         import sync_watches
@@ -195,6 +196,19 @@ class RemoteCardNow(unittest.TestCase):
         self.assertEqual(far['now_from'], 'm-2')
         self.assertEqual(self.cards()['kid-near']['now'], '手で書いた')  # この機械の担当は担当が自分で直す
         self.assertEqual(self.sw.remote_card_now(self.cfg, msgs), [])  # 同じ連絡では書き直さない
+
+    def test_a_now_the_worker_wrote_is_replaced_only_by_a_later_message(self):
+        at = time.mktime((2015, 4, 12, 10, 0, 0, 0, 0, -1))
+        msg = lambda mid, t: {'id': mid, 'from_handle': 'h-far', 'type': 'status', 'subject': 's', 'body': f'連絡 {mid}', 't': t}  # noqa: E731
+        with open(self.state, encoding='utf-8') as f:
+            s = json.load(f)
+        next(c for c in s['children'] if c['key'] == 'kid-far').update(now='自分で書いた', now_set_at='2015-04-12 10:00:00')
+        with open(self.state, 'w', encoding='utf-8') as f:
+            json.dump(s, f)
+        self.assertEqual(self.sw.remote_card_now(self.cfg, [msg('m-1', at - 60)]), [])  # 直す前に送った連絡が、後から見えた
+        self.assertEqual(self.cards()['kid-far']['now'], '自分で書いた')
+        self.assertEqual(self.sw.remote_card_now(self.cfg, [msg('m-1', at - 60), msg('m-2', at + 60)]), ['kid-far'])
+        self.assertTrue(self.cards()['kid-far']['now'].endswith('連絡 m-2'))
 
     def test_subject_when_the_body_is_empty_and_nothing_without_child_hosts(self):
         msgs = [{'id': 'm-4', 'from_handle': 'h-far', 'type': 'question', 'subject': '値の判断', 'body': '', 't': 10}]

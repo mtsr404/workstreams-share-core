@@ -302,8 +302,8 @@ REMOTE_NOW_MAX = 200
 
 def remote_card_now(config, messages):
     """別の機械の担当 (config の child_hosts) のカードの now を、その担当から窓口へ届いたいちばん新しい連絡の頭の 1 行 (無ければ件名) にする。
-    別の機械の担当は窓口の機械のスクリプト (カードを直す coord-report) を使えず、now・next が空のまま残る。同じ連絡では書き直さない
-    (コピーした連絡の id をカードの now_from に残す)。コピーしたカードの名前を返す"""
+    カードを自分で直さない担当の now が、空か古いまま残らないようにする。同じ連絡では書き直さない (コピーした連絡の id をカードの now_from に残す)。
+    担当が自分で now を直していれば (now_set_at)、その後に送った連絡だけをコピーする。コピーしたカードの名前を返す"""
     remote = set((config or {}).get('child_hosts') or {})
     if not remote:
         return []
@@ -323,6 +323,8 @@ def remote_card_now(config, messages):
         for c in s.get('children') or []:
             hit = newest.get(c.get('key'))
             if not hit or c.get('now_from') == hit[1]['id']:
+                continue
+            if c.get('now_set_at') and hit[0] <= time.mktime(time.strptime(c['now_set_at'], '%Y-%m-%d %H:%M:%S')):
                 continue
             m = hit[1]
             line = next((ln.strip() for ln in str(m.get('body') or '').splitlines() if ln.strip()), '') or str(m.get('subject') or '')

@@ -283,6 +283,8 @@ def child_edit(a):
                 die('書き換えなかった:\n  ' + '\n  '.join(stop))
         before = c.get(a.field)
         c[a.field] = a.value
+        if a.field == 'now' and os.environ.get('COORD_FROM_CHILD') == a.key:
+            c['now_set_at'] = time.strftime('%Y-%m-%d %H:%M:%S')  # これより前に送った連絡で、監視が書き換えない (sync_watches.remote_card_now)
         # stage だけ直して phase が古いまま残ると、メモリの回収の判定を誤る
         if a.field == 'stage':
             phase = next((p for prefix, p in STAGE_PHASES if a.value.startswith(prefix)), None)

@@ -108,6 +108,34 @@ class Answer(Base):
             self.assertEqual(self.send('/api/answer', self.body('p-new'))[0], 200)
         self.assertEqual(self.shown()['refused'], {})
 
+    def test_the_refusal_says_which_fields_changed(self):
+        """断った理由を後から 1 つに絞れるように、違った欄を残す。図は、内容の並びが同じでファイルの時刻だけが動いたことが分かる"""
+        fig = self.state + '.png'
+        with open(fig, 'w') as f:
+            f.write('x')
+        os.utime(fig, (1000, 1000))
+        base = {'images': [{'path': fig, 'caption': '凡例'}], 'pr_head': {'heads': {'41': A}}}
+        self.put(item(**base))
+        seen, want = self.shown()['state']['todo'][0]['press_seen'], []
+        for k, (changed, fields) in enumerate((({f: ['別'] if f != 'images' else [{'path': fig, 'caption': '別'}]}, [f])
+                                               for f in (*P.coord_item_checks.BODY_FIELDS, *P.SEEN_FIELDS))):
+            self.put(item(**{**base, **changed}))
+            self.assertEqual(self.send('/api/answer', self.body(f'p-{k}', seen=seen))[1]['why'], 'changed', fields)
+            want.append(fields)
+        self.put(item(**{**base, 'pr_head': {'heads': {'41': B}}}))
+        self.send('/api/answer', self.body('p-head', seen=seen))
+        self.put(item(**base))
+        os.utime(fig, (2000, 2000))
+        self.send('/api/answer', self.body('p-time', seen=seen))
+        self.send('/api/answer', self.body('p-old', seen={k: v for k, v in seen.items() if k != 'parts'}))  # 欄ごとの指紋の無い、前の画面から
+        self.assertEqual([r['fields'] for r in coord_common.read_jsonl(self.refused)], [*want, ['heads:41'], ['image_times'], None])
+
+    def test_the_field_marks_do_not_decide(self):
+        """欄ごとの指紋は記録のためだけ。違っていても、判定に使う指紋が同じなら受け取る"""
+        body = self.body()
+        body['press_seen']['parts'] = {'why': '違う'}
+        self.assertEqual(self.send('/api/answer', body)[0], 200)
+
     def test_an_answer_to_the_old_commit_does_not_approve_the_new_one(self):
         self.put(item(pr_head={'heads': {'41': A}}))
         body = self.body()

@@ -3,6 +3,7 @@
 
   coord-report "<何をした・次に何をする>"
   coord-report card stage|now|next|wait-until "<値>" [欄 "<値>" ...]   (自分のカードの欄を直す。1 回で並べてよい。窓口に「stage を直して」と頼まない)
+  coord-report card   (引数なし。自分のカードの今の値を出す。読むだけ)
   coord-report card wait-until "<YYYY-MM-DD HH:MM> <何を待つか>"   (時刻まで待って止まる。止まる前の検査はその時刻まで止まってよいと読み、監視がその時刻に起こす。待つ物が無くなったら値を "" にして消す)
   coord-report step add "<何をするか>" [--parent <タスクか作業の id>]   (作業を分けて記録する。下位のエージェントに渡す作業ごとに 1 件)
   coord-report step done <id> --evidence "<何で確認したか>" / step drop <id> --why "<やめた理由>" / step list
@@ -198,6 +199,17 @@ def append_report(coord_dir, child, text):
         f.write(row + '\n')
 
 
+def unused_look_note(coord_dir, child, text):
+    """自分のタスクの報告に書いた次に見る時刻が使われないときの 1 行。無ければ None (読めなければ何も出さない)"""
+    try:
+        import coord_movers
+        state = coord_closed.load(os.path.join(coord_dir, 'dashboard', 'state.json'))
+        held = {r['id']: r for r in coord_movers.rows_of_child(state, child)}
+        return coord_movers.unused_look(text, time.time()) if coord_movers.report_rows(text, held) else None
+    except Exception:  # noqa: BLE001  報告は残してある
+        return None
+
+
 def send_status(config, child, text):
     ok, _ = runtime.notify(config.get('run_id') or '', f'{child}: 進捗', text, cfg=config)
     return 0 if ok else 1
@@ -245,8 +257,20 @@ def edit_card(coord_dir, child, field, value, run=subprocess.run):
         if changed:
             print(f'段階の書き方を「{value[:30]}」に揃えた (終わったと読まれるのは「閉じた」から始まる段階だけ)', file=sys.stderr)
     r = run([sys.executable, os.path.join(coord_dir, 'coord.py'), 'child', 'edit', child, '--field', field, '--value', str(value).strip()[:300]],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, timeout=60, env={**os.environ, 'COORD_FROM_CHILD': child})  # 自分で直した時刻を残させる (child_edit)
     return None if r.returncode == 0 else (r.stderr or r.stdout or '直せなかった').strip()[-300:]
+
+
+def card_text(coord_dir, child):
+    """自分のカードの直せる欄の今の値。カードが無いか読めなければ None"""
+    try:
+        state = coord_closed.load(os.path.join(coord_dir, 'dashboard', 'state.json'))
+    except (OSError, ValueError):
+        return None
+    card = next((c for c in state.get('children') or [] if isinstance(c, dict) and c.get('key') == child), None)
+    if card is None:
+        return None
+    return '\n'.join(f"{f}: {str(card.get(f.replace('-', '_')) or '').strip() or '(空)'}" for f in CARD_FIELDS)
 
 
 TO_USAGE = '使い方: coord-report to <担当の名前> "<伝えること>"'
@@ -270,7 +294,7 @@ def send_to_other(coord_dir, config, child, to, text, run=subprocess.run):
     return r.returncode, ((r.stdout or '') + (r.stderr or '')).strip()
 
 
-CARD_USAGE = '使い方: coord-report card stage|now|next|wait-until "<値>" [欄 "<値>" ...] (wait-until の値は "<YYYY-MM-DD HH:MM> <何を待つか>"。"" で消す)'
+CARD_USAGE = '使い方: coord-report card stage|now|next|wait-until "<値>" [欄 "<値>" ...] (wait-until の値は "<YYYY-MM-DD HH:MM> <何を待つか>"。"" で消す。引数なしなら今の値を出す)'
 
 
 def card_pairs(argv):
@@ -434,7 +458,7 @@ def main():
         print(out, file=sys.stderr if code == 2 else sys.stdout)
         return code
     if len(sys.argv) >= 2 and sys.argv[1] == 'card':
-        pairs = card_pairs(sys.argv[2:])
+        pairs = card_pairs(sys.argv[2:]) if sys.argv[2:] else []
         if pairs is None:
             print(CARD_USAGE, file=sys.stderr)
             return 2
@@ -442,6 +466,10 @@ def main():
         if not found:
             print(f'このセッションは窓口の{layers.child_word()}として登録されていない', file=sys.stderr)
             return 1
+        if not pairs:
+            text = card_text(found[0], found[2])
+            print(text or f'{found[2]} のカードを読めない', file=sys.stdout if text else sys.stderr)
+            return 0 if text else 1
         for field, value in pairs:
             err = edit_card(found[0], found[2], field, reworded(value))
             if err:
@@ -474,6 +502,9 @@ def main():
         print('根拠 (ログの行・コマンドの出力・URL・PR の番号・パス) が無いので「担当の推定 (確認していない)」として残す。根拠を書けば窓口がそのまま本人へ出せる', file=sys.stderr)
     append_report(coord_dir, child, text)
     print(f'{child} の報告を残した')
+    note = unused_look_note(coord_dir, child, text)
+    if note:
+        print(note, file=sys.stderr)
     if report_asks(text):
         print(resend_as_question(), file=sys.stderr)
         return 3

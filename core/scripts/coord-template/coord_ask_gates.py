@@ -370,32 +370,36 @@ def _handed_batch(told, rows, is_merged, asking):
     return [n for n, _ in pairs] if whole else []
 
 
-def batch_alone(pr):
-    """まとめずに 1 本で入れる PR か: 変えたファイルが、値 merge_batch の alone_file (1 行 1 つの glob。頭の ! と # から後は読まない) に当たる。
-    読めなければ違うと数える (まとめるコマンドも外す)"""
+def batch_limit(pr):
+    """PR が変えたファイルを、値 merge_batch の alone_file (1 行 1 つの glob。# から後は読まない) と照らした、1 組に入れてよい本数。
+    頭に ! の付いた行に当たれば 0 (1 本で入れる)、! の無い行だけに当たれば 1、当たらないか読めなければ None (制限なし。まとめるコマンドも外す)"""
     import coord_common
     path, repo = (layers.value('merge_batch') or {}).get('alone_file'), coord_common.pr_repo_num(pr)[0]
     try:
         with open(os.path.expanduser(path or ''), encoding='utf-8') as f:
-            globs = [g for g in (line.split('#', 1)[0].strip().lstrip('!').strip() for line in f) if g]
+            lines = [line for line in (line.split('#', 1)[0].strip() for line in f) if line]
     except (OSError, UnicodeDecodeError):
-        return False
+        return None
     files = (codehost.pr_view(pr, repo=repo, fields='files') or {}).get('files') or [] if repo else []
-    return any(fnmatch.fnmatchcase(str(name), g) for name in files for g in globs)
+    return min((0 if line[0] == '!' else 1 for line in lines if fnmatch.filter(map(str, files), line.lstrip('!').strip())), default=None)
 
 
 def batch_group(pr, rows, is_merged, asking, state, children):
     """順番の来た PR pr から始めて、一緒に入れてよい行 [(行, 担当)]。値 merge_batch (command と max) が無い・pr をまとめられない・相手がいなければ空。
-    まとめられるのは、窓口が承認されたコミット (sha) を書いた行で、1 本で入れる PR (alone_why・batch_alone) でも、組を流す担当でない人に任せた PR (by) でもないものだけ。上限までそろうのは待たない。衝突で外すのは、まとめるコマンドがする"""
+    まとめられるのは、窓口が承認されたコミット (sha) を書いた行で、1 本で入れる PR (alone_why・batch_limit が 0) でも、組を流す担当でない人に任せた PR (by) でもないものだけ。batch_limit が 1 の PR は、先に選んだ 1 本だけ。上限までそろうのは待たない。衝突で外すのは、まとめるコマンドがする"""
     batch = layers.value('merge_batch') or {}
     live = [r for r in rows if r.get('state') != 'done' and pr_number(r['pr']) not in asking and not is_merged(pr_number(r['pr']))]
     left = {pr_number(r['pr']) for r in rows if r.get('state') != 'done' and not is_merged(pr_number(r['pr']))}
     items, out = {t.get('id'): t for k in ('questions', 'todo_waiting', 'todo_drafts', 'todo') for t in state.get(k) or [] if isinstance(t, dict)}, []
+    limited = 0  # 組に選んだ、1 組に 1 本までの PR の数
     for r in live[next((i for i, r in enumerate(live) if pr_number(r['pr']) == pr), len(live)):] if batch.get('command') else []:
         n = pr_number(r['pr'])
         child = ledger_child(n, state, children) or next((t.get('child') for t in items.values() if pr_number(t.get('pr')) == n and t.get('child') in children), None)
-        if r.get('sha') and child and pr_number(r.get('after')) not in left and not alone_why(r) and r.get('by') in (None, batch.get('runner')) and not batch_alone(n):
+        fits = r.get('sha') and child and pr_number(r.get('after')) not in left and not alone_why(r) and r.get('by') in (None, batch.get('runner'))
+        limit = batch_limit(n) if fits else 0
+        if limit is None or limit > limited:
             out.append((r, child))
+            limited += limit is not None
         elif n == pr:
             return []
         if len(out) >= int(batch.get('max') or 2):
