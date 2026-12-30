@@ -17,6 +17,7 @@ import re
 import time
 
 import coord_common
+import coord_cut
 import coord_lang
 from coord_common import DASH, TODO_WAITING, file_lock
 
@@ -373,7 +374,7 @@ def waiting_pairs(pairs, now_s, told=(), flagged=()):
 def wait_notice(pairs, now_s):
     lines = [f"本人の文に {WAIT_S // 60} 分以上返事が無い組が {len(pairs)} 件ある (「窓口とのやりとり」のタブで「返事を待っています」と出ている)。"]
     for p in pairs:
-        lines.append(f"- {str(p['at'])[slice(11, 16)]} ({int((now_s - _s(p['at'])) // 60)} 分): {' '.join(str(p.get('said') or '').split())[:200]}")
+        lines.append(f"- {str(p['at'])[slice(11, 16)]} ({int((now_s - _s(p['at'])) // 60)} 分): {coord_cut.cut(p.get('said'), 200, coord_cut.chat_how(p['at']))}")
         lines.append(f"  答える本文の 1 行目: {_quote_line(p.get('said'))}")
     lines.append('答えたら何もしなくてよい (返事が組に入れば次から通知しない)。答える要の無い文なら、その旨を同じ引き方で 1 行返す')
     return (f'CHAT-WAIT 返事を待つ本人の文 {len(pairs)} 件', '\n'.join(lines))

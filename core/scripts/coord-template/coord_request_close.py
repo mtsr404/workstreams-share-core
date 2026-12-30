@@ -9,6 +9,7 @@ import shlex
 import sys
 import time
 
+import coord_cut
 import coord_requests as cr
 from coord_common import load_config, read_json
 
@@ -51,9 +52,10 @@ def without(state, row_ids):
 def said(row, words):
     """依頼の原文の頭と、開いた後の本人の最後の言葉"""
     mine = [w for w in words if w['id'] in row['words']]
-    head = ' '.join(str(min(mine, key=lambda w: str(w['at']))['text']).split())[:SAID_CHARS] if mine else '(原文の記録が無い)'
+    cut = lambda w: coord_cut.cut(w['text'], SAID_CHARS, coord_cut.word_how(w['id']))
+    head = cut(min(mine, key=lambda w: str(w['at']))) if mine else '(原文の記録が無い)'
     late = cr.late_word(row, words)
-    return f"「{head}」" + (f"\n    その後の本人の言葉 ({late['at'][:16]}): 「{' '.join(str(late['text']).split())[:SAID_CHARS]}」" if late else '')
+    return f"「{head}」" + (f"\n    その後の本人の言葉 ({late['at'][:16]}): 「{cut(late)}」" if late else '')
 
 
 def refusal(row_id, rows, words, argv, evidence):

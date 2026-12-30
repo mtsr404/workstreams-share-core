@@ -559,11 +559,11 @@ def search_into_body_file(command, coord_dir, child, limit=5, cwd=None):
         reports, items = cd.read_reports(dash), cd.read_items(dash)
         text = f"{m.get('subject') or ''}\n{read_text_file(path) or ''}"
         words = list(dict.fromkeys([child] + [w for w in SEARCH_WORD.findall(text) if '-' in w or '_' in w]))[:6]
-        hits = list(dict.fromkeys(h for w in words for h in cd.search(rows, [w], limit, reports, items)))[:limit]
+        hits = list(dict.fromkeys(h for w in words for h in cd.search(rows, [w], limit, reports, items, chars=200, how=cd.coord_how)))[:limit]
     except Exception:
         return False  # 探せなければ今までどおり担当に探させる
     head = f"{AUTO_SEARCHED_HEAD}coord-decision find {' '.join(words)} で探した) "
-    line = head + ('\n' + '\n'.join('  ' + ' '.join(str(h).split())[:200] for h in hits) if hits else f"無し ({' '.join(words)})")
+    line = head + ('\n' + '\n'.join('  ' + ' '.join(str(h).split()) for h in hits) if hits else f"無し ({' '.join(words)})")
     try:
         with open(path, 'a', encoding='utf-8') as f:
             f.write('\n\n' + line + '\n')

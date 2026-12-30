@@ -5,6 +5,7 @@ if 'coord' not in _sys.modules:  # 先にこちらが読まれたときは、元
     import coord  # noqa: F401,E402
 import re, time
 
+import coord_cut
 import coord as _coord  # 差し替えられる名前 (テストが patch する) は、ここから引く
 
 
@@ -65,8 +66,9 @@ def request_thread_print(rid):
     row = cr.find(cr.load(), rid) or _coord.die(f'要求 {rid} が無い')
     t = cr.thread(row, _coord.read_json(_coord.STATE, {}), ow.read_rows())
     print(f"{t['id']} [{t['kind']}・{t['state']}] {t['what']}" + (f" (待っている理由: {t['wait']})" if t['wait'] else ''))
+    whole = {w['id']: w for w in ow.read_rows() if w['id'] in row['words']}
     for w in t['words']:
-        print(f"  出典 {w['id']} {short_at(w['at'])} " + '「' + w['text'][:120] + '」')
+        print(f"  出典 {w['id']} {short_at(w['at'])} " + '「' + (ow.full_text(whole[w['id']]) if w['id'] in whole else w['text']) + '」')
     for x in t['tasks']:
         mark = '開' if x['open'] else ('閉' if x['open'] is False else '-')
         print(f"  タスク [{mark}] {x['task']} ({x['kind']}) {x['what']} {x['closed']}".rstrip())
@@ -163,7 +165,7 @@ def request_cmd(a):
             left = cr.unsorted(data, ow.read_rows(), _coord.read_json(ow.TRACE, {}), time.time())
             print(f'要求に付いていない本人の言葉 {len(left)} 件')
             for w in left[:a.limit]:
-                said, when = ' '.join(w['text'].split())[:100], w['at'][slice(5, 16)]
+                said, when = coord_cut.cut(w['text'], 100, coord_cut.word_how(w['id'])), w['at'][slice(5, 16)]
                 print(f"  {w['id']} {when} [{w.get('place') or ''}] 「{said}」")
             if left:
                 print('付ける: request new --what "<一言>" --kind 依頼|質問 --word w-… [--task …] / request add r-… --word w-… / request none --word w-… --why "<理由>"')

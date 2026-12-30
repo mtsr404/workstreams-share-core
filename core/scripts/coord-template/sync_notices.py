@@ -14,6 +14,7 @@ import coord_night
 import coord_rejections
 import coord_wake
 import coord_compact
+import coord_cut
 import coord_events
 import coord_stalled
 import coord_movers
@@ -255,7 +256,7 @@ def owner_work_notification(state, answers, notified, now_s, now_str):
     keys = [i for i, _ in pend]
     if pend and (keys != notified.get('answers_left') or now_s - notified.get('answers_s', 0) >= OWNER_WORK_RENOTIFY_S):
         notified['answers_left'], notified['answers_s'] = keys, now_s
-        lines = [f"[{i}] {a.get('at')} {a.get('question_id')}: {' / '.join(a.get('choices') or [])} {str(a.get('note') or '')[:60]}" for i, a in pend[:LEDGER_NOTIFY_ROWS]]
+        lines = [f"[{i}] {a.get('at')} {a.get('question_id')}: {' / '.join(a.get('choices') or [])} {coord_cut.cut(a.get('note'), 60, coord_cut.answer_how(i))}" for i, a in pend[:LEDGER_NOTIFY_ROWS]]
         out.append((f'ANSWER-PENDING-DUE {len(pend)} 件', '\n'.join(lines) + f'\n本人の答えが 10 分以上処理されていない。relay で{layers.child_word()}へ渡すか、窓口で片付けて coord.py answers done <番号>'))
     return out
 
@@ -597,7 +598,7 @@ def request_notifications(notified, now_s, refresh=None, state=None, gap_report=
         notified['request_unsorted'], notified['request_unsorted_s'] = [w['id'] for w in unsorted], now_s
         out.append((f'REQUEST-UNSORTED 要求に付いていない本人の言葉 {len(unsorted)} 件',
                     'coord.py request todo で見て、新しい要求 (request new)・続き (request add)・応える物が無い (request none) のどれかを付ける。例: '
-                    + ' / '.join(f"{w['id']}「{' '.join(w['text'].split())[:40]}」" for w in unsorted[-3:])))
+                    + ' / '.join(f"{w['id']}「{coord_cut.cut(w['text'], 40, coord_cut.word_how(w['id']))}」" for w in unsorted[-3:])))
     report_of = gap_report or (coord_requests.gap_report if refresh is None else None)
     if report_of is not None:
         try:
@@ -728,7 +729,9 @@ def words_followup(state, config, notified, now_s, now_local=None, send=None, ad
                 w = json.loads(line)
             except ValueError:
                 continue
-            words[w.get('id')] = w.get('text')
+            r = trace.get(w.get('id')) or {}
+            # 担当へ送り直す文は全文 (記録で切れた長い発言は元から引く)
+            words[w.get('id')] = coord_owner_words.full_text(w) if r.get('state') == 'stuck' and not r.get('resent_s') else w.get('text')
         rows = {r.get('id'): r for sec in (state.get('ledger') or {}).values() if isinstance(sec, list) for r in sec if isinstance(r, dict)}
         groups = coord_owner_words.stuck_resend_groups(trace, words, config.get('children') or {}, rows)
         overdue = coord_owner_words.overdue_after_resend(trace, now_s)
@@ -756,7 +759,7 @@ def words_followup(state, config, notified, now_s, now_local=None, send=None, ad
                     + ', '.join(overdue[:20]))
     if loose:
         body.append(f'渡して 48 時間閉じていないが、担当が分からない本人の言葉 {len(loose)} 件 (人・会議・PR に渡したもの)。窓口が本人に確認するか一覧に出す:\n'
-                    + '\n'.join(f'- {wid} (渡した先 {ref}): {text[:120]}' for wid, text, ref in loose[:20]))
+                    + '\n'.join(f'- {wid} (渡した先 {ref}): {coord_cut.cut(text, 120, coord_cut.word_how(wid))}' for wid, text, ref in loose[:20]))
     return ('WORDS-FOLLOWUP 本人の言葉の取りこぼし', '\n'.join(body))
 
 
@@ -1674,6 +1677,6 @@ def later_decisions_notification(notified, now_s, now_str):
     if not rows or now_s - notified.get('later_decisions_s', 0) < LEDGER_RENOTIFY_S:
         return None
     notified['later_decisions_s'] = now_s
-    lines = [f"[{r['child']}] {coord_decisions.row_line(r)} / 待つもの: {r['mark'].get('wait')}" for r in rows[:LEDGER_NOTIFY_ROWS]]
+    lines = [f"[{r['child']}] {coord_decisions.row_line(r, coord_decisions.coord_how)} / 待つもの: {r['mark'].get('wait')}" for r in rows[:LEDGER_NOTIFY_ROWS]]
     return (f'DECISION-LATER-DUE {len(rows)} 件', '\n'.join(lines) + f'\n後にした本人の決定の見直しの時刻が来た。{layers.child_word()}に作る手順を聞くか、時期を本人に聞く。'
             '一覧は coord.py decisions list --all')

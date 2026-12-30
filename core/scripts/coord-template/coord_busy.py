@@ -9,6 +9,7 @@ import os
 import time
 
 import coord_common
+import coord_cut
 import layers
 import runtime
 from coord_common import DASH, message_time_s
@@ -272,7 +273,7 @@ def queue_rows(now_s, run_id, messages, answers, state=None, done=None, names=No
         t = answer_s(a)
         if not a.get('processed_at') and t is not None:
             rows.append({'kind': 'answer', 'id': a.get('question_id'), 'age_min': int((now_s - t) // 60),
-                         'title': f"本人の答え {a.get('question_id')}: {' '.join(str(a.get('note') or '').split())[:60]}",
+                         'title': f"本人の答え {a.get('question_id')}: {coord_cut.cut(a.get('note'), 60, coord_cut.item_how(a.get('question_id')))}",
                          'how': 'coord.py relay で担当へ渡す (本人の答えは列の先頭)'})
     asks = coord_common.open_child_asks(messages, run_id, state or {}, done or {}, now_s, names, due_s=0, window_s=ASK_WINDOW_S)
     newest, superseded = {}, []

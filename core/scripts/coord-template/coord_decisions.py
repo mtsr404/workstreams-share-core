@@ -3,6 +3,7 @@
 import contextlib, fcntl, json, os, re, subprocess, time
 import codehost
 import coord_closed
+import coord_cut
 import coord_lang
 import layers
 import runtime
@@ -431,14 +432,68 @@ def report_line(row, reports, items):
     return f"    作業の報告 ({child} {at[_MD_HM]}): {one_line[:REPORT_SHOWN]}"
 
 
-def list_lines(rows, names, show_all, reports=None, items=None):
+LINE_CHARS = 200  # 一覧の 1 行に出す本人の答えの字数
+FIND_CHARS = 300  # 検索の 1 件に出す字数
+
+
+def show_id(r):
+    """全文を読むコマンドに書く短い id。チャットの発言の決定は答えの番号を持たないので、id の全部"""
+    n = r.get('answer_idx')
+    return str(r.get('id')) if n is None else f'd{n}'
+
+
+def child_how(r):
+    """担当が全文を読むコマンド"""
+    return f'coord-decision find {show_id(r)}'
+
+
+def coord_how(r):
+    """窓口が全文を読むコマンド"""
+    return coord_cut.item_how(show_id(r))
+
+
+def said_text(r):
+    """本人の答えの全文 (選択と文)"""
+    return ' / '.join(x for x in (' / '.join(r.get('choices') or []), str(r.get('note') or '').strip()) if x)
+
+
+def row_line(r, how=child_how):
+    """一覧の 1 行。長い答えは切り、残りの字数と全文を読むコマンド how(r) を付ける"""
+    return f"{r['id']} [{r.get('answered_at') or ''}] {r.get('title') or r.get('question_id')}: {coord_cut.cut(said_text(r), LINE_CHARS, how(r))}"
+
+
+def full_text(r):
+    """1 件を開く表示。長さに関係なく、本人の答えの全文を改行のまま出す"""
+    head = f"{str(r.get('answered_at') or '')[:16]} {r.get('id')} 「{r.get('title') or r.get('question_id') or ''}」 本人:"
+    picked = [c for c in r.get('choices') or [] if c != 'コメント']
+    return '\n'.join([head] + ([f"  選択: {' / '.join(picked)}"] if picked else []) + [f'  > {x}' for x in str(r.get('note') or '').strip().splitlines()])
+
+
+def text_before_mark(row, mark):
+    """「入れた」と記録する前に出す全文。一覧では切れる長さの答えのときだけ返す (止めない)。
+    切れた所までを読んで、続きの指摘を落としたまま記録した担当がいた"""
+    if not row or (mark or {}).get('kind') not in ('in', 'plan') or coord_cut.cut(said_text(row), LINE_CHARS, child_how(row)) == ' '.join(said_text(row).split()):
+        return None
+    return f'この決定の全文 ({len(said_text(row))} 字。一覧では途中で切れる)。どの指摘も入れたかを、ここで突き合わせる:\n{full_text(row)}'
+
+
+def find_rows(rows, key):
+    """id・答えの番号 (d<番号>)・チケットの id のどれかが key と同じ答え (新しい順。同じ答えは 1 件)"""
+    out = {}
+    for r in rows:
+        if str(key) in (str(r.get('id')), show_id(r), str(r.get('question_id'))):
+            out.setdefault(r['id'] if r.get('answer_idx') is None else r['answer_idx'], r)
+    return sorted(out.values(), key=lambda r: str(r.get('answered_at') or ''), reverse=True)
+
+
+def list_lines(rows, names, show_all, reports=None, items=None, how=child_how):
     """担当ごとの突き合わせの 1 行と、まだ記録の無い (show_all なら全部の) 決定の行"""
     out = []
     for name in names:
         out.append(summary(rows, name).replace('本人の決定', f'{name}: 本人の決定'))
         for r in rows:
             if r['child'] == name and (show_all or not r.get('mark')):
-                out.append(f"  {(r.get('mark') or {}).get('kind') or '記録なし':6} {row_line(r)}")
+                out.append(f"  {(r.get('mark') or {}).get('kind') or '記録なし':6} {row_line(r, how)}")
                 rep = report_line(r, reports, items or {}) if show_all else None
                 if rep:
                     out.append(rep)
@@ -473,12 +528,6 @@ def summary(rows, child):
     checked = layers.value('decisions_checked_word', '確認した')  # 決定の記録 (decisions.json) と突き合わせたことの言い方
     return (f"本人の決定 {len(mine)} 件を決定の記録で{checked}: 入れた場所あり {kinds['in']}・計画に入れただけ {kinds['plan']}・後にする {kinds['later']}・"
             f"形に効かない {kinds['none']}・質問に答えた {kinds['answered']}・記録なし {len(mine) - sum(kinds.values())}")
-
-
-def row_line(r):
-    words = ' / '.join(r.get('choices') or []) or ''
-    note = (r.get('note') or '').replace('\n', ' ')
-    return f"{r['id']} [{r.get('answered_at') or ''}] {r.get('title') or r.get('question_id')}: {words}{' / ' + note if note else ''}"[:220]
 
 
 def due_plans(rows, now_str):
@@ -530,16 +579,20 @@ def _hits(rows, words):
     return sorted(hits.values(), key=lambda g: str(g[0].get('answered_at') or ''), reverse=True)
 
 
-def search(rows, words, limit=10, reports=None, items=None, rest=False):
+def search(rows, words, limit=10, reports=None, items=None, rest=False, chars=FIND_CHARS, how=child_how):
     """本人の過去の答え (全部の担当) から、語を全部含むものを新しい順に。担当が窓口に聞く前に、本人が前に決めたことを自分で引くため
-    (窓口が返す担当の質問の多くは、前の本人の答え・決定を引けば済む)。rest なら、出さなかった件数の行も付ける"""
+    (窓口が返す担当の質問の多くは、前の本人の答え・決定を引けば済む)。rest なら、出さなかった件数の行も付ける。
+    番号で引いた答えと、当たりが 1 件だけの答えは全文を出す。並べるときは chars 字で切り、残りの字数と全文を読むコマンドを付ける"""
     out = []
     found = _hits(rows, words)
+    keys = {str(w).lower() for w in words or []}
     for same in found[:limit]:
         r = same[0]
-        said = ' / '.join(x for x in (' / '.join(c for c in (r.get('choices') or []) if c != 'コメント'), str(r.get('note') or '').strip()) if x)
+        said = said_text({**r, 'choices': [c for c in r.get('choices') or [] if c != 'コメント']})
+        whole = rest and (len(found) == 1 or keys & {str(x.get('id')).lower() for x in same} | keys & {show_id(r).lower(), str(r.get('answer_idx'))})
+        said = '\n' + '\n'.join(f'  > {x}' for x in said.splitlines()) if whole and '\n' in said else said if whole else coord_cut.cut(said, chars, how(r))
         more = f' (ほか {len(same) - 1} 人の担当にも渡した)' if len(same) > 1 else ''
-        out.append(f"{str(r.get('answered_at') or '')[:16]} {r.get('id')}{more} 「{str(r.get('title') or '')[:60]}」 本人: {said[:300]}")
+        out.append(f"{str(r.get('answered_at') or '')[:16]} {r.get('id')}{more} 「{str(r.get('title') or '')[:60]}」 本人: {said}")
         out += list(dict.fromkeys(x for x in (report_line(r, reports, items or {}) for r in same) if x))
     if rest and len(found) > limit:
         out.append(f'(ほか {len(found) - limit} 件。語を足して絞るか、--limit で増やす)')
@@ -626,8 +679,7 @@ def unmarked_reminders(rows, active, now_s, reminded):
 
 
 def unmarked_reminder_text(rows):
-    lines = [f"- {r['id']} ({str(r.get('answered_at'))[_MD_HM]}) {str(r.get('title') or '')[:60]}: {' / '.join(r.get('choices') or [])[:60]}"
-             + (f" 補足「{str(r.get('note'))[:60]}」" if r.get('note') else '') for r in rows]
+    lines = [f"- {r['id']} ({str(r.get('answered_at'))[_MD_HM]}) {str(r.get('title') or '')[:60]}: {coord_cut.cut(said_text(r), 120, child_how(r))}" for r in rows]
     return ('本人の決定のうち、渡してから 24 時間を過ぎても記録の無いものがある。記録が無いと、窓口はあなたの設計・PR の承認を一覧に出せない:\n'
             + '\n'.join(lines)
             + f'\n成果物に入れたら {layers.skill_path("scripts", "coord-decision")} mark <id> --in <ファイル:行> --quote "<入れた一文>"、'

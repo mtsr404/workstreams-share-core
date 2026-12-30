@@ -5,6 +5,7 @@ if 'coord' not in _sys.modules:  # 先にこちらが読まれたときは、元
     import coord  # noqa: F401,E402
 import contextlib, copy, io, json, os, sys, time
 import coord_common
+import coord_cut
 import coord_findings
 import coord_item_checks
 import coord_origin
@@ -960,7 +961,7 @@ def close_answered_items(s, answers, ids=None):
             # (閉じると一覧に戻らず、添えた文への返しが本人に届かないまま埋もれる)
             t['waiting_since'] = t.get('waiting_since') or time.strftime('%Y-%m-%d %H:%M:%S')
             t['waiting_reason'] = (f"本人が「{picked}」を選び、文を添えた (窓口の{layers.scripts_word()}が閉じずに待ちへ移した): "
-                                   + ' '.join(str(last.get('note') or '').split())[:160])
+                                   + coord_cut.cut(last.get('note'), 160, coord_common.both_how(t['id'])))
             s.setdefault(coord_common.TODO_WAITING, []).append(t)
             continue
         t['status'] = 'closed'
@@ -989,7 +990,7 @@ def unanswered_owner_question(item, answers):
         return None  # 質問の後に本人が選択肢で決めた
     if max(str(item.get('reply_at') or ''), str(item.get('revised_at') or '')) >= str(c.get('at') or ''):
         return None
-    return ' '.join(str(c.get('note')).split())[:80]
+    return coord_cut.cut(c.get('note'), 80, coord_cut.item_how(item.get('id')))
 
 
 def todo_hold(a):

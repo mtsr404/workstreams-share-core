@@ -31,6 +31,7 @@ import calendar
 
 import codehost
 import coord_common
+import coord_cut
 import coord_lang
 import coord_owner_words
 import layers
@@ -790,7 +791,7 @@ def finish_error(row, evidence, state, pr, words=()):
         return f'{m.group(1)} はまだ入っていない'
     late = late_word(row, words)
     if late and evidence_s(ev, pr) < _sec(late['at']) // 60 * 60:  # 証拠の時刻は分までしか書かない
-        return (f"本人が {late['at'][:16]} に「{' '.join(str(late.get('text') or '').split())[:80]}」と書いている。それより前の証拠では済みにできない。"
+        return (f"本人が {late['at'][:16]} に「{coord_cut.cut(late.get('text'), 80, coord_cut.word_how(late['id']))}」と書いている。それより前の証拠では済みにできない。"
                 'この言葉に何をしたかを、その日時 (M/D HH:MM) か入った PR の番号を付けて書く')
     return None
 

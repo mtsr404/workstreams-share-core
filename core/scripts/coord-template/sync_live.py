@@ -6,6 +6,7 @@ if __name__ == '__main__':  # sync_notices・sync_watches が import sync_live �
     sys.modules.setdefault('sync_live', sys.modules['__main__'])
 import coord_checks
 import coord_ci_cost
+import coord_cut
 import coord_movers
 import coord_stats
 import layers
@@ -206,7 +207,7 @@ def notify_new_direct(raw_direct):
             continue
         if at and at > (notified.get(name) or 0):
             when = time.strftime('%m-%d %H:%M', time.localtime(at / 1000))
-            queue_direct(name, f'[{when}] 本人が{layers.child_word()}の{session_place()} ({name}) に直接書いた:\n{text[:1500]}', time.time())
+            queue_direct(name, f'[{when}] 本人が{layers.child_word()}の{session_place()} ({name}) に直接書いた:\n{coord_cut.cut(text, 1500, coord_cut.chat_how(time.strftime("%Y-%m-%d %H:%M", time.localtime(at / 1000)), name), lines=True)}', time.time())
             # 通知の成否にかかわらず既読にする (失敗は notify.log に残る。coord.py resume が NG を拾う)
             notified[name] = at; changed = True
     if changed:
@@ -232,6 +233,22 @@ def queue_direct(name, text, now_s):
     write_json_atomic(direct_pending_path(), pending)
 
 
+DIRECT_BODY = 4000
+
+
+def direct_body(name, texts):
+    """溜めた文を新しい方から DIRECT_BODY 字まで入れる。入らない古い文は、件数と全文を読むコマンドを頭に書く"""
+    keep, total = [], 0
+    for t in reversed(texts):
+        if keep and total + len(t) > DIRECT_BODY:
+            break
+        keep.append(t)
+        total += len(t)
+    left = len(texts) - len(keep)
+    head = [f'(古い {left} 件はここに入れていない。全文: coord-transcript {name} --who owner --full)'] if left else []
+    return '\n\n'.join(head + keep[::-1])
+
+
 def flush_direct(now_s, send=None):
     send = send or notify_coordinator
     pending = read_json(direct_pending_path(), {})
@@ -242,7 +259,7 @@ def flush_direct(now_s, send=None):
             continue
         texts = items.pop(name)
         subject = f'DIRECT {name}' + (f' ({len(texts)} 件)' if len(texts) > 1 else '')
-        send(subject, '\n\n'.join(texts)[-4000:])
+        send(subject, direct_body(name, texts))
         last[name] = now_s
         flushed = True
     if flushed:
@@ -733,7 +750,7 @@ def flush_coord_digest(now_s, send=None):
         return None
     parts, total = [], 0
     for it in items:
-        text = f"[{it['at']}] {it['subject']}\n{str(it['body'])[:COORD_DIGEST_BODY]}"
+        text = f"[{it['at']}] {it['subject']}\n{coord_cut.cut(it['body'], COORD_DIGEST_BODY, 'dashboard/coord-digest-log.jsonl', lines=True)}"
         if total + len(text) > COORD_DIGEST_TOTAL:
             parts.append(f'ほか {len(items) - len(parts)} 件は dashboard/coord-digest-log.jsonl')
             break

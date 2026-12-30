@@ -29,6 +29,7 @@ import agent
 import codehost
 import coord_closed
 import coord_common
+import coord_cut
 import layers
 import machine
 import runtime
@@ -894,7 +895,16 @@ def asks(a):
 
 def decisions_list(a):
     rows = coord_decisions.read_rows(DASH)
-    print('\n'.join(coord_decisions.list_lines(rows, [a.child] if a.child else sorted({r['child'] for r in rows}), a.all)))
+    print('\n'.join(coord_decisions.list_lines(rows, [a.child] if a.child else sorted({r['child'] for r in rows}), a.all, how=coord_decisions.coord_how)))
+
+
+def decisions_show(a):
+    """本人の答えの全文。決定の id・答えの番号 (d<番号>)・チケットの id で引く。担当へ渡していない答えも引く"""
+    rows = coord_decisions.read_rows(DASH)
+    rows = rows + coord_decisions.answer_rows(DASH, rows)
+    for key in a.ids:
+        found = coord_decisions.find_rows(rows, key) or die(f'{key} への本人の答えが無い')
+        print('\n'.join(coord_decisions.full_text(r) for r in found))
 
 
 def decisions_mark(a):
@@ -907,6 +917,9 @@ def decisions_mark(a):
     mark, errors = coord_decisions.mark_from_args(a, cwd=load_config().get('coordinator_worktree'), by='coordinator', by_reason=a.by_coord)
     if errors:
         die('記録しなかった:\n  ' + '\n  '.join(errors))
+    whole = coord_decisions.text_before_mark(row, mark)
+    if whole:
+        print(whole)
     coord_decisions.set_mark(DASH, a.row_id, None, mark, time.strftime('%Y-%m-%d %H:%M:%S'))
     print(f"{a.row_id} に窓口が記録した ({mark['kind']})")
 
@@ -916,7 +929,7 @@ def decisions_add(a):
     if not coord_decisions.CHAT_AT.fullmatch(a.chat_at):
         die('--chat-at は発言の時刻 "YYYY-MM-DD HH:MM" (coord-transcript coordinator --who owner の時刻)')
     if a.ask:
-        add_owner_ask(f'窓口のチャット {a.chat_at[:16]}「{a.quote[:80]}」', f'chat {a.chat_at[:16]}', chat_at=a.chat_at)
+        add_owner_ask(f'窓口のチャット {a.chat_at[:16]}「{coord_cut.cut(a.quote, 80, coord_cut.chat_how(a.chat_at))}」', f'chat {a.chat_at[:16]}', chat_at=a.chat_at)
         return
     unknown = [c for c in a.child if c not in load_config()['children']]
     if unknown:
@@ -1015,7 +1028,7 @@ def chat_flag_cmd(a):
         where = f"チケット {f.get('item_id')}" if f['where'] == 'item' else f"組 {str(f.get('pair_at'))[slice(5, 16)]}"
         state = f"閉じた {str(f['done']['at'])[slice(5, 16)]}" if f['done'] else f"開いている (通知し直し {len(f['told'])} 回)"
         notes = [x for x in [f.get('note')] + [n['note'] for n in f['notes']] if x]
-        print(f"{f['id']} {str(f['at'])[slice(5, 16)]} {coord_chat_flags.KINDS.get(f['kind'], f['kind'])} {where} {state}: {' '.join(str(f.get('said') or f.get('title') or '').split())[:80]}"
+        print(f"{f['id']} {str(f['at'])[slice(5, 16)]} {coord_chat_flags.KINDS.get(f['kind'], f['kind'])} {where} {state}: {coord_cut.cut(f.get('said') or f.get('title'), 80, coord_cut.item_how(f.get('item_id')) if f['where'] == 'item' else coord_cut.chat_how(f.get('pair_at')))}"
               + (f" / 一言: {' / '.join(notes)}" if notes else ''))
 
 
@@ -1142,7 +1155,7 @@ def answers_done(a):
         if getattr(a, 'track', False):
             for idx in a.idx:
                 if not ans[idx].get('choices') or ans[idx]['choices'][0] == 'コメント':
-                    add_owner_ask(' '.join(str(ans[idx].get('note') or '').split())[:200], f"answers[{idx}] {ans[idx]['question_id']}")
+                    add_owner_ask(coord_cut.cut(ans[idx].get('note'), 200, coord_cut.answer_how(idx)), f"answers[{idx}] {ans[idx]['question_id']}")
         no_relay = (getattr(a, 'no_relay', None) or '').strip()
         for idx in a.idx:
             ans[idx]['processed_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
@@ -1257,7 +1270,7 @@ def print_owner_chat(since):
     for p in reversed(coord_chat.view(os.path.join(DASH, 'chat.json'))['pairs']):
         if p['at'] >= since:
             answered = f"{p['reply_at'][_HM]} {p['reply'][:60]}" if p['reply'] else '返事なし'
-            print(f"  [{p['at'][_HM]}] {p['said'][:40]} → 窓口の返事: {answered}".replace('\n', ' '))
+            print(f"  [{p['at'][_HM]}] {coord_cut.cut(p['said'], 40, '上の本人の発言')} → 窓口の返事: {answered}".replace('\n', ' '))
 
 
 def item_now(state, item_id):
@@ -1295,7 +1308,7 @@ def audit_items(a):
     stale = coord_common.unanswered_comment_items(state.get('todo', []), answers, time.time())
     print(f'== 本人のコメントの後、返事も閉じも無いまま {coord_common.UNANSWERED_COMMENT_HOURS} 時間を過ぎた開いたチケット {len(stale)} 件 (窓口へ返すか閉じさせる)')
     for t, c in stale:
-        print(f"[{c.get('at')}] {t['id']} ({t.get('child') or t.get('task')}) {t.get('title')}\n  {str(c.get('note'))[:120]}")
+        print(f"[{c.get('at')}] {t['id']} ({t.get('child') or t.get('task')}) {t.get('title')}\n  {coord_cut.cut(c.get('note'), 120, coord_cut.item_how(t['id']))}")
     if not a.peek:
         write_json_atomic(AUDIT_READ, {'at': read_at})
 
@@ -1527,6 +1540,12 @@ def words(a):
     """本人の発言の記録。collect で集め、trace で片付いた証拠の無いものを古い順に確認、list で残りを出す。
     発言を記録して手の空いたときに遡れば、起きている抜けを防げる"""
     import coord_owner_words as ow
+    if a.sub == 'show':
+        rows = {w['id']: w for w in ow.read_rows()}
+        for i in a.ids or die('coord.py words show <w-…>...'):
+            w = rows.get(i) or die(f'本人の発言の記録に {i} が無い')
+            print(f"{w['id']} {w.get('at')} [{w.get('place') or ''}]\n{ow.full_text(w)}")
+        return
     if a.sub == 'collect':
         print(f'本人の発言を {ow.collect()} 件足した (合わせて {len(ow.read_rows())} 件)')
         return
@@ -1552,7 +1571,7 @@ def words(a):
     pending = ow.open_words(ow.read_rows(), read_json(ow.TRACE, {}), time.time(), recheck=False)
     print(f'本人の発言 {len(ow.read_rows())} 件のうち、確認して残っている {len(left)} 件 / まだ確認していない {len([w for w in pending if w["id"] not in read_json(ow.TRACE, {})])} 件')
     for w, r in left[:a.limit]:
-        print(f"  {w['id']} {w['at'][_MD_HM]} [{w['place']}] 「{' '.join(w['text'].split())[:70]}」 残り: {r.get('left')} → {r.get('to')}")
+        print(f"  {w['id']} {w['at'][_MD_HM]} [{w['place']}] 「{coord_cut.cut(w['text'], 70, coord_cut.word_how(w['id']))}」 残り: {r.get('left')} → {r.get('to')}")
     if left:
         print('残りは、担当へ渡す (ledger add … --to child:<担当>)・本人に聞くチケットにする・窓口へ' + coord_common.spaced(runtime.word('ask_kind')) + 'で出す。片付いたら words mark <id> --state handled --note "<何で>"')
 
@@ -2099,7 +2118,7 @@ def main():
     x = wtp.add_parser('gc', help=f'窓口の下の worktree のうち、カードもセッションも無い物を数える。--apply で消す (書き換えが残る物は消さずに理由を出す。夜の整理も流す)')
     x.add_argument('names', nargs='*'); x.add_argument('--apply', action='store_true'); x.set_defaults(fn=worktree_gc)
 
-    x = sub.add_parser('words', help='本人の発言の記録と、さかのぼりの確認'); x.add_argument('sub', nargs='?', choices=['list', 'collect', 'trace', 'mark'], default='list')
+    x = sub.add_parser('words', help='本人の発言の記録と、さかのぼりの確認'); x.add_argument('sub', nargs='?', choices=['list', 'show', 'collect', 'trace', 'mark'], default='list', help='show <w-…> で発言の全文')
     x.add_argument('ids', nargs='*'); x.add_argument('--limit', type=int, default=40); x.add_argument('--state', choices=['handled', 'no_action', 'open'], default='handled')
     x.add_argument('--note'); x.set_defaults(fn=words)
     x = sub.add_parser('request', help='本人の言葉を要求として残し、済むまで監視する')
@@ -2313,6 +2332,7 @@ def main():
     x.add_argument('--quote'); x.add_argument('--by', choices=('owner', 'auditor'), help='記録した人 (既定は owner)。--withdraw では取り消した人 (既定は auditor)'); x.add_argument('--at'); x.add_argument('--track', help='本人の指摘で答えか作業が要るもの: 何に答えるかを書くと追跡に足す'); x.set_defaults(fn=audit_log)
     dec = sub.add_parser('decisions').add_subparsers(dest='sub', required=True)
     x = dec.add_parser('list'); x.add_argument('--child'); x.add_argument('--all', action='store_true'); x.set_defaults(fn=decisions_list)
+    x = dec.add_parser('show', help='本人の答えの全文'); x.add_argument('ids', nargs='+', help='決定の id・答えの番号 (d<番号>)・チケットの id'); x.set_defaults(fn=decisions_show)
     x = dec.add_parser('mark'); x.add_argument('row_id')
     g = x.add_mutually_exclusive_group(required=True); g.add_argument('--in', dest='where'); g.add_argument('--later', dest='when'); g.add_argument('--none', dest='reason')
     x.add_argument('--quote'); x.add_argument('--wait'); x.add_argument('--owner-said'); x.add_argument('--by-coord', help=f'窓口が{layers.child_word()}の代わりに付ける理由'); x.add_argument('--revisit')

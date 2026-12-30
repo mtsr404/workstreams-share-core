@@ -4,6 +4,7 @@ from urllib.parse import urlparse
 
 import agent
 import coord_closed
+import coord_cut
 import coord_lang
 import codehost
 import coord_findings
@@ -817,7 +818,7 @@ def patrol_findings(state, answers, decisions, off_rows, now_s, auditor=None):
             return 0
     todo = [t for t in state.get('todo', []) if t.get('status', 'open') == 'open']
     out = []
-    rows = [f"{t['id']} ({item_child(t)}) {str(c.get('note'))[:60]}" for t, c in unanswered_comment_items(todo, answers, now_s)]
+    rows = [f"{t['id']} ({item_child(t)}) {coord_cut.cut(c.get('note'), 60, coord_cut.item_how(t['id']))}" for t, c in unanswered_comment_items(todo, answers, now_s)]
     out.append(('本人のコメントの後、返事も閉じも無い開いたチケット', rows))
     mine = [f"{t['id']} {t.get('title', '')[:50]}" for t in todo if auditor and item_child(t) == auditor]
     out.append(('監査役が出した開いたチケット (閉じ忘れていないか)', mine))
@@ -1110,6 +1111,11 @@ def add_to_open_ask(rows, what, source, now_s):
 QUESTION_ANSWERED = '質問への返事:'
 
 
+def both_how(item_id):
+    """担当も窓口も読む文 (待つ理由など) に付ける、答えの全文の読み方"""
+    return f'coord-decision find {item_id}。窓口は {coord_cut.item_how(item_id)}'
+
+
 def owner_question_left(row, state, answers):
     """本人の指摘の追跡のタスクで、元のチケットへの本人の最後のコメントが質問なのに、返事の記録が無ければその質問の文。無ければ None。
     返事は、元のチケットか置き換えた先のチケットの返事の欄 (作業中の通知と定型の文は数えない)。窓口のチャットなどほかの所で答えたものは、
@@ -1125,7 +1131,7 @@ def owner_question_left(row, state, answers):
         if str(t.get('reply_at') or '') >= str(asked.get('at') or '') and not is_progress_reply(t.get('reply')) and not template_reply(t.get('reply'), t):
             return None
     parts = [x.strip() for x in re.split(r'(?<=[。？?！!])|\n', str(asked.get('note'))) if x.strip()]
-    return ' '.join(' '.join(x for x in parts if OWNER_ASKING.search(x)).split())[:160]  # 質問の文だけをつなぐ (長いコメントでは後ろにある)
+    return coord_cut.cut(' '.join(x for x in parts if OWNER_ASKING.search(x)), 160, coord_cut.item_how(m.group(1)))  # 質問の文だけをつなぐ (長いコメントでは後ろにある)
 
 
 def owner_ask_row(what, source, now_s):
@@ -1325,7 +1331,7 @@ def hide_while_ai_works(state, entry, now_str):
         return False
     t = todo.pop(i)
     t['waiting_since'] = t.get('waiting_since') or now_str
-    t['waiting_reason'] = '本人のコメントで AI の側の作業に戻った (窓口のスクリプトが一覧から外した): ' + ' '.join(str(entry.get('note') or '').split())[:120]
+    t['waiting_reason'] = '本人のコメントで AI の側の作業に戻った (窓口のスクリプトが一覧から外した): ' + coord_cut.cut(entry.get('note'), 120, both_how(entry.get('question_id')))
     state.setdefault(TODO_WAITING, []).append(t)
     return True
 

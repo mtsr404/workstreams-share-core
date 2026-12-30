@@ -15,6 +15,8 @@ import os
 import time
 
 import agent
+import coord_cut
+import coord_decisions
 import layers
 
 from coord_common import DASH, STATE, ANSWERS, read_json, _epoch
@@ -104,17 +106,16 @@ def brief_text(state, blocks, words, answers, decisions, queue, notes='', now_s=
     lines += ['', '## 本人の直近の発言 (原文、新しい順)']
     # 記録の末尾には後から取り込んだ古い答えもあるので、ファイルの順でなく時刻で新しい順にする
     for w in sorted(words, key=lambda w: str(w.get('at') or ''), reverse=True)[:WORDS_SHOWN]:
-        lines.append(f"- {w.get('at')} {layers.renamed_fields('owner_words', w).get('place') or ''} ({w.get('id')}): {one(w.get('text'), 160)}")
+        lines.append(f"- {w.get('at')} {layers.renamed_fields('owner_words', w).get('place') or ''} ({w.get('id')}): {coord_cut.cut(w.get('text'), 160, coord_cut.word_how(w.get('id')))}")
     lines += ['', '## 本人の直近の答え・コメント (原文、新しい順)']
-    for a in list(reversed([a for a in answers if isinstance(a, dict)]))[:ANSWERS_SHOWN]:
+    for i, a in list(reversed([(i, a) for i, a in enumerate(answers) if isinstance(a, dict)]))[:ANSWERS_SHOWN]:
         chose = ' / '.join(str(c) for c in a.get('choices') or [])
-        lines.append(f"- {a.get('at')} {a.get('question_id')}: {('選択: ' + one(chose, 60) + ' ') if chose else ''}{one(a.get('note'), 140)}"
+        lines.append(f"- {a.get('at')} {a.get('question_id')}: {('選択: ' + one(chose, 60) + ' ') if chose else ''}{coord_cut.cut(a.get('note'), 140, coord_cut.answer_how(i))}"
                      + ('' if a.get('processed_at') else ' (まだ渡していない)'))
     lines += ['', '## 承認の範囲 (最近の本人の決定。この範囲を超える操作は承認を取り直す)']
     rows = decisions.get('rows', []) if isinstance(decisions, dict) else decisions
     for r in sorted([r for r in rows if isinstance(r, dict)], key=lambda x: str(x.get('answered_at') or x.get('at') or ''), reverse=True)[:DECISIONS_SHOWN]:
-        chose = ' / '.join(str(c) for c in r.get('choices') or [])
-        lines.append(f"- {r.get('id')} {one(r.get('title'), 50)}: {one(chose, 60)} {one(r.get('note'), 80)}".rstrip())
+        lines.append(f"- {r.get('id')} {one(r.get('title'), 50)}: {coord_cut.cut(coord_decisions.said_text(r), 140, coord_decisions.coord_how(r))}".rstrip())
     hook = agent.word('hook')  # エージェントのフックの呼び名 (無ければ一般の言い方)
     lines += ['', f"## キュー (窓口が応答を終えるたびに{' ' + hook + ' が' if hook else '、止まる前の処理が'}先頭を渡す)"]
     qrows = (queue or {}).get('rows') or []
@@ -132,7 +133,7 @@ def write_brief(now_s=None):
     if os.path.exists(NOTES):
         with open(NOTES, encoding='utf-8') as f:
             notes = f.read()
-    text = brief_text(read_json(STATE, {}), _jsonl(BLOCKS), sorted(_jsonl(WORDS), key=lambda w: str(w.get('at') or ''))[-200:], read_json(ANSWERS, [])[-50:],
+    text = brief_text(read_json(STATE, {}), _jsonl(BLOCKS), sorted(_jsonl(WORDS), key=lambda w: str(w.get('at') or ''))[-200:], read_json(ANSWERS, []),
                       read_json(DECISIONS, []), read_json(QUEUE, {}), notes, now_s)
     tmp = BRIEF + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:

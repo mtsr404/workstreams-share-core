@@ -25,6 +25,7 @@ import time
 
 import agent
 import codehost
+import coord_cut
 import coord_roles
 import layers
 import coord_trials
@@ -809,7 +810,7 @@ def owner_reply_decide(events, checked, now_s, judge=run_judge, final_text=''):
             continue
         n = int(str(checked.get(it['id']) or 'blocked:0').split(':')[-1]) + 1
         checked[it['id']] = 'ok' if n >= BLOCK_LIMIT else f'blocked:{n}'
-        lines.append(f"「{' '.join(it['owner'].split())[:80]}」({bad[it['id']]})")
+        lines.append(f"「{coord_cut.cut(it['owner'], 80, 'この会話の本人の文')}」({bad[it['id']]})")
     if not lines:
         return ('本人の文を引かずに答えている: ' + ' / '.join(quote_lines) + '。引くと「窓口とのやりとり」のタブで、答えがその文の組に入る') if quote_lines else None
     return ('本人の言葉に答えないままターンを終えようとしている: ' + ' / '.join(lines + quote_lines) +

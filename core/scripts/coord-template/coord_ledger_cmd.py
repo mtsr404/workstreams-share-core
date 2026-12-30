@@ -670,7 +670,7 @@ def ledger_due(a):
     if later:
         print(f'見直しの時刻が来た「後にする」本人の決定: {len(later)} 件 ({layers.child_word()}へ作る手順を聞くか、本人に時期を聞く)')
         for r in later:
-            print(f"  [{r['child']}] {coord_decisions.row_line(r)} / 待つもの: {r['mark'].get('wait')}")
+            print(f"  [{r['child']}] {coord_decisions.row_line(r, coord_decisions.coord_how)} / 待つもの: {r['mark'].get('wait')}")
 
 
 FIX_SECTION_FALLBACK = 'unassigned'

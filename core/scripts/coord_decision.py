@@ -3,7 +3,8 @@
 
   coord-decision list [--all]                     (自分への本人の決定。既定は記録の無いものだけ)
   coord-decision find <語>... [--limit N]         (全部の担当への本人の過去の答えを語で探す。窓口に聞く前に流す。
-                                                   語を全部含む答えが無ければ、1 語ずつの件数と題を並べる。決定の番号でも引ける)
+                                                   語を全部含む答えが無ければ、1 語ずつの件数と題を並べる。
+                                                   決定の番号 (d<番号>) で引くと全文が出る。並べた長い答えは切れ、残りの字数が付く)
   coord-decision mark <id> --in <ファイル:行> --quote "<その場所にある決定の一文>" [--revisit "YYYY-MM-DD HH:MM"]
                                                   (--in は入れた場所 (ファイル:行・PR の番号) だけ。その行・--quote・commit の文に本人の言葉の原文を写さない。
                                                    根拠は決定の番号 と言い換えた要約で書く。引用があると止める)
@@ -94,6 +95,9 @@ def main(argv=None):
     if stop:
         print('記録しなかった: ' + stop, file=sys.stderr)
         return 2
+    whole = cd.text_before_mark(row, mark) if hasattr(cd, 'text_before_mark') else None  # 窓口のフォルダの版が古ければ出さない
+    if whole:
+        print(whole)
     try:
         cd.set_mark(dash, a.id, names, mark, time.strftime('%Y-%m-%d %H:%M:%S'), **({'asked': asked} if asked else {}))
     except KeyError as e:

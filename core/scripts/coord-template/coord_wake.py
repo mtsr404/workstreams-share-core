@@ -537,7 +537,7 @@ def stop_reason(state, answers, child, transcript_path, open_asks=(), final_text
     if held and all(coord_side_wait().search(str(t.get('waiting_reason') or '')) for t in held):
         return None
     if held:
-        rows = ' / '.join(f"{t.get('id')}「{str(t.get('title') or '')[:40]}」(窓口が書いた待つ理由: {str(t.get('waiting_reason') or t.get('reply') or '')[:150]})" for t in held[:3])
+        rows = ' / '.join(f"{t.get('id')}「{str(t.get('title') or '')[:40]}」(窓口が書いた待つ理由: {' '.join(str(t.get('waiting_reason') or t.get('reply') or '').split())})" for t in held[:3])
         return (f'本人の一覧から外れた待ちのチケットがある: {rows}。このチケットは本人には見えていないので、本人の答えは来ない。'
                 '待っているのは作り直し。待つ理由のとおりに作り直し、coord-checkpoint で下書きにして ' + ask_cmd() + ' で窓口へ送ってから止まる')
     if waits_on_owner(tail['text']):

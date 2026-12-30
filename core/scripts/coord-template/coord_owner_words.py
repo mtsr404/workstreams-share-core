@@ -79,6 +79,15 @@ def word_id(uuid_or_key):
     return 'w-' + hashlib.sha1(str(uuid_or_key).encode('utf-8')).hexdigest()[:10]
 
 
+WORD_MAX = 3000  # 記録に持つ発言の長さ。続きは full_text が元から引く
+
+
+def answer_text(a):
+    """ダッシュボードの答えを発言の記録に入れる形"""
+    choices = [str(c) for c in a.get('choices') or [] if str(c).strip()]
+    return f"[チケット {a.get('question_id')} への答え] 選択: {' / '.join(choices)} / " + str(a.get('note') or '').strip()
+
+
 def same_key(row):
     """同じ発言か (担当・秒までの時刻・文)"""
     return (row.get('place'), str(row.get('at') or '')[:19], hashlib.sha1(str(row.get('text') or '').encode('utf-8')).hexdigest())
@@ -140,7 +149,7 @@ def collect(config=None, roots=None, now_s=None, registry=None):
                     wid = word_id(rec['id']) if rec and rec.get('id') else None
                     if not text or not wid or wid in seen:
                         continue
-                    row = {'id': wid, 'at': _local(rec['at']), 'place': place, 'text': text[:3000], 'uuid': rec['id'], 'path': real}
+                    row = {'id': wid, 'at': _local(rec['at']), 'place': place, 'text': text[:WORD_MAX], 'uuid': rec['id'], 'path': real}
                     seen.add(wid)
                     if same_key(row) in seen_same:
                         continue
@@ -158,7 +167,7 @@ def collect(config=None, roots=None, now_s=None, registry=None):
             seen.add(wid)
             late = str(a.get('at') or '') < week_ago
             new.append({'id': wid, 'at': str(a.get('at'))[:19], 'place': 'ダッシュボード', 'item': a.get('question_id'),
-                        'text': (f"[チケット {a.get('question_id')} への答え] 選択: {' / '.join(choices)} / " + note)[:3000], **({} if note else {'choice_only': True}),
+                        'text': answer_text(a)[:WORD_MAX], **({} if note else {'choice_only': True}),
                         **({'late': True} if late else {})})
     if new:
         with open(WORDS, 'a', encoding='utf-8') as f:
@@ -180,6 +189,28 @@ def read_rows():
             return [layers.renamed_fields('owner_words', json.loads(x)) for x in f if x.strip()]
     except OSError:
         return []
+
+
+def full_text(row, answers=None):
+    """発言の全文。記録 (WORDS) は 3000 字までなので、長い物は元の答えか会話の記録から引き直す。引けなければ、切れていると分かる文を付ける"""
+    text = str(row.get('text') or '')
+    if len(text) < WORD_MAX:
+        return text
+    if row.get('item'):
+        for a in read_json(ANSWERS, []) if answers is None else answers:
+            if a.get('question_id') == row['item'] and str(a.get('at'))[:19] == row.get('at'):
+                return answer_text(a)
+    elif row.get('path'):
+        try:
+            with open(row['path'], encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    if str(row.get('uuid')) in line:
+                        rec = agent.transcript_row(line)
+                        if rec and rec.get('id') == row['uuid']:
+                            return owner_text(rec) or text
+        except OSError:
+            pass
+    return text + '\n(記録は 3000 字まで。続きは元の会話にある)'
 
 
 def open_words(rows, trace, now_s, recheck=True):
@@ -591,7 +622,7 @@ def stuck_resend_groups(trace, words_by_id, children, ledger_rows):
         if r.get('state') != 'stuck' or r.get('resent_s'):
             continue
         ref = r.get('ref') or ''
-        groups.setdefault(resend_target(ref, children, ledger_rows), []).append((wid, str(words_by_id.get(wid) or '')[:200], ref))
+        groups.setdefault(resend_target(ref, children, ledger_rows), []).append((wid, str(words_by_id.get(wid) or ''), ref))
     return groups
 
 
