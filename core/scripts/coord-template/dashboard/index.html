@@ -335,9 +335,11 @@
   @media (max-width:640px) { .cf .cf-btn { min-height:40px; } }
   /* 押した後に内容が変わって受け取られなかった答えと、まだ届いていない物 */
   #todo .refused { margin:8px 0; padding:8px 12px; border-radius:6px; background:var(--warn-weak); font-size:13px; overflow-wrap:anywhere; } #todo .refused b { color:var(--warn); }
-  #unsent { position:sticky; top:64px; z-index:20; } #unsent .out { margin:0 0 12px; padding:12px 16px; border:1px solid var(--warn); border-radius:8px; background:var(--warn-weak); font-size:13px; }
-  #unsent b { color:var(--warn); font-size:14px; } #unsent p { margin:4px 0; } #unsent ul { list-style:none; margin:0; padding:0; } #unsent li { display:flex; gap:12px; align-items:center; justify-content:space-between; }
-  #unsent span { overflow-wrap:anywhere; min-width:0; } #unsent button { flex:none; margin:4px 0; min-height:36px; font:inherit; font-size:13px; padding:4px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; }
+  /* 画面に付いてくるのは、まだ送れていない物の 1 行だけ。受け取られなかった物は一覧の上に置き、チケットに重ねない */
+  #unsent { position:sticky; top:64px; z-index:20; } #unsent .out, #refused .out { margin:0 0 12px; padding:8px 16px; border:1px solid var(--warn); border-radius:8px; background:var(--warn-weak); font-size:13px; }
+  #unsent summary { cursor:pointer; } #unsent b, #refused b { color:var(--warn); font-size:14px; } #unsent ul, #refused ul { list-style:none; margin:0; padding:0; } #unsent li, #refused li { display:flex; gap:12px; align-items:center; justify-content:space-between; }
+  #refused li { padding:8px 0; } #refused li + li { border-top:1px solid var(--line); } #refused small { display:block; color:var(--sub); font-size:12px; }
+  #unsent span, #refused span { overflow-wrap:anywhere; min-width:0; } #unsent button, #refused button { flex:none; margin:4px 0; min-height:36px; font:inherit; font-size:13px; padding:4px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; }
   /* 差し戻して一覧から下げたチケットの場所に、少しの間だけ出す細いカード */
   #todo > li.flag-down { background:var(--warn-weak); padding:12px 16px; }
   #todo > li.flag-down b { color:var(--warn); } #todo > li.flag-down p { margin:4px 0 0; font-size:13px; color:var(--sub); overflow-wrap:anywhere; }
@@ -491,6 +493,7 @@
   <section class="busy" id="busy" hidden></section>
   <div class="neglect" id="neglect" hidden></div>
   <section class="todo-panel"><h2>あなたがやること (優先度順) <span class="count" id="tcount" title="優先度を下げていないチケット"></span> <span class="count lowered-count" id="tlowcount" title="優先度を下げたチケット"></span></h2>
+    <div id="refused" role="status"></div>
     <div id="unsent" role="status"></div>
     <ol class="todo" id="todo"></ol></section>
   <section><details><summary><b>参考: 担当の worktree の状況</b></summary><div class="cards" id="children" style="margin-top:12px"></div></details></section>
@@ -1098,18 +1101,20 @@ window.addEventListener('online', () => outFlush(true));
 const REFUSED_KEY = 'coord.refused.closed';
 const readClosed = () => { try { return JSON.parse(localStorage.getItem(REFUSED_KEY) || '[]'); } catch { return []; } };
 let refusedNow = {};
-function outHtml(rows, refusedRows) {
+function outHtml(rows) {
   const late = rows.filter(e => e.tries > 0 || Date.now() > e.due + OUT_GRACE_MS + 1500);
-  const a = late.length ? `<div class="out"><b>まだ届いていない${late.every(e => e.kind === 'answer') ? '答え' : '物'}が ${late.length} 件あります</b><p>つながったら送ります。</p><ul>${late.map(e =>
-    `<li><span>${esc(e.title)}: ${esc(e.label)}</span><button type="button" data-out-cancel="${esc(e.press)}">取り消す</button></li>`).join('')}</ul></div>` : '';
-  const b = refusedRows.map(r => `<div class="out"><b>${esc(r.text)}</b><p>${esc(r.title)}${r.said ? `: ${esc(r.said)}` : ''}</p><button type="button" data-refused-close="${esc(r.press || r.at)}">閉じる</button></div>`).join('');
-  return a + b;
+  return late.length ? `<details class="out"><summary><b>まだ届いていない${late.every(e => e.kind === 'answer') ? '答え' : '物'}が ${late.length} 件あります</b> つながったら送ります</summary><ul>${late.map(e =>
+    `<li><span>${esc(e.title)}: ${esc(e.label)}</span><button type="button" data-out-cancel="${esc(e.press)}">取り消す</button></li>`).join('')}</ul></details>` : '';
+}
+function refusedHtml(rows) {
+  return rows.length ? `<div class="out"><b>受け取れなかった答えが ${rows.length} 件あります</b><ul>${rows.map(r =>
+    `<li><span>${esc(r.title)}${r.said ? `: 「${esc(r.said)}」` : ''}<small>${esc(mdhm(r.at))} ${esc(r.text)}</small></span><button type="button" data-refused-close="${esc(r.press || r.at)}">閉じる</button></li>`).join('')}</ul></div>` : '';
 }
 function drawOut() {
-  const box = document.getElementById('unsent'); if (!box) return;
+  const put = (id, html) => { const box = document.getElementById(id); if (box && box.__html !== html) { box.innerHTML = html; box.__html = html; } };
   const closed = readClosed();
-  const html = outHtml(readOut(), Object.values(refusedNow).filter(r => (r.why !== 'changed' || !todoIds.has(r.item)) && !closed.includes(r.press || r.at)));
-  if (box.__html !== html) { box.innerHTML = html; box.__html = html; }
+  put('unsent', outHtml(readOut()));
+  put('refused', refusedHtml(Object.values(refusedNow).filter(r => (r.why !== 'changed' || !todoIds.has(r.item)) && !closed.includes(r.press || r.at))));
 }
 document.addEventListener('click', e => {
   const c = e.target.closest('[data-out-cancel]'), x = e.target.closest('[data-refused-close]');

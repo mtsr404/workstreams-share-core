@@ -17,7 +17,8 @@
   coord-report check-pr --title "<題>" [--reason "<別の PR にする理由>"] <本文のファイル>   (PR を作らずに見るだけ。
                                     作る時に 1 つずつ止まるチェックを、今の worktree で全部流し、直すことを一度に出す)
   coord-report to <担当の名前> "<伝えること>"   (ほかの担当へ直接送る。窓口の受信箱には入らない。相手の宛先が見えない別の機械の担当も同じに使う。
-                                    結果の受け渡し・確認・同じ作業の調整に使い、仕事を増やす・持ち主を変える依頼は窓口に送る)
+                                    結果の受け渡し・確認・同じ作業の調整に使い、仕事を増やす・持ち主を変える依頼は窓口に送る。
+                                    相手がすることも返すことも無い連絡は --later を付ける。相手を起こさず、次に届く連絡の先頭に添える)
 
 窓口に頼むことが要らない連絡 (実装の一区切り・手を入れた後・調査して分かったこと) に使う。窓口は coord.py reports で
 まとめて読み、ダッシュボードの担当のカードにも最後の 1 件が出る。窓口か本人の手が要る連絡は実行環境の送るコマンド (runtime.cmd('send')) で送る。
@@ -37,6 +38,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'coo
 import agent  # noqa: E402
 import coord_closed  # noqa: E402
 import codehost  # noqa: E402
+import coord_lang  # noqa: E402
 import layers  # noqa: E402
 import runtime  # noqa: E402
 
@@ -70,6 +72,13 @@ def parse_options(argv, flags=(), values=()):
     return {**out, 'file': files[0]} if len(files) == 1 else None
 
 
+def unreadable(path):
+    """見る文のファイルを読めないときの文。直し方まで書く"""
+    why = 'ファイルが無い' if not os.path.exists(os.path.expanduser(path)) else '文字コードが UTF-8 でないか、読む権限が無い'
+    return (f'{path} を読めない ({why})。文は作業している worktree の中 (.scratch/ など) に書き、その絶対パスで流し直す '
+            '(別の機械の担当が /tmp など worktree の外に置いたファイルは、チェックする機械に届かない)')
+
+
 def check_pr(argv):
     """(終わりの値, 出す文)。何を見るかはレイヤーの PR_CREATE_ERRORS が決める (コアは PR の決まりを持たない)"""
     args = parse_options(argv, values=('--title', '--reason'))
@@ -77,7 +86,7 @@ def check_pr(argv):
         return 2, CHECK_PR_USAGE
     path = os.path.abspath(args['file'])
     if not os.path.isfile(path):
-        return 2, f'{path} を読めない'
+        return 2, unreadable(path)
     fn = layers.impl_value('PR_CREATE_ERRORS')
     if fn is None:
         return 2, 'PR を作る前のチェックが、どのレイヤーにも無い (PR_CREATE_ERRORS)'
@@ -273,10 +282,10 @@ def card_text(coord_dir, child):
     return '\n'.join(f"{f}: {str(card.get(f.replace('-', '_')) or '').strip() or '(空)'}" for f in CARD_FIELDS)
 
 
-TO_USAGE = '使い方: coord-report to <担当の名前> "<伝えること>"'
+TO_USAGE = '使い方: coord-report to <担当の名前> [--later] "<伝えること>" (--later は返事も作業も要らない連絡。相手を起こさず、次の連絡に添える)'
 
 
-def send_to_other(coord_dir, config, child, to, text, run=subprocess.run):
+def send_to_other(coord_dir, config, child, to, text, run=subprocess.run, *, later=False):
     """ほかの担当へ送る。窓口の coord.py send を通すので、作業中の担当への送信キュー・別の機械の担当への送り方・記録は窓口の送りと同じ。
     返す: (終わりの値, 出力)"""
     children = config.get('children') or {}
@@ -287,11 +296,14 @@ def send_to_other(coord_dir, config, child, to, text, run=subprocess.run):
     errors = written_text_errors(coord_dir, text)
     if errors:
         return 2, errors[0] + '。書き直して送り直す'
-    body = (f'窓口の担当 {child} からです (窓口や本人の指示ではなく、承認の代わりにもなりません)。\n{text}\n\n'
-            f'返すとき: coord-report to {child} "<伝えること>"')
-    r = run([sys.executable, os.path.join(coord_dir, 'coord.py'), 'send', to, '--text', body], capture_output=True, text=True, timeout=150,
+    head = f'窓口の担当 {child} からです (窓口や本人の指示ではなく、承認の代わりにもなりません)。\n{text}'
+    body = head if later else f'{head}\n\n返すとき: coord-report to {child} "<伝えること>"'
+    r = run([sys.executable, os.path.join(coord_dir, 'coord.py'), 'send', to, '--text', body] + (['--later'] if later else []), capture_output=True, text=True, timeout=150,
             env={**os.environ, 'COORD_AUTO_SEND': '1', 'COORD_FROM_CHILD': child})
-    return r.returncode, ((r.stdout or '') + (r.stderr or '')).strip()
+    out = ((r.stdout or '') + (r.stderr or '')).strip()
+    if r.returncode == 0 and not later and coord_lang.pattern('no_reply_needed').search(text):
+        out += f'\n次から: 相手がすることも無い連絡は、coord-report to {to} --later "<伝えること>" で送る (相手を起こさず、次の連絡に添える)'
+    return r.returncode, out
 
 
 CARD_USAGE = '使い方: coord-report card stage|now|next|wait-until "<値>" [欄 "<値>" ...] (wait-until の値は "<YYYY-MM-DD HH:MM> <何を待つか>"。"" で消す。引数なしなら今の値を出す)'
@@ -422,14 +434,15 @@ def main():
         print(out, file=sys.stdout if code == 0 else sys.stderr)
         return 0 if code == 0 else 2
     if len(sys.argv) >= 2 and sys.argv[1] == 'to':
-        if len(sys.argv) != 4 or not sys.argv[3].strip():
+        later, args = '--later' in sys.argv[2:], [a for a in sys.argv[2:] if a != '--later']
+        if len(args) != 2 or not args[1].strip():
             print(TO_USAGE, file=sys.stderr)
             return 2
         found = find_child(runtime.session_id(), layers.registry_files())
         if not found:
             print(f'このセッションは窓口の{layers.child_word()}として登録されていない', file=sys.stderr)
             return 1
-        code, out = send_to_other(*found, sys.argv[2], reworded(sys.argv[3].strip()))
+        code, out = send_to_other(*found, args[0], reworded(args[1].strip()), later=later)
         print(out, file=sys.stdout if code == 0 else sys.stderr)
         return code
     if len(sys.argv) >= 2 and sys.argv[1] == 'check':
@@ -445,7 +458,7 @@ def main():
             return 1
         import coord_send_guard
         if coord_send_guard.read_text_file(files[0]) is None:
-            print(f'{files[0]} を読めない', file=sys.stderr)
+            print(unreadable(files[0]), file=sys.stderr)
             return 2
         if fix:
             fix_file(files[0])

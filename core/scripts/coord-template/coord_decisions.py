@@ -1,5 +1,6 @@
 # 担当ごとの本人の決定の記録。窓口が relay で担当へ渡した本人の答えを積み、担当は 1 件ずつ、成果物のどこに入れたかを記録する。
 # coord.py (窓口) と coord-decision (担当) と sync_live.py が使う。書き込みは file_lock で重ならないようにする
+import difflib
 import contextlib, fcntl, json, os, re, subprocess, time
 import codehost
 import coord_closed
@@ -500,16 +501,25 @@ def list_lines(rows, names, show_all, reports=None, items=None, how=child_how):
     return out
 
 
+def near_ids(rows, rid, mine, asked=()):
+    """決定の記録に無い id (番号だけ・担当の名前の違い) に近い、担当 mine の決定と、その担当が質問を送った決定 asked の id"""
+    number = re.match(r'd\d+(?!\d)', str(rid).strip())
+    ids = [r['id'] for r in rows if r.get('child') in mine or r['id'] in asked]
+    return ([i for i in ids if re.match(re.escape(number.group(0)) + r'(?!\d)', i)] if number
+            else difflib.get_close_matches(str(rid), ids, n=CANDIDATES, cutoff=0.8))[:CANDIDATES]
+
+
 def set_mark(dash, rid, child, mark, now, asked=()):
     """決定に記録を付ける。付けられるのは担当 child の名前で記録された物と、その担当が質問を送った物 (asked = asked_ids の id)"""
     with editing(dash) as rows:
         row = next((r for r in rows if r['id'] == rid), None)
-        if row is None:
-            raise KeyError(f'{rid} が作業の記録に無い')
         # 同じセッションを 2 つの担当の名前で持つことがある。その担当の名前ならどれでもよい
         mine = {child} if isinstance(child, str) else set(child or ())
-        if mine and row['child'] not in mine and rid not in asked:
-            raise KeyError(f'{rid} は {row["child"]} の決定 (記録できるのは自分の決定だけ)')
+        other = row is not None and mine and row['child'] not in mine and rid not in asked
+        if row is None or other:
+            near = near_ids(rows, rid, mine or {r['child'] for r in rows}, asked)
+            raise KeyError((f'{rid} は {row["child"]} の決定 (記録できるのは自分の決定だけ)' if other else f'{rid} は決定の記録に無い')
+                           + (f'。近い id: {"・".join(near)}。この id で流し直す' if near else '。自分の決定の id は coord-decision list --all で見る'))
         row['mark'] = dict(mark, at=now)
     return row
 

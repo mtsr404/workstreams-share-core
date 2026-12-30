@@ -77,6 +77,7 @@ def reply_line(how):
     """担当への連絡の頭書きの次に足す 1 行。送り方の意味は取り決めの 2 だけに書き、ここはそれと同じことを短く言う"""
     report = layers.skill_path('scripts', 'coord-report')
     return (f'返事の送り方 (取り決めの 2): 窓口に頼むことがあるときだけ {how} で送り、本文に「窓口に頼むこと: <窓口にしてほしいこと>」の 1 行を書く。'
+            f"{runtime.word('status_kind')} でも窓口は読む。答えが要るときは {runtime.word('ask_kind')}。"
             f'済み・進捗だけなら送らず {report} "<何をした・次に何をする>" で残す')
 
 
@@ -182,6 +183,17 @@ def deliver(child, file, text, interrupt=False, owner_answer=False, soon=False):
         if rules:
             mark_rules_delivered(child, rules)
     return code
+
+
+def leave_note(child, text):
+    """返事も作業も要らない連絡を、担当 child への次の連絡に添える (担当を起こさない。coord_common.set_note)"""
+    if child not in ((_coord.load_config() or {}).get('children') or {}):
+        _coord.die(f'{layers.child_word()} {child} が config.json にない')
+    sender, now = os.environ.get(FROM_CHILD) or '窓口', _coord.NOW()
+    with _coord.StateEdit() as s:
+        coord_common.set_note(s, child, f'later:{sender}:{time.time_ns()}', text.strip(), now)
+    coord_events.add('coord_send', child=child, body=text[:500], later=True, **{'auto': True, **from_child()})
+    print(f'{child} への次の連絡に添える。今は起こさない (手が空いたままなら、次の連絡があるまで読まれない)')
 
 
 ASKER_GONE = 5  # reply_to_child の、質問を送ったセッションが終わっていて返事の宛先が無いときの値
@@ -328,6 +340,11 @@ def send(a):
         if early:
             _coord.die('送らなかった: ' + early)
     interrupt = (getattr(a, 'interrupt', None) or '').strip()
+    if getattr(a, 'later', False):
+        if interrupt or indexes or a.owner_words or re_ids or getattr(a, 'now', False):
+            _coord.die('--later は、相手に返事も作業も求めない連絡だけに使う。本人の言葉・答え・質問への返事・急ぐ連絡は、付けずに送る')
+        leave_note(a.child, coord_note)
+        sys.exit(0)
     if interrupt:
         coord_events.add('coord_interrupt', child=a.child, reason=interrupt[:200])
     # 送り先の決まり: 新しい依頼 (本人の答えの受け渡しと監視の自動の送りを除く) を作業中の担当に積むときに注意する。止めない

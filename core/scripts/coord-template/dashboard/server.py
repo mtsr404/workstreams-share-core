@@ -481,7 +481,7 @@ class Handler(SimpleHTTPRequestHandler):
                 shown['state']['todo'] = sorted(shown['state']['todo'], key=lambda t: 0 if pinned(t, checks) else 1)
             cfg = load_config()
             shown['busy'] = coord_busy.read()
-            shown['refused'] = replace_owner_names(coord_press.refused(shown_answers))  # 押した後に内容が変わったなどで受け取らなかった物 (チケットの id → 理由)
+            shown['refused'] = replace_owner_names(coord_press.refused(answers, state))  # 押した後に内容が変わったなどで受け取らなかった物 (チケットの id → 理由)
             shown['item_flags'] = coord_chat_flags.view()['item']  # チケットの返事の欄の差し戻しのラベル (チケットの id → 札)
             # 答え直しを求めた文の前の、まだ答えていない元のコメント (チケットの id → 古い順の並び)
             shown['owed'] = replace_owner_names(coord_chat_flags.owed_by_item(state.get('todo'), answers))
@@ -1029,7 +1029,11 @@ class Handler(SimpleHTTPRequestHandler):
             if why:
                 said = ' / '.join([*map(str, entry['choices']), entry['note'].strip()]).strip(' /')
                 log_line(f"答えを受け取らなかった ({why}): {entry['question_id']}")
-                return self._json(409, {'why': why, 'error': coord_press.refuse(why, entry['question_id'], entry.get('press'), said, st, then=data.get('press_seen'))})
+                again = coord_press.taken(coord_common.read_jsonl(coord_press.REFUSED), entry.get('press'))
+                text = coord_press.refuse(why, entry['question_id'], entry.get('press'), said, st, then=data.get('press_seen'))
+                if not again and self.headers.get('X-Coord-From') != 'phone':
+                    threading.Thread(target=coord_press.tell, daemon=True, args=(entry['question_id'], said, why, entry.get('press'), notify_coordinator)).start()
+                return self._json(409, {'why': why, 'error': text})
             entry.update(coord_press.no_commit(data, st))
             answers.append(entry)
             write_json_atomic(ANSWERS, answers)

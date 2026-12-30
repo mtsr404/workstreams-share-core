@@ -32,7 +32,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.setUp0()
         self.refused = os.path.join(os.path.dirname(self.state), 'refused.jsonl')
-        for target, name, value in ((P, 'REFUSED', self.refused), (self.server, 'notify_answer', lambda *a, **k: None), (self.server, 'LOWERED', self.state + '.lowered'),
+        for target, name, value in ((P, 'REFUSED', self.refused), (self.server, 'notify_answer', lambda *a, **k: None), (self.server, 'notify_coordinator', lambda *a, **k: False), (self.server, 'LOWERED', self.state + '.lowered'),
                                     (coord_common, 'PRIORITY', self.state + '.priority')):
             p = mock.patch.object(target, name, value)
             p.start()
@@ -107,6 +107,53 @@ class Answer(Base):
         with mock.patch.object(self.server.time, 'strftime', return_value='2031-08-19 10:00:00'):
             self.assertEqual(self.send('/api/answer', self.body('p-new'))[0], 200)
         self.assertEqual(self.shown()['refused'], {})
+
+    def test_a_told_refusal_leaves_when_the_item_is_closed_or_replied(self):
+        """済んだチケットの通知が一覧の上に重なり続けないように。窓口へ渡した記録の無い物は、本人の言葉が消えないように残す"""
+        at = '2031-08-19 10:00:00'
+        s = time.mktime(time.strptime(at, '%Y-%m-%d %H:%M:%S')) + 60
+
+        def left(told=False, answers=(), todo=(), why='changed'):
+            if os.path.exists(self.refused):
+                os.remove(self.refused)
+            P.refuse(why, 'item-a', 'p-1', '青が見づらい', {}, now=at)
+            if told:
+                P.mark_told('p-1')
+            return {k: r['text'] for k, r in P.refused(list(answers), {'todo': list(todo)}, now_s=s).items()}
+        self.assertEqual(left(told=True), {})
+        self.assertEqual(left(), {'item-a': P.LOST})
+        self.assertEqual(left(why='closed'), {'item-a': P.WHY['closed']})
+        self.assertEqual(left(told=True, todo=[item()]), {'item-a': P.WHY['changed']})
+        self.assertEqual(left(told=True, todo=[item(reply_at='2031-08-19 09:59:59')]), {'item-a': P.WHY['changed']})
+        self.assertEqual(left(told=True, todo=[item(reply_at='2031-08-19 10:00:30')]), {})
+        for why in P.WHY:  # 後から本人が答えた物は、渡した記録が無くても消える
+            self.assertEqual(left(answers=[{'question_id': 'item-a', 'at': '2031-08-19 10:00:30'}], why=why), {})
+            self.assertEqual(len(left(answers=[{'question_id': 'item-a', 'at': '2031-08-19 09:00:00'}], why=why)), 1)
+
+    def test_a_refused_answer_is_told_to_the_coordinator_once(self):
+        """パソコンの画面で押した分。スマホの分は中継が渡すので、ここでは渡さない。渡せなければ記録を付けない"""
+        got, ok = [], [True]
+        seen = self.shown()['state']['todo'][0]['press_seen']
+        self.put(item(why='3 色に変えた'))
+
+        def press(name, **headers):
+            body = json.dumps(self.body(name, seen=seen, note='青が見づらい')).encode()
+            req = urllib.request.Request(self.base + '/api/answer', data=body, method='POST', headers={'Content-Type': 'application/json', **headers})
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req, timeout=30)
+            e.exception.close()
+            self.assertEqual(e.exception.code, 409)
+            time.sleep(0.2)
+            return [r['told'] for r in coord_common.read_jsonl(self.refused) if r.get('told')]
+        with mock.patch.object(self.server, 'notify_coordinator', lambda s, b: got.append((s, b)) or ok[0]):
+            self.assertEqual((press('p-1'), press('p-1')), (['p-1'], ['p-1']))
+            self.assertEqual(len(got), 1)
+            for text in ('item-a', '承認とみなさない', '足す / 青が見づらい'):
+                self.assertIn(text, got[0][1])
+            self.assertEqual((press('p-2', **{'X-Coord-From': 'phone'}), len(got)), (['p-1'], 1))
+            ok[0] = False
+            self.assertEqual((press('p-3'), len(got)), (['p-1'], 2))
+        self.assertNotIn('一覧に残っている', P.tell_text('スマホ', 'item-a', '足す', 'closed'))
 
     def test_the_refusal_says_which_fields_changed(self):
         """断った理由を後から 1 つに絞れるように、違った欄を残す。図は、内容の並びが同じでファイルの時刻だけが動いたことが分かる"""

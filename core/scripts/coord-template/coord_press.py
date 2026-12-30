@@ -19,6 +19,7 @@ REFUSED_SHOW_S = 24 * 3600
 WHY = {'changed': '押した後に内容が変わりました。見直してください',
        'answered': '別の答えがもう届いているので、この答えは受け取っていません',
        'closed': 'このチケットは一覧から外れているため、受け取っていません'}
+LOST = '答えを受け取らないまま、チケットが閉じました'
 SEEN_FIELDS = ('how', 'steps', 'pr', 'approval', 'reply', 'acts')  # 本文の指紋 (coord_item_checks.BODY_FIELDS) に入らない、答えの意味を変える欄
 
 
@@ -127,13 +128,46 @@ def refuse(why, item_id, press, said, state, path=None, now=None, then=None):
     return WHY[why]
 
 
-def refused(answers, now_s=None, path=None):
-    """画面に出す、受け取らなかった物 {チケットの id: 行}。後から答えが届いたチケットの分は出さない"""
+TELL_WHY = {'answered': '別の答えがもう届いていたので', 'closed': 'チケットが一覧から外れていたので'}
+
+
+def tell_text(place, item_id, said, why=''):
+    """受け取らなかった答えを窓口へ渡す文。place は押した所 (画面・スマホ)、why は WHY のキー"""
+    return (f"本人が{place}でチケット {item_id} に答えたが、{TELL_WHY.get(why, '見ていた間に担当が内容を差し替えたので')}、答えとして受け取っていない。"
+            f"承認とみなさない。{'' if why == 'closed' else 'チケットは一覧に残っている。'}コメントがあれば答える:\n「{said}」")
+
+
+def tell(item_id, said, why, press, notify):
+    """パソコンの画面で押して受け取らなかった答えを窓口へ渡し、渡せたら残す。渡せなければ画面の通知が残る。スマホの分は中継が渡す"""
+    if notify('OWNER-PC 受け取らなかった答え', tell_text('パソコンの画面', item_id, said, why)):
+        mark_told(press)
+
+
+def mark_told(press, path=None):
+    """受け取らなかった物 (番号 press) を、窓口へ渡せたと残す。渡した所が呼ぶ"""
+    path = path or REFUSED
+    if press:
+        with coord_common.file_lock(path), open(path, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'told': press, 'at': time.strftime('%Y-%m-%d %H:%M:%S')}, ensure_ascii=False) + '\n')
+
+
+def refused(answers, state=None, now_s=None, path=None):
+    """画面に出す、受け取らなかった物 {チケットの id: 行}。次は出さない:
+    - 断った後に、そのチケットへ本人の答えが届いた
+    - 窓口へ渡した記録 (mark_told) があり、チケットが閉じたか、断った後に返事が付いた。記録の無い物は、本人の言葉が消えないように残す"""
     since = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime((now_s or time.time()) - REFUSED_SHOW_S))
-    out = {r['item']: {**r, 'text': WHY.get(r.get('why'), '')} for r in coord_common.read_jsonl(path or REFUSED, tail_bytes=200_000)
+    rows = coord_common.read_jsonl(path or REFUSED, tail_bytes=200_000)
+    told = {r['told'] for r in rows if r.get('told')}
+    out = {r['item']: {**r, 'text': WHY.get(r.get('why'), '')} for r in rows
            if r.get('item') and str(r.get('at') or '') >= since}
     for a in answers if out else ():
         r = out.get(a.get('question_id'))
-        if r and r['why'] == 'changed' and str(a.get('at') or '') > r['at']:
+        if r and str(a.get('at') or '') > r['at']:
             del out[a['question_id']]
+    for i, r in list(out.items()) if state is not None else ():
+        item = item_of(state, i, ('todo', TODO_WAITING))
+        if r.get('press') in told and (not item or str(item.get('reply_at') or '') > r['at']):
+            del out[i]
+        elif not item and r['why'] != 'closed':
+            r['text'] = LOST
     return out

@@ -13,6 +13,7 @@
 inbox の形 (コアの一般の形。このインターフェースが決める):
 - 送り手は `session:<セッションの id>` (session_handle)、窓口の inbox の宛先は `run:<窓口の run id>` (run_handle)
 - 1 通は dict で、欄は id・type・subject・body・from_handle (送り手)・to_handle (宛先)・thread_id (返事なら元の id)・created_at
+- answered は、質問に返事が届いたと実行環境が記録したとき真 (無い実行環境もある)。答えではない保留の文でも真になるので、質問を片付いたと数えるのには使わない
 - type は送った種類: 答えを待つ質問は 'question'、通知は 'status'。担当に見せる文での呼び名は word('ask_kind')・word('status_kind')
 実行環境のアダプターは、自分の inbox の書き方 (送り手・宛先の名前、欄の名前、種類の名前) を normalize_message でこの形に読み替え、
 宛先・送り手の名前が違うなら session_handle・run_handle も替える。コアはこの形だけを読む
@@ -583,7 +584,7 @@ def delivered_message(text):
 def normalize_message(message):
     """inbox のメッセージ message (dict) を一般の形にそろえた dict を返す。キー: id・type (送った種類。'question' は答えを待つ質問、'status' は通知)・
     subject・body・from_handle (送り手。session_handle の形)・to_handle (宛先。窓口なら run_handle の形)・thread_id (返事なら元のメッセージの id)・
-    created_at (送った時刻。UTC の 'YYYY-MM-DDTHH:MM:SS…')。この形がコアの一般の inbox の形 (このファイルの docstring)。
+    created_at (送った時刻。UTC の 'YYYY-MM-DDTHH:MM:SS…')・answered (返事が届いた質問だけ真)。この形がコアの一般の inbox の形 (このファイルの docstring)。
     アダプターは自分の inbox の書き方をここで読み替える。アダプターが無ければ message のまま (すでに一般の形とみなす)"""
     fn = _fn('normalize_message')
     return fn(message) if fn else message

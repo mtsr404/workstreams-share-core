@@ -48,6 +48,7 @@ PHRASES = {
     'asked_again': r'(?i)\bwhat happened (?:to|with)\b|\bany (?:news|update) on\b',
     'operation_choice': r'(?i)^\s*(?:go ahead|start|merged|deleted|shipped|done)\s*(?:\(recommended\))?\s*$',
     'question_end': r'\?$',
+    'no_reply_needed': r'(?i)no (?:reply|response) (?:is )?(?:needed|required)',
     'no_build': r"(?i)\b(?:don't|do not|won't) (?:build|add)\b|\bdrop\b|\bstop\b",
     'bundle_option': r'(?i)^both\b|\bboth of\b',
     'bundle_title': r'(?i)\b(?:two|three|2|3) (?:things|features|requests)\b',

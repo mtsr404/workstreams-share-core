@@ -796,11 +796,14 @@ def intake_inbox(seen, inbox=None, now_s=None):
     config = _sync_live.load_config() or {}
     if config.get('route', 'shadow') == 'off' or not config.get('run_id'):
         return 0
-    messages, reason = (inbox or inbox_messages)(config, INBOX_INTAKE_LIMIT, None, 20)
+
+    def read():
+        return (inbox or inbox_messages)(config, INBOX_INTAKE_LIMIT, None, 20)
+    messages, reason = read()
     if reason or not messages:
         return 0
     try:
-        coord_common.hold_asks(messages, config, now_s or time.time(), own=coord_flow.coordinator_handle(config['run_id']))
+        coord_common.hold_asks(messages, config, now_s or time.time(), read=read, own=coord_flow.coordinator_handle(config['run_id']))
     except Exception as e:  # noqa: BLE001  保留の文を返せなくても、質問の記録と振り分けは続ける
         print('ask hold error', e, flush=True)
     to = runtime.run_handle(config['run_id'])

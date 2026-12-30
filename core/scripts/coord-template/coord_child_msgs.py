@@ -79,6 +79,7 @@ ASK_HOLD_TEXT = (ASK_HOLD_HEAD + '答えが届くまで、この件は進めな�
 ASK_HOLDS_FILE = 'child-ask-holds.json'  # 保留の文を返した記録 {質問の id: {at, tries, ok}}
 ASK_HOLD_WINDOW_S = 600  # これより前に届いた質問には返さない (監視を起動し直したとき、古い質問へまとめて返さない)
 ASK_HOLD_TRIES = 3
+COORDINATOR_SETTLED = ('done', 'send', 'relay')  # 片付けた記録のうち窓口が答えた物。スクリプトの送り (route) と案の取り替え (superseded) は答えではない
 
 
 def not_an_answer(m):
@@ -91,8 +92,9 @@ def wants_hold(m):
     return bool(ASK_HOLD_WORDS.search(text)) or any(re.search(w, text) for w in layers.value_lists('ask_hold_words'))
 
 
-def asks_to_hold(messages, run_id, holds, now_s, skip=(), config=None):
+def asks_to_hold(messages, run_id, holds, now_s, skip=(), config=None, done=None):
     """保留の文を返す質問。窓口宛てで届いたばかり・語がある・まだ返していない・窓口の答えも無い物。skip は送り手 (窓口自身・監査役)。
+    答えがあるかは 3 つで見る: 同じ thread の返事・質問の行の answered (別の機械の担当への返事は inbox に載らない)・片付けた記録 done (read_child_asks) の窓口の分。
     実行環境が自動の文を出さない担当 (runtime.auto_answers が偽) には返さない"""
     out = []
     for m in map(runtime.normalize_message, messages or []):
@@ -106,22 +108,33 @@ def asks_to_hold(messages, run_id, holds, now_s, skip=(), config=None):
                 continue
         except (ValueError, TypeError):
             continue
-        answered = any(x.get('thread_id') == m['id'] and x.get('id') != m['id'] and x.get('from_handle') != m.get('from_handle') for x in messages)
+        settled = ((done or {}).get(m['id']) or {}).get('via') in COORDINATOR_SETTLED
+        answered = m.get('answered') or settled or any(
+            x.get('thread_id') == m['id'] and x.get('id') != m['id'] and x.get('from_handle') != m.get('from_handle') for x in messages)
         if not answered and wants_hold(m) and runtime.auto_answers(config, m):
             out.append(m)
     return out
 
 
-def hold_asks(messages, config, now_s, own=None, send=None, dash=None):
+def hold_asks(messages, config, now_s, read, own=None, send=None, dash=None):
     """答えが要る質問が届いたら、窓口のスクリプトが「まだ答えではない」とすぐ 1 通返す。返した件数。
     窓口が答えずに応答を終えると、実行環境が窓口の名前で「自分で決めてよい」と送ることがあり、担当がそれを答えと読むのを防ぐ。
     窓口の応答が先に終わると自動の文も出るので、返す文に、その文は答えではないと書いてある。
+    messages を読んだ後に窓口が答えることがあるので、1 通送るたびに直前に read() -> (messages, 読めない理由) で読み直し、答えがあれば送らない
+    (答えの後にこの文が届くと、担当は答えを取り消されたと読む)。読み直せなければ、この回は送らずに次の回に回す。
     質問は片付いた扱いにしない (窓口の答えていない質問に残る)。返せなければ次の回にもう 1 度送る (ASK_HOLD_TRIES 回まで)"""
     path = os.path.join(dash or _coord_common.DASH, ASK_HOLDS_FILE)
     auditor = ((config or {}).get('children') or {}).get((config or {}).get('auditor'))
     skip = {h for h in (own, runtime.session_handle(auditor) if auditor else None) if h}
     n = 0
-    for m in asks_to_hold(messages, config['run_id'], _coord_common.read_json(path, {}), now_s, skip, config):
+
+    def due(rows):
+        return asks_to_hold(rows, config['run_id'], _coord_common.read_json(path, {}), now_s, skip, config, read_child_asks(dash))
+    for first in due(messages):
+        latest, _ = read()
+        m = next((x for x in due(latest) if x['id'] == first['id']), None)
+        if not m:
+            continue
         ok, why = (send or runtime.hold_question)(config, m, ASK_HOLD_TEXT, sender=own)
         with _coord_common.file_lock(path):
             holds = {k: v for k, v in _coord_common.read_json(path, {}).items() if now_s - v.get('at', 0) < CHILD_ASK_WINDOW_S}

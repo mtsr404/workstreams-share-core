@@ -2253,6 +2253,7 @@ def main():
     x.add_argument('--off-area', help=f'新しい件が{layers.child_word()}の担当の範囲の外のとき: 理由 (手が空いている以外)。off-area.jsonl に残る')
     x.add_argument('--note-checked', help='補足の確認の指摘が当たらないときの理由 (note-checks.jsonl に残る)')
     x.add_argument('--now', action='store_true', help=f'前の指示を変える連絡など、待たせると手戻りになるとき: 作業中の{layers.child_word()}にも、今の操作が終わった所で読ませる (今の作業は止めない)。送信キューに残る連絡も同じ 1 通で届く')
+    x.add_argument('--later', action='store_true', help=f'返事も作業も要らない連絡: {layers.child_word()}を起こさず、次の連絡の先頭に添える')
     ignored(x, '--about', '--direction-ok', '--design-approved', '--point', '--not-merge', '--points-of'); x.set_defaults(fn=send)
     x = sub.add_parser('threads', help='スレッドの一覧・内容・付け替え (migrate は今の保存先から振り分ける)')
     x.add_argument('sub', nargs='?', choices=['list', 'show', 'migrate', 'move', 'merge', 'title', 'important', 'due', 'close', 'reopen'], default='list')

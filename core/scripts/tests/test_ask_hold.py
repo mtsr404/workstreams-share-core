@@ -48,11 +48,17 @@ class Hold(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def hold(self, messages, now=NOW):
+    def hold(self, messages, now=NOW, read=None, on_send=None):
+        """read は送る直前の読み直し (無ければ messages のまま)"""
         def send(cfg, m, body, sender=None):
             self.sent.append((m['id'], body, sender))
+            if on_send:
+                on_send(m)
             return self.ok, '断られた'
-        return cm.hold_asks(messages, CONFIG, now, own='sess:coord', send=send, dash=self.dash)
+        return cm.hold_asks(messages, CONFIG, now, own='sess:coord', send=send, dash=self.dash, read=read or (lambda: (messages, None)))
+
+    def holds(self):
+        return coord_common.read_json(os.path.join(self.dash, cm.ASK_HOLDS_FILE), {})
 
     def test_one_hold_per_question_in_the_coordinators_name(self):
         self.assertEqual(self.hold([ask()]), 1)
@@ -89,6 +95,48 @@ class Hold(unittest.TestCase):
 
     def test_a_real_answer_already_given_is_not_followed_by_a_hold(self):
         self.assertEqual(self.hold([ask(), back('公開してよい')]), 0)
+
+    def test_an_answer_that_lands_after_the_first_read_stops_the_hold(self):
+        for name, latest in (('返事が一覧に載る', [ask(), back('公開してよい')]), ('質問の行だけが答え済みになる (別の機械の担当)', [ask(answered=True)])):
+            with self.subTest(name):
+                self.assertEqual(self.hold([ask()], read=lambda: (latest, None)), 0)  # noqa: B023
+        self.assertEqual((self.sent, self.holds()), ([], {}))
+
+    def test_a_question_marked_done_after_the_first_read_stops_the_hold(self):
+        def read():
+            cm.mark_child_asks(['q-1'], 'done', note='始めてよいと返した', dash=self.dash)
+            return [ask()], None
+        self.assertEqual(self.hold([ask()], read=read), 0)
+        self.assertEqual((self.sent, self.holds()), ([], {}))
+
+    def test_records_that_are_not_the_coordinators_answer_do_not_stop_the_hold(self):
+        for i, via in enumerate(('route', 'superseded')):
+            cm.mark_child_asks([f'q-{i}'], via, dash=self.dash)
+            self.assertEqual(self.hold([ask(f'q-{i}')]), 1, via)
+
+    def test_an_answer_that_lands_while_another_question_is_held(self):
+        two = [ask(), ask('q-2')]
+        self.assertEqual(self.hold(two, on_send=lambda m: cm.mark_child_asks(['q-2'], 'send', dash=self.dash)), 1)
+        self.assertEqual([i for i, *_ in self.sent], ['q-1'])
+
+    def test_an_answer_after_the_hold_comes_second(self):
+        self.assertEqual(self.hold([ask()], on_send=lambda m: cm.mark_child_asks(['q-1'], 'done', dash=self.dash)), 1)
+        self.assertEqual(self.hold([ask(answered=True)], NOW + 20), 0)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_failed_second_read_waits_for_the_next_round(self):
+        for latest in ((None, 'TimeoutExpired'), ([], None)):
+            self.assertEqual(self.hold([ask()], read=lambda: latest), 0)  # noqa: B023
+        self.assertEqual((self.sent, self.holds()), ([], {}))
+        self.assertEqual(self.hold([ask()], NOW + 20), 1)
+
+    def test_the_second_read_happens_only_when_a_hold_is_due(self):
+        reads = []
+        self.hold([ask(body='凡例の元の表はどこにあるか')], read=lambda: reads.append(1) or ([], None))
+        self.assertEqual(reads, [])
+
+    def test_answered_question_is_not_closed_by_the_flag_alone(self):
+        self.assertEqual([r['id'] for r in coord_common.open_child_asks([ask(answered=True)], 'r1', {}, {}, NOW, due_s=0)], ['q-1'])
 
     def test_a_failed_hold_is_tried_again_up_to_the_limit(self):
         self.ok = False
@@ -137,6 +185,13 @@ class Intake(unittest.TestCase):
         with mock.patch.object(cm, 'hold_asks', lambda ms, *a, **k: self.order.append('hold')):
             sync_live.intake_inbox(set(), lambda *a: ([ask()], None), NOW)
         self.assertEqual(self.order, ['hold', 'record', 'route'])
+
+    def test_the_second_read_uses_the_same_inbox(self):
+        reads, got = [], []
+        with mock.patch.object(cm, 'hold_asks', lambda ms, *a, read=None, **k: got.append(read())):
+            sync_live.intake_inbox(set(), lambda *a: reads.append(a) or ([ask()], None), NOW)
+        self.assertEqual(got, [([ask()], None)])
+        self.assertEqual((len(reads), reads[0]), (2, reads[1]))
 
     def test_failing_hold_does_not_stop_the_intake(self):
         with mock.patch.object(cm, 'hold_asks', side_effect=OSError('x')), mock.patch('builtins.print'):

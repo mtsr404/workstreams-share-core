@@ -104,6 +104,16 @@ class Main(Base):
                 code, sent = self.run_main(config, args=['check', path])
             self.assertEqual((code, sent), (want, []))
         self.assertEqual(self.run_main(config, args=['check', path + '-none'])[0], 2)
+        for bad, why in ((path + '-none', 'ファイルが無い'), (path, 'UTF-8 でない')):
+            if bad == path:
+                with open(path, 'wb') as f:
+                    f.write(b'\xff\xfe')
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(self.run_main(config, args=['check', bad])[0], 2)
+            self.assertEqual(coord_report.check_pr(['--title', '題', path + '-none'])[0], 2)
+            text = coord_report.unreadable(bad)
+            for part in (bad, why, 'worktree の中 (.scratch/ など)'):
+                self.assertIn(part, text)
 
     def test_session_outside_any_coordinator_fails(self):
         code, _ = self.run_main({'children': {'child-k': 'sid-zz'}, 'child_reports': True, 'run_id': 'run-a'})
@@ -382,6 +392,23 @@ class SendToOther(unittest.TestCase):
                 mock.patch.object(sys, 'argv', ['coord-report', 'to', *args]), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
             return coord_report.main(), err.getvalue()
+
+    def test_later_is_passed_on_and_asks_for_no_answer(self):
+        for args in (('child-m', '--later', '棚の札を刷り終えた'), ('--later', 'child-m', '棚の札を刷り終えた')):
+            self.assertEqual(self.run_to(*args)[0], 0)
+            argv, _ = self.calls[-1]
+            self.assertEqual((argv[3], argv[-1]), ('child-m', '--later'))
+            self.assertTrue(argv[5].endswith('棚の札を刷り終えた'))  # 返し方の行を付けない
+        self.assertEqual(self.run_to('child-m', '--later')[0], 2)
+
+    def test_a_message_that_wants_no_reply_is_sent_and_points_to_later(self):
+        run = lambda argv, **kw: argparse.Namespace(returncode=0, stdout='届いた', stderr='')  # noqa: E731
+        with mock.patch.object(coord_report, 'written_text_errors', return_value=[]):
+            def out(text, **kw):
+                return coord_report.send_to_other('/coord', {'children': {'child-m': 's'}}, 'child-k', 'child-m', text, run=run, **kw)[1]
+            self.assertIn('--later', out('棚の札を刷り終えた。返事は不要です'))
+            self.assertEqual(out('棚の札を刷り終えた。返事は不要です', later=True), '届いた')
+            self.assertEqual(out('棚の札を見てほしい'), '届いた')
 
     def test_goes_through_the_coordinators_send_with_the_senders_name(self):
         self.assertEqual(self.run_to('child-m', '余白を 8px にした')[0], 0)

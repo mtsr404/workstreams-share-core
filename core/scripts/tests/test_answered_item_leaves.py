@@ -6,6 +6,7 @@ import copy
 import http.client
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -282,7 +283,7 @@ class Unsent(Page):
     def test_kept_and_sent_again_with_the_same_number(self):
         out = self.run_page("""
           const r = await press(); out.queued = r.queued; out.hidden = shownIds; const kept = readOut(); out.kept = kept.map(e => [e.id, e.label, e.tries]);
-          out.html = outHtml(kept, []);
+          out.html = outHtml(kept);
           net = 'lost'; const f1 = outFlush(true); await drain(); await f1; out.stillKept = readOut().length;
           const f2 = outFlush(true); await tick(); await drain(); await f2; out.left = readOut().length; out.same = sent.length === 2 && sent[0] === sent[1] && sent[0] === kept[0].press; load(true); await drain(); out.after = shownIds;""")
         self.assertEqual((out['queued'], out['hidden'], out['kept'], out['stillKept'], out['left'], out['same'], out['after']),
@@ -300,6 +301,15 @@ class Unsent(Page):
           await press(); const no = readOut()[0].press; net = 'changed'; server.refused = { q1: { why: 'changed', item: 'q1', press: no, at: '2015-03-09 14:20:31', text: '変わった' } };
           const f = outFlush(true); await tick(); await drain(); await f; load(true); await drain(); out.back = shownIds; out.draft = readDrafts().q1; out.left = readOut().length;""")
         self.assertEqual((out['back'], out['draft'], out['left']), (['q1', 'q2'], {'note': '書いた文', 'checked': []}, 0))
+
+    def test_refused_rows_share_one_box_that_does_not_follow_the_scroll(self):
+        with open(os.environ.get('INDEX_HTML') or INDEX, encoding='utf-8') as f:
+            css = re.search(r'<style>(.*?)</style>', f.read(), re.S).group(1)
+        self.assertEqual([r for r in re.findall(r'([^{}]*#refused[^{}]*)\{([^}]*)\}', css) if re.search(r'position:\s*(sticky|fixed|absolute)', r[1])], [])
+        out = self.run_page("""
+          globalThis.mdhm = at => at; out.none = refusedHtml([]); out.html = refusedHtml([1, 2].map(n => ({ title: '凡例 ' + n, said: '青が見づらい', text: '閉じました', at: '2015-03-09 14:20:31', press: 'p' + n })));""")
+        self.assertEqual((out['none'], out['html'].count('class="out"'), out['html'].count('data-refused-close')), ('', 1, 2))
+        self.assertIn('受け取れなかった答えが 2 件あります', out['html'])
 
 
 if __name__ == '__main__':

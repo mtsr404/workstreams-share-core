@@ -1091,10 +1091,14 @@ def delivered_message(text):
 
 
 def normalize_message(message):
-    """CLI の答えによって送った時刻が createdAt で来ることがある。created_at にそろえる"""
-    if isinstance(message, dict) and not message.get('created_at') and message.get('createdAt'):
-        return {**message, 'created_at': message['createdAt']}
-    return message
+    """CLI の答えによって送った時刻が createdAt で来ることがある。created_at にそろえる。
+    質問の行の question_status が answered なら answered を真にする (closed は、Orca が自動の文を出して閉じた物で、答えではない)"""
+    if not isinstance(message, dict):
+        return message
+    more = {'created_at': message['createdAt']} if not message.get('created_at') and message.get('createdAt') else {}
+    if 'answered' in (message.get('question_status'), message.get('questionStatus')):
+        more['answered'] = True
+    return {**message, **more} if more else message
 
 
 def workspace_rows(ps):

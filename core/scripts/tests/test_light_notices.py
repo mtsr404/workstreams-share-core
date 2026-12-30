@@ -1,4 +1,7 @@
 """返事の要らない通知で担当を起こさない。催促は、送る直前に担当の最新の報告を見る"""
+import argparse
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -55,6 +58,51 @@ class Notes(unittest.TestCase):
         cc.mark_rules(state, KID, state['pending_rules'])
         coord_night.drop_unreachable_rules(state, {KID})
         self.assertEqual((state['pending_rules'], state.get('rules_done')), ([], None))
+
+
+class Later(unittest.TestCase):
+    """coord.py send --later: 担当を起こさず、次の連絡に添える"""
+
+    def setUp(self):
+        self.state = {}
+        self.sent = []
+
+        class Edit:
+            __enter__ = lambda _: self.state  # noqa: E731
+            __exit__ = lambda *_: False  # noqa: E731
+        for name, value in (('StateEdit', Edit), ('load_config', lambda: {'children': {KID: 's'}}), ('deliver', lambda *a, **k: self.sent.append(a) or 0)):
+            p = mock.patch.object(crc._coord, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(crc.coord_events, 'add', lambda *a, **k: None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def send(self, text, **kw):
+        a = argparse.Namespace(**{**dict.fromkeys(('file', 'interrupt', 'owner_words', 'added', 'answer', 're', 'area', 'off_area', 'note_checked')),
+                                  'child': KID, 'text': text, 'now': False, 'later': True, **kw})
+        with mock.patch.dict(os.environ, {'COORD_AUTO_SEND': '1', crc.FROM_CHILD: 'child-b'}), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as e:
+            crc.send(a)
+        return e.exception.code
+
+    def test_it_does_not_wake_the_child_and_goes_with_the_next_message(self):
+        self.assertEqual((self.send('札を刷った'), self.send('棚を見た')), (0, 0))
+        self.assertEqual(self.sent, [])
+        text = cc.with_pending_rules(cc.pending_rules_for(self.state, KID), '本文')
+        self.assertTrue(text.startswith('【記録。返事は要らない】\n'))
+        self.assertLess(text.index('札を刷った'), text.index('棚を見た'))  # 後の連絡が前の連絡を消さない
+
+    def test_words_that_must_arrive_now_are_refused(self):
+        for kw in ({'interrupt': '止める'}, {'now': True}, {'re': ['msg_0123456789ab']}):
+            self.assertNotEqual(self.send('札を刷った', **kw), 0)
+        self.assertEqual((self.state, self.sent), ({}, []))
+
+
+class ReplyLine(unittest.TestCase):
+    def test_it_says_which_kind_to_send(self):
+        line = crc.reply_line('<送るコマンド>')
+        self.assertIn(f"{crc.runtime.word('status_kind')} でも窓口は読む。答えが要るときは {crc.runtime.word('ask_kind')}。", line)
 
 
 class Files(unittest.TestCase):

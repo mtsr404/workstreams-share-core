@@ -49,7 +49,7 @@ class Report(unittest.TestCase):
         sent = []
         with mock.patch.object(coord_report, 'append_report', lambda d, c, t: sent.append(t)), \
                 mock.patch.object(coord_report, 'edit_card', lambda d, c, f, v: sent.append((f, v))), \
-                mock.patch.object(coord_report, 'send_to_other', lambda d, cfg, c, to, t: (sent.append((to, t)), (0, 'ok'))[1]):
+                mock.patch.object(coord_report, 'send_to_other', lambda d, cfg, c, to, t, **kw: (sent.append((to, t)), (0, 'ok'))[1]):
             for argv in (('ひかえを直す',), ('card', 'now', 'ひかえを直す', 'next', '待つ'), ('to', 'kid-b', 'ひかえを直す')):
                 code, _, err = self.main(*argv)
                 self.assertEqual(code, 0, err)

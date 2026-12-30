@@ -36,6 +36,14 @@ class HoldQuestion(unittest.TestCase):
                 self.assertEqual((ok, argv), (False, None))
                 self.assertIn('別の機械', why)
 
+    def test_an_answered_question_is_read_as_answered(self):
+        """別の機械の担当への返事は inbox に載らず、質問の行の question_status だけが変わる。closed は Orca が自動の文を出した物で、答えではない"""
+        for status, answered in (('answered', True), ('pending', False), ('closed', False), (None, False)):
+            for key in ('question_status', 'questionStatus'):
+                with self.subTest(status=status, key=key):
+                    self.assertEqual(bool(runtime.normalize_message({'id': 'msg_a', key: status}).get('answered')), answered)
+        self.assertEqual(runtime.normalize_message({'id': 'msg_a', 'createdAt': '2015-04-08T15:00:00Z', 'question_status': 'answered'})['created_at'], '2015-04-08T15:00:00Z')
+
     def test_broken_payload_of_a_far_worker_is_still_held(self):
         for payload in (None, '', '{', '[]'):
             self.assertTrue(runtime.auto_answers(CFG, {'from_handle': FAR, 'payload': payload}))

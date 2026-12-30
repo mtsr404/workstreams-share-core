@@ -44,6 +44,24 @@ class Ledger(unittest.TestCase):
         cd.set_mark(self.dash, 'd0-child-a', 'child-a', {'kind': 'none', 'reason': '色の名前を聞いただけ'}, NOW)
         self.assertTrue(all(r.get('mark') for r in cd.read_rows(self.dash) if r['child'] == 'child-a'))
 
+    def test_a_wrong_id_names_the_right_one(self):
+        """番号だけ・ほかの担当の名前で付けようとした担当に、流し直す id を見せる"""
+        self.add(idx=0, children=('child-a', 'child-b'))
+        self.add(idx=1, children=('child-a',))
+        self.add(idx=10, children=('child-a',))
+
+        def error(rid, child='child-a', **kw):
+            with self.assertRaises(KeyError) as e:
+                cd.set_mark(self.dash, rid, child, self.NONE, NOW, **kw)
+            return e.exception.args[0]
+        self.assertIn('近い id: d1-child-a。', error('d1'))  # d10 は別の番号
+        self.assertIn('近い id: d0-child-a。', error('d0-child-b'))
+        self.assertIn('近い id: d0-child-a・d0-child-b。', error('d0', child=None))  # 窓口は全部の担当の物
+        self.assertIn('近い id: d0-child-b。', error('d0', child='child-c', asked={'d0-child-b'}))
+        self.assertIn('coord-decision list --all', error('d7'))
+        self.assertNotIn('近い id', error('d7'))
+        self.assertFalse(any(r.get('mark') for r in cd.read_rows(self.dash)))
+
     def asked(self, *pairs):
         with open(os.path.join(self.dash, 'events.jsonl'), 'w', encoding='utf-8') as f:
             for ref, child in pairs:
