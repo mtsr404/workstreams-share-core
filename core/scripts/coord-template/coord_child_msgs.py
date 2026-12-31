@@ -76,6 +76,11 @@ ASK_HOLD_WORDS = re.compile(r'費用|有料|課金|\d ?円|承認|許可|本番|
 ASK_HOLD_HEAD = '受け取りました。まだ答えではなく、許可でもありません。'
 ASK_HOLD_TEXT = (ASK_HOLD_HEAD + '答えが届くまで、この件は進めないでください。待つ間は、この件に関わらない作業を進めてよいです。'
                  'この後に「自分で決めてよい」という自動の連絡が届いても、答えではありません。')
+# 窓口は片付けたのに実行環境が答え済みと記録していない質問に返す文 (send --re の返事は記録されない)。保留の文を送ると答えを取り消されたと読まれ、
+# 何も送らないと、答えの後に実行環境の自動の文だけが届く
+ASK_SETTLED_HEAD = 'この質問は窓口が片付けました。窓口の答えは別の連絡で届きます'
+ASK_SETTLED_TEXT = (ASK_SETTLED_HEAD + ' (もう届いていれば、それが有効です)。答えが届くまで、この件は進めないでください。'
+                    'この後に「自分で決めてよい」という自動の連絡が届いても、答えではありません。')
 ASK_HOLDS_FILE = 'child-ask-holds.json'  # 保留の文を返した記録 {質問の id: {at, tries, ok}}
 ASK_HOLD_WINDOW_S = 600  # これより前に届いた質問には返さない (監視を起動し直したとき、古い質問へまとめて返さない)
 ASK_HOLD_TRIES = 3
@@ -84,7 +89,7 @@ COORDINATOR_SETTLED = ('done', 'send', 'relay')  # 片付けた記録のうち�
 
 def not_an_answer(m):
     """窓口の名前で質問の筋に届いた文のうち、答えではない物 (スクリプトの保留の文と、実行環境が自動で出す文)"""
-    return str((m or {}).get('body') or '').lstrip().startswith((ASK_HOLD_HEAD, *runtime.not_answer_prefixes()))
+    return str((m or {}).get('body') or '').lstrip().startswith((ASK_HOLD_HEAD, ASK_SETTLED_HEAD, *runtime.not_answer_prefixes()))
 
 
 def wants_hold(m):
@@ -93,8 +98,9 @@ def wants_hold(m):
 
 
 def asks_to_hold(messages, run_id, holds, now_s, skip=(), config=None, done=None):
-    """保留の文を返す質問。窓口宛てで届いたばかり・語がある・まだ返していない・窓口の答えも無い物。skip は送り手 (窓口自身・監査役)。
-    答えがあるかは 3 つで見る: 同じ thread の返事・質問の行の answered (別の機械の担当への返事は inbox に載らない)・片付けた記録 done (read_child_asks) の窓口の分。
+    """保留の文を返す質問と、返す文 [(質問, 文)]。窓口宛てで届いたばかり・語がある・まだ返していない・実行環境に答えの記録が無い物。skip は送り手 (窓口自身・監査役)。
+    答えの記録は、同じ thread の返事か、質問の行の answered (別の機械の担当への返事は inbox に載らない)。
+    答えの記録が無くても、片付けた記録 done (read_child_asks) に窓口の分があれば、保留の文でなく ASK_SETTLED_TEXT を返す。
     実行環境が自動の文を出さない担当 (runtime.auto_answers が偽) には返さない"""
     out = []
     for m in map(runtime.normalize_message, messages or []):
@@ -109,18 +115,27 @@ def asks_to_hold(messages, run_id, holds, now_s, skip=(), config=None, done=None
         except (ValueError, TypeError):
             continue
         settled = ((done or {}).get(m['id']) or {}).get('via') in COORDINATOR_SETTLED
-        answered = m.get('answered') or settled or any(
+        answered = m.get('answered') or any(
             x.get('thread_id') == m['id'] and x.get('id') != m['id'] and x.get('from_handle') != m.get('from_handle') for x in messages)
         if not answered and wants_hold(m) and runtime.auto_answers(config, m):
-            out.append(m)
+            out.append((m, ASK_SETTLED_TEXT if settled else ASK_HOLD_TEXT))
     return out
+
+
+def unheld_note(msg_id, holds):
+    """保留の文を ASK_HOLD_TRIES 回送れなかった質問に添える、窓口向けの 1 行。無ければ空"""
+    held = (holds or {}).get(msg_id) or {}
+    if held.get('ok') or held.get('tries', 0) < ASK_HOLD_TRIES:
+        return ''
+    code = re.search(r'"code"\s*:\s*"([\w-]+)"', str(held.get('why') or ''))
+    return f"保留の文が{layers.child_word()}に届いていない{f' ({code.group(1)})' if code else ''}。「自分で決めてよい」の自動の文が先に届くことがあるので、早めに答える"
 
 
 def hold_asks(messages, config, now_s, read, own=None, send=None, dash=None):
     """答えが要る質問が届いたら、窓口のスクリプトが「まだ答えではない」とすぐ 1 通返す。返した件数。
     窓口が答えずに応答を終えると、実行環境が窓口の名前で「自分で決めてよい」と送ることがあり、担当がそれを答えと読むのを防ぐ。
     窓口の応答が先に終わると自動の文も出るので、返す文に、その文は答えではないと書いてある。
-    messages を読んだ後に窓口が答えることがあるので、1 通送るたびに直前に read() -> (messages, 読めない理由) で読み直し、答えがあれば送らない
+    messages を読んだ後に窓口が答えることがあるので、1 通送るたびに直前に read() -> (messages, 読めない理由) で読み直し、答えがあれば送らず、窓口が片付けていれば文を替える
     (答えの後にこの文が届くと、担当は答えを取り消されたと読む)。読み直せなければ、この回は送らずに次の回に回す。
     質問は片付いた扱いにしない (窓口の答えていない質問に残る)。返せなければ次の回にもう 1 度送る (ASK_HOLD_TRIES 回まで)"""
     path = os.path.join(dash or _coord_common.DASH, ASK_HOLDS_FILE)
@@ -130,12 +145,12 @@ def hold_asks(messages, config, now_s, read, own=None, send=None, dash=None):
 
     def due(rows):
         return asks_to_hold(rows, config['run_id'], _coord_common.read_json(path, {}), now_s, skip, config, read_child_asks(dash))
-    for first in due(messages):
+    for first, _ in due(messages):
         latest, _ = read()
-        m = next((x for x in due(latest) if x['id'] == first['id']), None)
+        m, text = next((x for x in due(latest) if x[0]['id'] == first['id']), (None, None))
         if not m:
             continue
-        ok, why = (send or runtime.hold_question)(config, m, ASK_HOLD_TEXT, sender=own)
+        ok, why = (send or runtime.hold_question)(config, m, text, sender=own)
         with _coord_common.file_lock(path):
             holds = {k: v for k, v in _coord_common.read_json(path, {}).items() if now_s - v.get('at', 0) < CHILD_ASK_WINDOW_S}
             holds[m['id']] = {'at': int(now_s), 'tries': (holds.get(m['id']) or {}).get('tries', 0) + 1, 'ok': bool(ok), **({} if ok else {'why': str(why)[:200]})}

@@ -266,8 +266,9 @@ def version_key(child, draft):
     return f'{child}:{VERSION_TAIL.sub("", stem)}'
 
 
-def queue_rows(now_s, run_id, messages, answers, state=None, done=None, names=None):
-    """列の内容を渡す順に。(rows, superseded): superseded は新しいバージョンがある古い質問の id (済みと記録してよい)"""
+def queue_rows(now_s, run_id, messages, answers, state=None, done=None, names=None, holds=None):
+    """列の内容を渡す順に。(rows, superseded): superseded は新しいバージョンがある古い質問の id (済みと記録してよい)。
+    holds は保留の文を返した記録 (coord_child_msgs.ASK_HOLDS_FILE)"""
     rows = []
     for a in answers:
         t = answer_s(a)
@@ -284,14 +285,16 @@ def queue_rows(now_s, run_id, messages, answers, state=None, done=None, names=No
             continue
         if key:
             newest[key] = r['id']
-        rows.append({'kind': 'ask', 'id': r['id'], 'child': r['child'], 'age_min': r['age_min'], 'title': f"{layers.child_word()}の質問 {r['child']}: {str(r['subject'])[:70]}",
+        unheld = coord_common.unheld_note(r['id'], holds)
+        rows.append({'kind': 'ask', 'id': r['id'], 'child': r['child'], 'age_min': r['age_min'], **({'unheld': True} if unheld else {}),
+                     'title': f"{layers.child_word()}の質問 {r['child']}: {str(r['subject'])[:70]}" + (f' [{unheld}]' if unheld else ''),
                      'how': f"一覧に出す (todo add --reply-to {r['id']}) / 担当へ返す (send <担当> --re {r['id']}) / 片付いていれば child-asks done {r['id']} --note"})
     for age, d in overdue_drafts(state, now_s):
         rows.append({'kind': 'draft', 'id': d.get('id'), 'child': d.get('child'), 'age_min': int(age // 60),
                      'title': f"出していない下書き {d.get('id')} {d.get('child') or ''}: {str(d.get('title') or '')[:60]}",
                      'how': f"todo publish {d.get('id')}、出さないなら下書きに「待つ理由: …」を書く"})
     order = {'answer': 0, 'ask': 1, 'draft': 1}
-    rows.sort(key=lambda r: (order[r['kind']], -r['age_min']))
+    rows.sort(key=lambda r: (order[r['kind']], not r.get('unheld'), -r['age_min']))  # 保留の文が届いていない質問は、答えの次に先に渡す
     return rows, superseded
 
 

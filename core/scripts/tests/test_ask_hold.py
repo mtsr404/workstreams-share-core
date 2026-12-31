@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'coord-template'))
+import coord_busy  # noqa: E402
 import coord_child_msgs as cm  # noqa: E402
 import coord_common  # noqa: E402
 import coord_flow  # noqa: E402
@@ -96,28 +97,44 @@ class Hold(unittest.TestCase):
     def test_a_real_answer_already_given_is_not_followed_by_a_hold(self):
         self.assertEqual(self.hold([ask(), back('公開してよい')]), 0)
 
+    def texts(self):
+        return [b for _, b, _ in self.sent]
+
     def test_an_answer_that_lands_after_the_first_read_stops_the_hold(self):
         for name, latest in (('返事が一覧に載る', [ask(), back('公開してよい')]), ('質問の行だけが答え済みになる (別の機械の担当)', [ask(answered=True)])):
             with self.subTest(name):
                 self.assertEqual(self.hold([ask()], read=lambda: (latest, None)), 0)  # noqa: B023
         self.assertEqual((self.sent, self.holds()), ([], {}))
 
-    def test_a_question_marked_done_after_the_first_read_stops_the_hold(self):
+    def test_a_question_marked_done_after_the_first_read_gets_the_settled_text(self):
+        """send --re の返事は実行環境に答え済みと残らない。何も送らなかったとき、答えの後に「自分で決めて」の自動の文だけが届いた"""
         def read():
             cm.mark_child_asks(['q-1'], 'done', note='始めてよいと返した', dash=self.dash)
             return [ask()], None
-        self.assertEqual(self.hold([ask()], read=read), 0)
-        self.assertEqual((self.sent, self.holds()), ([], {}))
+        self.assertEqual(self.hold([ask()], read=read), 1)
+        self.assertEqual(self.hold([ask()], NOW + 20), 0)
+        self.assertEqual(self.texts(), [cm.ASK_SETTLED_TEXT])
+
+    def test_a_settled_question_with_an_answer_on_record_gets_nothing(self):
+        cm.mark_child_asks(['q-1'], 'done', dash=self.dash)
+        self.assertEqual(self.hold([ask(answered=True)]), 0)
+
+    def test_the_settled_text_is_neither_an_answer_nor_a_withdrawal(self):
+        self.assertTrue(cm.not_an_answer({'body': cm.ASK_SETTLED_TEXT}))
+        self.assertNotIn('まだ答えではなく', cm.ASK_SETTLED_TEXT)
+        self.assertIn('答えが届くまで、この件は進めないでください', cm.ASK_SETTLED_TEXT)
+        self.assertIn('自動の連絡が届いても、答えではありません', cm.ASK_SETTLED_TEXT)
 
     def test_records_that_are_not_the_coordinators_answer_do_not_stop_the_hold(self):
         for i, via in enumerate(('route', 'superseded')):
             cm.mark_child_asks([f'q-{i}'], via, dash=self.dash)
             self.assertEqual(self.hold([ask(f'q-{i}')]), 1, via)
+        self.assertEqual(self.texts(), [cm.ASK_HOLD_TEXT] * 2)
 
     def test_an_answer_that_lands_while_another_question_is_held(self):
         two = [ask(), ask('q-2')]
-        self.assertEqual(self.hold(two, on_send=lambda m: cm.mark_child_asks(['q-2'], 'send', dash=self.dash)), 1)
-        self.assertEqual([i for i, *_ in self.sent], ['q-1'])
+        self.assertEqual(self.hold(two, on_send=lambda m: cm.mark_child_asks(['q-2'], 'send', dash=self.dash)), 2)
+        self.assertEqual([(i, b) for i, b, _ in self.sent], [('q-1', cm.ASK_HOLD_TEXT), ('q-2', cm.ASK_SETTLED_TEXT)])
 
     def test_an_answer_after_the_hold_comes_second(self):
         self.assertEqual(self.hold([ask()], on_send=lambda m: cm.mark_child_asks(['q-1'], 'done', dash=self.dash)), 1)
@@ -143,6 +160,17 @@ class Hold(unittest.TestCase):
         for i in range(cm.ASK_HOLD_TRIES + 2):
             self.assertEqual(self.hold([ask()], NOW + i), 0)
         self.assertEqual(len(self.sent), cm.ASK_HOLD_TRIES)
+
+    def test_a_hold_that_never_arrives_is_told_to_the_coordinator(self):
+        gone = {'q-1': {'ok': False, 'tries': cm.ASK_HOLD_TRIES, 'why': '{"ok":false,"error":{"code":"receiver_not_found"}}'}}
+        self.assertIn('receiver_not_found', cm.unheld_note('q-1', gone))
+        for holds in ({}, None, {'q-1': {'ok': True, 'tries': 3}}, {'q-1': {'ok': False, 'tries': 1}}):
+            self.assertEqual(cm.unheld_note('q-1', holds), '')
+        older = ask('q-0', ago=900)
+        rows, _ = coord_busy.queue_rows(NOW, 'r1', [older, ask(ago=60)], [], {}, {}, {}, gone)
+        self.assertEqual([r['id'] for r in rows], ['q-1', 'q-0'])  # 早く答える件を先に渡す
+        self.assertIn('届いていない (receiver_not_found)', rows[0]['title'])
+        self.assertNotIn('届いていない', rows[1]['title'])
 
     def test_held_question_stays_open_until_a_real_answer(self):
         rows = lambda *ms: [r['id'] for r in coord_common.open_child_asks(list(ms), 'r1', {}, {}, NOW, due_s=0)]  # noqa: E731

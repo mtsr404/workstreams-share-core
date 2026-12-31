@@ -53,6 +53,12 @@ class HoldQuestion(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn('dispatch_inactive', why)
 
+    def test_the_reason_of_a_missing_worker_reaches_the_coordinator(self):
+        body = '{"ok":false,"error":{"code":"terminal_not_found","message":"Terminal structworker_0a has no live pane"}}'
+        (ok, why), _ = self.hold(answer=(1, body, ''), from_handle=FAR)
+        self.assertFalse(ok)
+        self.assertIn('(terminal_not_found)', cm.unheld_note('msg_a', {'msg_a': {'ok': ok, 'tries': cm.ASK_HOLD_TRIES, 'why': why[:200]}}))
+
     def test_automatic_texts_are_not_answers(self):
         for body in ('Your coordinator stopped without answering your question and has no worker running for it. Decide it yourself and say what you chose when you report.',
                      'Your question was removed before your coordinator read it. Decide it yourself', 'No one coordinates Run run-a now, so no one will read your question.'):

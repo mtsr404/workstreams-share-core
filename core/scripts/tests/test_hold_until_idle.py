@@ -17,7 +17,7 @@ import coord_relay_cmd as crc  # noqa: E402
 import sync_live  # noqa: E402
 import sync_watches  # noqa: E402
 
-cc = coord.coord_common
+cc, runtime = coord.coord_common, coord.runtime
 CFG = {'run_id': 'run-t', 'children': {'kid-far': 'sess-far', 'kid-near': 'sess-near'}}
 KID = 'kid-far'
 
@@ -161,6 +161,17 @@ class HoldUntilIdle(unittest.TestCase):
                 {'kind': 'child_flag', 'child': KID, 'msg_id': 'm-3'}]
         self.assertEqual([crc.answers_waiting_child(ids, KID, rows) for ids in (['m-1'], ['m-2'], ['m-3'], [])], [True, False, False, False])
 
+    def test_a_reply_faster_than_the_intake_record_is_still_a_reply(self):
+        """受付の記録が書かれるより先に答えると、答えが手の空くまで送信キューに残り、担当が待ち続けた"""
+        mine = runtime.session_handle(coord.load_config()['children'][KID])
+        box = {'m-4': {'type': 'question', 'from_handle': mine}, 'm-5': {'type': 'question', 'from_handle': 'ほかの担当'}, 'm-6': {'type': 'status', 'from_handle': mine}}
+        got = [crc.answers_waiting_child([i], KID, [], find=box.get) for i in ('m-4', 'm-5', 'm-6', 'm-7')]
+        self.assertEqual(got, [True, False, False, False])
+
+    def test_the_inbox_is_not_read_when_the_record_already_tells(self):
+        rows = [{'kind': 'child_ask', 'child': 'kid-near', 'msg_id': 'm-2'}]
+        self.assertFalse(crc.answers_waiting_child(['m-2'], KID, rows, find=lambda i: self.fail('inbox を読んだ')))
+
     def test_news_of_a_pr_just_held(self):
         now = time.time()
         at = lambda ago: time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now - ago))  # noqa: E731
@@ -217,6 +228,63 @@ class HoldUntilIdle(unittest.TestCase):
                 mock.patch.object(cc, 'mark_child_asks'), mock.patch('coord_route.early_touch', return_value=None):
             self.send('--re', 'msg_0a1b2c3d4e5f', '--text', '別に直す')
         self.assertEqual((self.held(), len(self.now)), ([], 1))
+
+    ANSWER = '表紙の色を変える案と、目次を足す案を、1 枚ずつ分けて並べてください。印刷は、色が決まった日に始めます。'
+
+    def reply(self, *more, recorded, sent_before=()):
+        """質問 msg_0a1b2c3d4e5f への返事を 1 回送る。recorded は、受付の記録がもう書かれているか"""
+        events = {'ev-1': {'kind': 'child_ask', 'child': KID, 'msg_id': 'msg_0a1b2c3d4e5f'}} if recorded else {}
+        events.update({f's-{i}': r for i, r in enumerate(sent_before)})
+        box = {'type': 'question', 'from_handle': runtime.session_handle(CFG['children'][KID])}
+        with mock.patch.object(crc.coord_events, 'load', return_value=events), mock.patch.object(crc, 'is_question_id', return_value=True), \
+                mock.patch.object(runtime, 'inbox_message', return_value=box), mock.patch.object(cc, 'mark_child_asks') as mark, \
+                mock.patch('coord_route.early_touch', return_value=None):
+            self.send('--re', 'msg_0a1b2c3d4e5f', *more, '--text', self.ANSWER)
+        self.assertEqual(mark.call_args.args, (['msg_0a1b2c3d4e5f'], 'send'))
+
+    def test_the_answer_arrives_once_in_each_order(self):
+        for name, busy, recorded in (('記録より先', True, False), ('記録の後', True, True), ('手が空いている', False, True), ('手が空いていて記録より先', False, False)):
+            with self.subTest(name):
+                self.now.clear()
+                self.chat.clear()
+                self.working(busy)
+                self.reply(recorded=recorded)
+                self.flush(later=4000)
+                self.assertEqual((''.join(self.now + self.chat).count(self.ANSWER), self.held()), (1, []))
+                self.assertEqual(bool(self.now), busy)
+
+    def test_a_resent_answer_is_merged_with_the_waiting_one(self):
+        self.working(True)
+        self.send('--text', self.ANSWER)
+        self.send('--text', '別の連絡')
+        self.assertEqual(len(self.held()), 2)
+        self.reply('--now', recorded=True)
+        self.assertEqual((self.held(), len(self.now)), ([], 1))
+        self.assertEqual((self.now[0].count(self.ANSWER), self.now[0].count('別の連絡')), (1, 1))
+        self.assertNotIn('同じです', self.now[0])
+
+    def test_a_resent_answer_that_already_arrived_says_so(self):
+        sent = {'kind': 'coord_send', 'child': KID, 'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'body': self.ANSWER + '\n\n' + crc.coord_wake.reply_line(['msg_0a1b2c3d4e5f'])}
+        self.working(True)
+        self.reply(recorded=True, sent_before=[sent])
+        self.assertIn('に送った物と同じです', self.now[0])
+        self.assertIn('やり直さずに', self.now[0])
+        for other in ({**sent, 'child': 'kid-near'}, {**sent, 'at': '2015-04-15 10:00:00'}, {**sent, 'body': '別の文です。' * 10}):
+            self.assertEqual(crc.repeat_note(KID, self.ANSWER, [other], []), '')
+        self.assertEqual(crc.repeat_note(KID, '続けてください', [{**sent, 'body': '続けてください'}], []), '')
+
+    def test_a_long_repeat_is_found_from_the_cut_record(self):
+        long = '目次の項目ごとに、載せる写真の枚数と大きさを並べて書きます。' * 40
+        row = {'kind': 'coord_send', 'child': KID, 'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'body': long[:crc.EVENT_BODY_MAX]}
+        self.assertIn('同じです', crc.repeat_note(KID, long, [row], []))
+        self.assertEqual(crc.repeat_note(KID, '頭が違う。' + long, [row], []), '')
+
+    def test_merging_keeps_the_reply_line_of_the_dropped_row(self):
+        line = crc.coord_wake.reply_line(['msg_0a1b2c3d4e5f'])
+        rows = [{'at': '', 'text': self.ANSWER + '\n\n' + line + '\n\n' + cc.facts_block(['x: 作業中'])}, {'at': '', 'text': self.ANSWER}]
+        got = cc.without_repeats(rows)
+        self.assertEqual((len(got), got[0]['text'].count(line)), (1, 1))
+        self.assertEqual(cc.without_repeats([{'at': '', 'text': 'あ'}, {'at': '', 'text': 'い'}]), [{'at': '', 'text': 'あ'}, {'at': '', 'text': 'い'}])
 
 
 if __name__ == '__main__':

@@ -20,6 +20,9 @@ from coord_common import (AUTO_HEAD, COORD_HEAD, LIVE, TODO_WAITING, auto_relay_
 import coord as _coord  # 差し替えられる名前 (テストが patch する) は、ここから引く
 
 
+EVENT_BODY_MAX = 500  # 送った記録 (coord_send) に残す文の長さ
+
+
 def remember_sent(child, body):
     """窓口が送った文は担当の会話に「利用者の発言」として残る。sync_live.py が本人の直接の書き込み (DIRECT) と取り違えないよう記録する"""
     path = os.path.join(_coord.DASH, 'sent-by-coord.json')
@@ -50,7 +53,7 @@ def hold_if_gone(cfg, child, sid, raw):
     if not coord_common.session_gone(sid, keys):
         return False
     coord_common.hold_for_busy_child(child, raw, {}, force=True)
-    coord_events.add('coord_send_gone', child=child, body=str(raw)[:500])
+    coord_events.add('coord_send_gone', child=child, body=str(raw)[:EVENT_BODY_MAX])
     print(f'{child} のセッションが {runtime.name()} の一覧に載っていない (起動し直しの直後か、worktree かセッションを閉じた)。送らずに送信キュー (dashboard/child-outbox/{child}.jsonl) に足した。\n'
           f'  起動し直しの直後なら、一覧に戻った次の回に監視が届けるので、することは無い。\n'
           f'  閉じた担当なら `coord.py child archive {child}` で登録から外し、送信キューの文を引き継ぐ担当へ送る。作り直すなら config.json のセッションを新しいものに替える (替えると監視が送信キューを届ける)')
@@ -114,7 +117,7 @@ def deliver_answer_now(cfg, child, sid, raw):
     coord_common.drop_outbox(child, held)  # 送れてから消す (送る途中で止まっても行は残る)
     if held:
         coord_common.record_outbox_wait(child, held, 'between_steps')
-    coord_events.add('coord_send', child=child, body=str(raw)[:500], auto=True if os.environ.get('COORD_AUTO_SEND') else None, between_steps=True)
+    coord_events.add('coord_send', child=child, body=str(raw)[:EVENT_BODY_MAX], auto=True if os.environ.get('COORD_AUTO_SEND') else None, between_steps=True)
     _coord.remember_sent(child, body)
     if rules:
         mark_rules_delivered(child, rules)
@@ -133,13 +136,44 @@ def from_child():
 FLUSHING = 'COORD_OUTBOX_FLUSH'  # 監視が送信キューの連絡を渡している送り。もう一度送信キューに入れない
 
 
-def answers_waiting_child(re_ids, child, rows=None):
+REPEAT_WINDOW_S = 86400
+_DAY_AND_MINUTE = slice(5, 16)  # 記録の時刻のうち、月と日から分まで
+REPEAT_MIN_CHARS = 40  # これより短い文 (「続けてください」など) は、同じでも新しい連絡として送る
+
+
+def repeat_note(child, text, rows=None, waiting=None, now_s=None):
+    """同じ文を担当 child へ 1 日のうちに送ってあれば、2 回作業しないように添える文。無ければ空。
+    まだ送信キューにある文は、まとめるときに 1 つになる (coord_common.without_repeats) ので数えない"""
+    key, now_s = coord_common.same_text_key(text), time.time() if now_s is None else now_s
+    waiting = coord_common.peek_outbox(child) if waiting is None else waiting
+    if len(key) < REPEAT_MIN_CHARS or key in (coord_common.same_text_key(r.get('text')) for r in waiting):
+        return ''
+    for r in reversed(list(coord_events.load().values() if rows is None else rows)):
+        if r.get('kind') != 'coord_send' or r.get('child') != child or now_s - (coord_common.item_time_s(r, 'at') or 0) > REPEAT_WINDOW_S:
+            continue
+        body = str(r.get('body') or '')
+        sent = coord_common.same_text_key(body)
+        if len(sent) >= REPEAT_MIN_CHARS and (key == sent or len(body) >= EVENT_BODY_MAX and key.startswith(sent)):
+            return f"(この文は {str(r.get('at'))[_DAY_AND_MINUTE]} に送った物と同じです。前の文が届いていて、もう始めた作業があれば、やり直さずに続けてください)"
+    return ''
+
+
+def answers_waiting_child(re_ids, child, rows=None, find=None):
     """re_ids に、担当 child が窓口へ出した質問が入っているか。返事は送信キューに入れない (質問の後も作業を続ける担当は、
-    返事が届くまで古い前提で進めるので、止まっているかは見ない)"""
+    返事が届くまで古い前提で進めるので、止まっているかは見ない)。
+    受付の記録は質問が届いてから最大で数十秒遅れる。それより早い返事は、inbox の質問の送り手で見分ける"""
     if not re_ids:
         return False
     rows = coord_events.load().values() if rows is None else rows
-    return any(r.get('kind') == 'child_ask' and r.get('child') == child and r.get('msg_id') in re_ids for r in rows)
+    owners = {r.get('msg_id'): r.get('child') for r in rows if r.get('kind') == 'child_ask'}
+    if child in (owners.get(i) for i in re_ids):
+        return True
+    mine = runtime.session_handle(str(_coord.load_config()['children'].get(child) or ''))
+    for i in (i for i in re_ids if i not in owners):
+        m = (find or runtime.inbox_message)(i) or {}
+        if m.get('type') == 'question' and m.get('from_handle') == mine:
+            return True
+    return False
 
 
 def deliver(child, file, text, interrupt=False, owner_answer=False, soon=False):
@@ -161,7 +195,7 @@ def deliver(child, file, text, interrupt=False, owner_answer=False, soon=False):
     # 待たせない連絡がここへ来るのは、担当の手が空いているか、途中で読ませる送りが断られたとき。手が空いていれば、送った直後でも送る
     waits = not interrupt and not (until_idle and (os.environ.get(FLUSHING) or now and not (live.get(child) or {}).get('working')))
     if waits and coord_common.hold_for_busy_child(child, raw, live, until_idle=until_idle, soon=now):
-        coord_events.add('coord_send', child=child, body=str(raw)[:500], held=True, **from_child())
+        coord_events.add('coord_send', child=child, body=str(raw)[:EVENT_BODY_MAX], held=True, **from_child())
         why = '作業中か、今送った連絡を始めた所なので、' if until_idle else '作業中で、もう 1 通積んである。'
         print(f'{child} は{why}送信キュー (dashboard/child-outbox/) に足した。作業が終わったら届く (監視が 1 通にまとめる)')
         if until_idle and not os.environ.get('COORD_AUTO_SEND') and not os.environ.get(FROM_CHILD):
@@ -173,7 +207,7 @@ def deliver(child, file, text, interrupt=False, owner_answer=False, soon=False):
         rules = pending_rules_for(_coord.read_json(_coord.STATE, {}), child)
         body = with_reply_hint(with_coord_header(with_pending_rules(rules, raw)), cfg)
     # 監視・ダッシュボードが始めた送りには auto の記録を付ける (窓口の返事と見分ける。処理待ちの片付けは窓口の返事だけで数える)
-    coord_events.add('coord_send', child=child, body=str(raw)[:500], **{'auto': True if os.environ.get('COORD_AUTO_SEND') else None, **from_child()})
+    coord_events.add('coord_send', child=child, body=str(raw)[:EVENT_BODY_MAX], **{'auto': True if os.environ.get('COORD_AUTO_SEND') else None, **from_child()})
     code = _coord.chat_send(cfg, sid, body, queue=not interrupt)
     if code == 0 and not interrupt:
         coord_common.note_queued(child, _coord.read_json(LIVE, {}).get('children', {}))
@@ -362,6 +396,9 @@ def send(a):
             print(f'送り先の決まりを見られなかった ({type(e).__name__}: {str(e)[:80]})')
     # ほかの担当からの連絡は、待たせてよい (頭書きも窓口のものではない)
     soon = not os.environ.get(FROM_CHILD) and (getattr(a, 'now', False) or answers_waiting_child(re_ids, a.child) or coord_ask_gates.about_held_pr(coord_note, a.child))
+    again = '' if os.environ.get('COORD_AUTO_SEND') or os.environ.get(FROM_CHILD) else repeat_note(a.child, a.text)
+    if again:
+        a.text = a.text + '\n\n' + again
     if re_ids:
         a.text += '\n\n' + coord_wake.reply_line(re_ids)  # 担当の止まる前のフックが、質問への返事だと見分ける
     facts = current_facts(a.text, [a.child])

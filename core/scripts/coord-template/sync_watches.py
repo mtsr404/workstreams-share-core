@@ -276,7 +276,8 @@ def record_busy(now_s, inbox=None, unread_reports=None, send=None):
     p = coord_busy.point(now_s, config.get('run_id'), messages, answers, state, done, unread_reports=unread)
     coord_busy.append(p)
     # 窓口へ 1 件ずつ渡す列 (窓口が止まる前の処理が coord_turn_rules.live_queue で読む)。同じチケットの古い版は済みにする (新しい版だけ渡す)
-    rows, superseded = coord_busy.queue_rows(now_s, config.get('run_id'), messages, answers, state, done, coord_common.child_handles(config))
+    holds = _sync_live.read_json(os.path.join(_sync_live.DASH, coord_common.ASK_HOLDS_FILE), {})
+    rows, superseded = coord_busy.queue_rows(now_s, config.get('run_id'), messages, answers, state, done, coord_common.child_handles(config), holds)
     if superseded:
         coord_common.mark_child_asks(superseded, 'superseded', note='同じ担当の同じチケットの新しい案が届いた (列は最新の案だけ渡す)')
     # スクリプトがこれから振り分ける下書きは渡さない (窓口は 10 分まで片付けられないので、渡すとフックが同じ件を繰り返す)

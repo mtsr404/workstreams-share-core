@@ -2498,8 +2498,32 @@ def outbox_children(dash=None):
     return sorted(f[:-6] for f in os.listdir(d) if f.endswith('.jsonl')) if os.path.isdir(d) else []
 
 
+def same_text_key(text):
+    """送った文を見比べる形。スクリプトが後ろに添える物 (質問への返事の行・今の記録) と空白の違いは除く"""
+    import coord_wake
+    body = str(text or '').split(FACTS_HEAD)[0]
+    return ' '.join(coord_wake.REPLY_LINE_FOUND.sub('', body).split())
+
+
+def without_repeats(rows):
+    """送信キューの行のうち、後の行と同じ文の前の行を除く (窓口が送り直した答えを、担当が 2 件の依頼と読まないように)。
+    除く行にだけ質問への返事の行があれば、残す行に写す"""
+    import coord_wake
+    last, out = {same_text_key(r.get('text')): i for i, r in enumerate(rows)}, []
+    for i, r in enumerate(rows):
+        if last[same_text_key(r.get('text'))] != i:
+            continue
+        text = str(r.get('text') or '')
+        lines = [m.group(0).strip() for x in rows[:i] if same_text_key(x.get('text')) == same_text_key(text)
+                 for m in coord_wake.REPLY_LINE_FOUND.finditer(str(x.get('text') or ''))]
+        lines = [x for x in dict.fromkeys(lines) if x not in text]
+        out.append({**r, 'text': '\n\n'.join([text, *lines])} if lines else r)
+    return out
+
+
 def outbox_body(rows, rules=()):
     """送信キューの文をまとめた 1 通。決まり rules は頭の行の次に入れる (受け取る側は頭の行で、質問への返事と見分ける。coord_wake.OUTBOX_HEAD)"""
+    rows = without_repeats(rows)
     head = f'窓口からです。作業中に届いた連絡 {len(rows)} 件をまとめて送る (古い順。後の文が前の文を言い直していれば後を取る)'
     items = '\n\n'.join(f"--- {i}. ({r.get('at', '')[_HM]})\n{r.get('text', '')}" for i, r in enumerate(rows, 1))
     return sendable(head + '\n\n' + with_pending_rules(rules, items))
@@ -3452,8 +3476,11 @@ def facts_for_text(text, state, answers, live_children, children=(), pr=None, li
     return lines
 
 
+FACTS_HEAD = '【今の記録'
+
+
 def facts_block(lines):
-    return (f'【今の記録 ({layers.scripts_word()}が添えた。文と食い違えば記録が正)】\n' + '\n'.join('- ' + x for x in lines)) if lines else ''
+    return (f'{FACTS_HEAD} ({layers.scripts_word()}が添えた。文と食い違えば記録が正)】\n' + '\n'.join('- ' + x for x in lines)) if lines else ''
 
 
 def rows_for_item(state, item_id):
