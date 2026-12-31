@@ -53,7 +53,7 @@ class Parse(unittest.TestCase):
                            {'children': {'child-a': 'sid-0001'}}, NOW)
         self.assertEqual(snap['archived'], ['child-z'])
         self.assertEqual([a['item'] for a in snap['answers']], ['item-b'])
-        self.assertEqual(len(snap['ledger_rows']), 3)
+        self.assertEqual([r['id'] for r in snap['ledger_rows']], ['row-p', 'row-q'])  # 保留のタスクは渡さない
 
 
 class Unresolved(unittest.TestCase):
@@ -147,7 +147,7 @@ class Effectiveness(unittest.TestCase):
         cs.run_sweep(run=lambda text: reply([{'id': 'row-p', 'what': 'ラベルの文字', 'why': '担当が決まっていない', 'quote': '2015-03-07 変化なし'}]),
                      now_s=time.mktime(time.strptime(NOW, '%Y-%m-%d %H:%M:%S')), state=state(), answers=[], config={})
         [row] = cs._rows(cs.SWEEP_LOG)
-        self.assertEqual((row['found'], row['open_rows'], row['model']), (['row-p'], 3, cs.SWEEP_MODEL))
+        self.assertEqual((row['found'], row['open_rows'], row['model']), (['row-p'], 2, cs.SWEEP_MODEL))
         self.assertGreater(row['prompt_chars'], 0)
 
     def test_sensitivity_and_specificity_from_verdicts_and_owner_misses(self):

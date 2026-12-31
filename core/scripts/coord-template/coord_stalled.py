@@ -81,10 +81,10 @@ def _cut(text, n):
 
 
 def snapshot(state, answers, config, now_str):
-    """LLM に渡す材料。長い欄は切る"""
+    """LLM に渡す材料。長い欄は切る。保留のセクション (on_hold) は、止まっていても拾わない決まりなので渡さない"""
     rows = []
     for sec, items in (state.get('ledger') or {}).items():
-        for r in items if isinstance(items, list) else []:
+        for r in items if isinstance(items, list) and sec != 'on_hold' else []:
             rows.append({'id': r.get('id'), 'section': sec, 'what': _cut(r.get('what'), 300), 'needs': _cut(r.get('needs'), 200),
                          'status': _cut(r.get('status'), 400), 'revisit_at': r.get('revisit_at'), 'added_at': r.get('added_at'),
                          'blocked_by': [{'on': b.get('on'), 'what': _cut(b.get('what'), 100), 'at': b.get('at')} for b in r.get('blocked_by') or []]})

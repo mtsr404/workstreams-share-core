@@ -351,7 +351,10 @@ READING_FIELDS = coord_item_checks.READING_FIELDS  # 読みのチェックが関
 
 
 def reading_check_on():
-    """窓口の config.json の reading_check。設定が読めない (テストの場など) ときは読ませない"""
+    """窓口の config.json の reading_check。設定が読めない (テストの場など) ときは読ませない。
+    書いた側の下書きをスクリプトが一覧に運ぶとき (COORD_ROUTE_SEND) は、下書きのチェックで読ませて伝えてあるので (値 draft_readings)、もう一度は読ませない"""
+    if os.environ.get('COORD_ROUTE_SEND') and layers.value('draft_readings'):
+        return False
     try:
         return bool((_coord.load_config() or {}).get('reading_check'))
     except (OSError, ValueError):

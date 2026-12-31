@@ -616,6 +616,17 @@ class EditRunsReadingAndWideChecks(ItemCommands, unittest.TestCase):
         self.assertEqual(self.edit('how', '表で返す')[0], 0)  # how は読ませる欄に入らない
 
 
+class ReadOnce(unittest.TestCase):
+    """書いた側の下書きをスクリプトが一覧に運ぶときは、下書きのチェックで読ませてあるので、もう一度は読ませない"""
+
+    def test_carried_draft_is_not_read_again(self):
+        import layers
+        for env, picked, want in (('1', ['reading_errors'], False), ('1', None, True), ('', ['reading_errors'], True)):
+            with mock.patch.dict(os.environ, {'COORD_ROUTE_SEND': env}), mock.patch.object(coord, 'load_config', return_value={'reading_check': True}), \
+                    mock.patch.object(layers, 'value', side_effect=lambda k, d=None: picked if k == 'draft_readings' else d):
+                self.assertEqual(coord.reading_check_on(), want, (env, picked))
+
+
 class LocalUrlChecked(unittest.TestCase):
     """ローカルの URL (localhost) を出すときは、本人の画面で開けることを確認してから出す"""
     ITEM = {'why': '地図の試作\\n開く先: http://localhost:8123/map/area/3\\n触る所: 凡例', 'checked': 'ローカルの自動操作で開いて撮った'}

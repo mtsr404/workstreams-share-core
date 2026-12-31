@@ -188,6 +188,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 - 灰色の字の欄の線: `gray_text_limits` (`{how_chars, how_sentences, option_chars, option_sentences}`。how と選択肢の説明が超えると一覧に出す前に止める線。既定は `coord_item_checks.GRAY_TEXT_LIMITS` の 60 字・1 文・60 字・2 文)・`how_old_tail_heads` (以前のスクリプトが how の末尾に書き足した段階の見出しの並び。その見出しから後ろは線に数えない)
 - 本人の言葉の引用の見分け: `owner_quote_allow` (`coord_owner_quotes` が引用と見なさない決まった言い回しの正規表現の並び。`coord-decision mark --in` の行の見分けに使う)
 - 使用量: `account_daily_limit_pct` (1 日で 1 アカウントが使ってよい割合。無ければ鳴らさない)
+- 文を AI に読ませるチェックを、書いた側の下書きのチェックで流す: `draft_readings` (`PUBLISH_ERRORS` のうち、`coord-checkpoint check` で読ませて注意として返す物の名前の一覧。無ければ、一覧に出すときにだけ読ませる)
 - チェックの順と注: `child_warnings` (通知するだけの注意 (`ITEM_WARNINGS`) の中から、担当の `coord-checkpoint check`・`ask` にも見せる物の名前の一覧。無ければ見せない)・`check_order` (`{登録の一覧の名前: [検査の名前, ...]}`。コアとレイヤーのチェックを流す順。`coord_item_checks.check_order`)・`<関数の名前>_note` (チェックと通知の文の決まった所に足す注。`layers.note`。例 `minutes_unread_notification_note`・`done_pr_gate_note`・`approvals_find_caller_note`・PC の空きが無くなったときの通知の `host_alerts_disk_full_note`)・`ask_ui_words`・`stop_words` (`[[一般の言い方, そのレイヤーの言い方], ...]`。エージェントのフックの止める文を、そのレイヤーの言い方に置き換える。フックの `_hook.reword`)
 - フォルダ (個人のレイヤーから読む): `tools` (使うプログラムの場所)・`registry_dir` (窓口の登録簿のフォルダ)・`pc_state_dir` (窓口どうしで共有する PC 全体の記録の保存先)・`skill_dir` (スキルのフォルダ)・`branch_prefix` (担当のブランチの頭)・`tool_roots` (持ち主のスキル・フックのフォルダ)
 - 見た目の比較の基準のフォルダ: どの種類のレイヤーも `visual-baseline/` (`<幅>.png`) を持てる。後ろの種類 (personal・project・agent…) から順に探し、どこにも無い幅はコアの `scripts/visual-baseline/`。`coord_visual.py accept` はある中で最も後ろの種類のレイヤーへ書く

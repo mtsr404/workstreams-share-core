@@ -197,6 +197,48 @@ class Cli(unittest.TestCase):
                 code, out = self.run_cli('check', 'scale')
             self.assertEqual((code, '注意 1' in out, '注意 2' in out), (0, shown, False), out)
 
+    def check_with_readings(self, reads, on=True, picked=('reads',)):
+        """AI に読ませるチェックを 1 つ登録した場で check を流す"""
+        import coord_item_checks
+        import layers
+        real = layers.value
+        config = {'children': {'child-a': 'sess-a'}, 'reading_check': on}
+        with mock.patch.object(coord_checkpoint, 'find_child', return_value=(self.coord, config, 'child-a')), \
+                mock.patch.object(coord_item_checks, 'registered', side_effect=lambda n: [('reads', reads)] if n == 'PUBLISH_ERRORS' else []), \
+                mock.patch.object(layers, 'value', side_effect=lambda k, d=None: list(picked) if k == 'draft_readings' else real(k, d)):
+            return self.run_cli('check', 'scale')
+
+    def test_draft_is_read_before_it_goes_out(self):
+        """AI の指摘は、書いた側の下書きのチェックで注意として届き、止めない。同じ下書きは 1 回だけ読む"""
+        self.assertEqual(self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図'))[0], 0)
+        seen = []
+
+        def reads(item, enabled=False):
+            if not enabled:  # 形のチェックの並びでも呼ばれる (AI には読ませない)
+                return []
+            seen.append(item['title'])
+            return ['読めない所: 「縮尺の帯」']
+        for _ in range(2):
+            code, out = self.check_with_readings(reads)
+            self.assertEqual((code, '読めない所: 「縮尺の帯」' in out), (0, True), out)
+        self.assertEqual(len(seen), 1)
+        with open(os.path.join(self.dash, 'item-reader.jsonl'), encoding='utf-8') as f:
+            rows = [r for r in map(json.loads, f) if r.get('kind') == 'draft']
+        self.assertEqual([(r['name'], r['found']) for r in rows], [('scale', {'reads': ['読めない所: 「縮尺の帯」']})])
+
+    def test_draft_reading_is_off_or_broken_without_stopping(self):
+        self.assertEqual(self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図'))[0], 0)
+
+        def broken(item, enabled=False):
+            if enabled:
+                raise OSError('x')
+            return []
+        for kw in ({'on': False}, {'picked': ()}):
+            code, out = self.check_with_readings(broken, **kw)
+            self.assertEqual((code, '下書きを読ませられなかった' in out), (0, False), out)
+        code, out = self.check_with_readings(broken)
+        self.assertEqual((code, '下書きを読ませられなかった (OSError' in out), (0, True), out)
+
     def test_ask_with_a_path_looks_up_answers_by_the_item_name(self):
         self.ask({'acted': 'published', 'id': 'legend'}, name=os.path.join(self.root, '.scratch', 'coord-points', 'legend.json'))
         self.assertEqual(self.looked.args[0], 'legend')

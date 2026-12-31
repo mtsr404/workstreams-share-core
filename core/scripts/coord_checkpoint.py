@@ -20,6 +20,7 @@ crosscheck は、文か表を直して流し直す 2 回目の案から、why �
 git を使う (worktree の根を git rev-parse で引く)。
 """
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -219,7 +220,14 @@ def cmd_check(a, common, dash, root):
         # 出す前に止める 2 つの確認 (字数はモデル無し・呼び名は狭い質問)。今の読み手は記録だけ
         errors = small_check_errors(path, data.get('item') or {}, dash, a.child_key, a.name)
     if not errors:
-        found = reader_errors(path, data.get('item') or {}, dash, a.child_key, a.name)
+        import concurrent.futures
+        item = data.get('item') or {}
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:  # 読む AI どうしを並べ、待つ時間を足し合わせない
+            reading = pool.submit(draft_readings, path, item, a.config, dash, a.child_key, a.name)
+            found = reader_errors(path, item, dash, a.child_key, a.name)
+            told = reading.result()
+        if told:
+            print('注意 (止めない。一覧に出す前に直せる):\n  ' + '\n  '.join(told), file=sys.stderr)
         if found:
             # item_reader は記録だけ (止めない)。item_reader のモデルの比較を本人が見るまで
             print('注意 (止めない。item_reader の指摘を記録した。直せるなら直す):\n  ' + '\n  '.join(found), file=sys.stderr)
@@ -267,6 +275,47 @@ def small_check_errors(path, item, dash=None, child=None, name=None):
         except OSError:
             pass
     return rows
+
+
+def draft_readings(path, item, config, dash=None, child=None, name=None):
+    """一覧に出すときのチェックのうち、文を AI に読ませるもの (名前は値 draft_readings) を、書いた側の下書きのチェックで流し、注意の文を返す (止めない)。
+    一覧に出すときにだけ流すと、指摘が書いた側に届かず、文がそのまま残る。同じ下書きの 2 回目は読ませず、前の結果を返す。
+    渡した指摘は dashboard/item-reader.jsonl に kind=draft で残す (最後の文に残ったかを数える材料)"""
+    try:
+        import coord_item_checks  # noqa: E402  窓口のフォルダにある同じ版
+        import layers  # noqa: E402
+        names = layers.value('draft_readings') or []
+        checks = [(n, fn) for n, fn in coord_item_checks.registered('PUBLISH_ERRORS') if n in names]
+        if not checks or not (config or {}).get('reading_check'):
+            return []
+        kept = path[:-5] + '.readings.json'
+        texts = [read_text(x.get('path')) for x in item.get('acts') or [] if isinstance(x, dict) and x.get('kind') == 'copy']
+        digest = hashlib.sha256(json.dumps([{k: v for k, v in item.items() if k != 'models'}, texts], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        old = read_file(kept) if os.path.isfile(kept) else None
+        if (old or {}).get('digest') == digest:
+            return old.get('found') or []
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(len(checks)) as pool:
+            rows = list(zip([n for n, _ in checks], pool.map(lambda c: [str(e) for e in c[1](item, enabled=True) or []], checks)))
+        found = [e for _, errors in rows for e in errors]
+        with open(kept, 'w', encoding='utf-8') as f:
+            json.dump({'digest': digest, 'found': found}, f, ensure_ascii=False)
+        if dash:
+            with open(os.path.join(dash, READER_LOG), 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'child': child, 'name': name, 'title': item.get('title'), 'kind': 'draft',
+                                    'found': {n: errors for n, errors in rows if errors}}, ensure_ascii=False) + '\n')
+        return found
+    except Exception as e:  # noqa: BLE001  読ませられなくても、下書きのチェックは止めない
+        print(f'下書きを読ませられなかった ({type(e).__name__}: {str(e)[:120]})', file=sys.stderr)
+        return []
+
+
+def read_text(path):
+    try:
+        with open(str(path), encoding='utf-8') as f:
+            return f.read()
+    except (OSError, ValueError):
+        return ''
 
 
 def reader_context(item, dash, child, name):
