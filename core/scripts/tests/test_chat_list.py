@@ -56,6 +56,20 @@ console.log(JSON.stringify(out));"""
         self.assertIn('data-cf="wrong"', opened)
         self.assertNotIn('data-cf="no_reply"', opened)
 
+    def test_wide_table_carries_heads_for_narrow_screens(self):
+        # 3 列以上の表は、狭い幅で 1 行ずつ縦に並べる。見出しの行を隠すので、各セルが列の見出しを持つ。2 列の表は表のまま
+        wide = self.draw([self.pair(reply='前置き\n\n| 項目 | **前** "x" | 後 |\n|---|---|---|\n| 速さ | 遅い | 速い |')], opened=True)
+        self.assertIn('<table class="wide gap">', wide)
+        for cell in ('<td data-h="項目">速さ</td>', '<td data-h="前 &quot;x&quot;">遅い</td>', '<td data-h="後">速い</td>'):
+            self.assertIn(cell, wide)
+        two = self.draw([self.pair(reply='| 項目 | 値 |\n|---|---|\n| 速さ | 速い |')], opened=True)
+        self.assertIn('<table><tr>', two)
+
+    def test_table_cells_do_not_shrink_to_one_letter(self):
+        with open(INDEX, encoding='utf-8') as f:
+            html = f.read()
+        self.assertRegex(html, r'#chat-list\) th, :is\(\.todo \.md, #chat-list\) td \{ overflow-wrap:break-word; \}')
+
     def test_marks_are_dropped_when_folded_and_drawn_when_open(self):
         reply = '**大事**な話\n\n- 一つ目\n- 二つ目\n\n`cmd` を打つ <script>'
         folded, opened = self.draw([self.pair(reply=reply)]), self.draw([self.pair(reply=reply)], opened=True)

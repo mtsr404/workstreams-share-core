@@ -188,6 +188,19 @@
   .todo .md, .todo .how, .todo h3 { overflow-wrap:anywhere; }
   .todo .md th, .todo .md td { border:1px solid #E5E7EB; padding:5px 8px; vertical-align:top; text-align:left; }
   .todo .md th { background:#F3F4F6; }
+  /* 表のセルは 1 文字ずつに縮めない。:is(.todo .md, #chat-list) の overflow-wrap:anywhere を継ぐと、セルの最小の幅が 1 文字になる */
+  :is(.todo .md, #chat-list) th, :is(.todo .md, #chat-list) td { overflow-wrap:break-word; }
+  :is(.todo .md, #chat-list) th::after { content:""; display:block; width:4em; }  /* 列の幅の下限。短い列が 1 文字ずつ改行されないようにする */
+  @media (max-width:700px) {
+    :is(.todo .md, #chat-list) table.wide { overflow-x:visible; }
+    :is(.todo .md, #chat-list) table.wide tbody, :is(.todo .md, #chat-list) table.wide tr, :is(.todo .md, #chat-list) table.wide td { display:block; }
+    :is(.todo .md, #chat-list) table.wide tr:first-child { display:none; }
+    :is(.todo .md, #chat-list) table.wide tr { border:1px solid #E5E7EB; border-radius:6px; margin:0 0 8px; overflow:hidden; }
+    :is(.todo .md, #chat-list) table.wide td { border:0; border-top:1px solid #F3F4F6; overflow-wrap:anywhere; }
+    :is(.todo .md, #chat-list) table.wide td:first-child { border-top:0; background:#F9FAFB; font-weight:600; }
+    :is(.todo .md, #chat-list) table.wide td::before { content:attr(data-h); display:block; font-size:11px; font-weight:400; color:var(--sub); }
+    :is(.todo .md, #chat-list) table.wide td:empty { display:none; }
+  }
   .todo .md code { background:#F3F4F6; padding:1px 4px; border-radius:3px; font-size:12px; }
   .todo .how { margin:4px 0; color:var(--sub); white-space:pre-wrap; font-size:13px; }
   .todo .how a { color:var(--green); }
@@ -544,7 +557,11 @@ const mdLite = src => {
       const head = cells(line); const rows = []; i += 2;
       while (i < lines.length && isTableRow(lines[i])) rows.push(cells(lines[i++]));
       i--;
-      out.push(`<table${cls()}><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</table>`);
+      // 3 列以上の表は、スマホの幅で 1 行を 1 まとまりに縦へ並べる (wide)。各セルの上に出す列の見出しは data-h に持たせる
+      const names = head.map(c => c.replace(/\*\*|`/g, '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'));
+      const gapCls = cls() ? ' gap' : '';
+      const tcls = `${head.length > 2 ? ' wide' : ''}${gapCls}`.trim();
+      out.push(`<table${tcls ? ` class="${tcls}"` : ''}><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map((c, j) => `<td data-h="${names[j] || ''}">${inline(c)}</td>`).join('')}</tr>`).join('')}</table>`);
       continue;
     }
     if (!line.trim()) { close(); gap = true; continue; }
