@@ -8,11 +8,9 @@
 - 会話の始め: session_start_context (圧縮・始め直しの後に、窓口の決まりと要約と製品の言葉を戻す)
 - 選択肢のウィンドウ: ask_ui_reason (窓口・担当・監査役は、本人に問うことを一覧のチケットにする)
 - 下位のエージェントを立てる: subagent_step_reason (担当は、渡す作業を分けた作業 (step) として記録してから渡す)
-- PR を ready にするコマンド: pr_ready_refusal (レイヤーの登録 PR_READY_CHECKS が、ready の前に済ませる手順の抜けを止める)
 本人に見せる文は shown を通す (本人の原文の引用を外す。レイヤーが登録 SHOWN_TEXT_SCRUBS で消す言い方を足せる)。
 レイヤーの登録の並び (README の「登録できる名前」。全部の種類を KINDS の順につなぐ): SHOWN_TEXT_SCRUBS (文 → 直した文)・
-INTERRUPT_NOTES (届いた文 → 添える文か None)・STOP_MISREAD_CHECKS ((最後の文, 本人の文の一覧) → 差し戻す文か None)・
-PR_READY_CHECKS ((PR の番号か None, コマンドを流すフォルダ) → 止める理由の文か None)。
+INTERRUPT_NOTES (届いた文 → 添える文か None)・STOP_MISREAD_CHECKS ((最後の文, 本人の文の一覧) → 差し戻す文か None)。
 """
 import glob
 import hashlib
@@ -283,20 +281,6 @@ def ci_watch_rewrite(command):
     if not m:
         return None
     return cmd[:m.start()] + watch + (f' --repo-dir {shlex.quote(m.group(1))}' if m.group(1) else '') + cmd[m.end():]
-
-
-def pr_ready_refusal(command, cwd=None):
-    """PR を ready にするコマンド (コードホストのインターフェース codehost.pr_command の 'ready') の前に、レイヤーの登録 PR_READY_CHECKS を
-    順に流し、最初に止める理由の文。ready にしないコマンド・登録が無い・どれも止めなければ None。
-    ready の後にチェックが流れ直す往復を作らないよう、プロジェクトが ready の前に済ませると決めた手順 (ローカルのチェックの結果を残すなど) の抜けを止める"""
-    found = codehost.pr_command(command)
-    if not found or found[0] != 'ready':
-        return None
-    for fn in layer_fns('PR_READY_CHECKS'):
-        reason = layers.guarded(fn, 'ready の前のチェック')(found[1], cwd)
-        if reason:
-            return str(reason)
-    return None
 
 
 def subagent_step_reason(session, tool_name, tool_input, paths=None, lookup=open_steps_of, held=held_rows_of):

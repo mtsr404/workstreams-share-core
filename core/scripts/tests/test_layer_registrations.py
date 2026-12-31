@@ -78,12 +78,6 @@ def _draft_fills():
         coord_checkpoint.fill_plan(object(), os.path.join(d, 'draft.json'), {'item': dict(ITEM)})
 
 
-def _pr_ready():
-    # 試しの組み立てのコードホストのアダプターに左右されないよう、ready のコマンドと見分ける所を差し替える
-    with mock.patch.object(coord_turn_rules.codehost, 'pr_command', return_value=('ready', '12')):
-        coord_turn_rules.pr_ready_refusal('gh pr ready 12', '/nowhere')
-
-
 # 関数の並びの名前 → コアの読み手を呼ぶ試し
 def _workspace_placement():
     import coord_send_guard
@@ -125,7 +119,6 @@ READERS = {
     'INTERRUPT_NOTES': _interrupt,
     'STOP_MISREAD_CHECKS': _stop_misread,
     'WORKSPACE_SHAPE_CHECKS': _shape,
-    'PR_READY_CHECKS': _pr_ready,
     'WORD_CLOSE_CHECKS': lambda: __import__('coord_owner_words').close_errors('試しの発言', '試しのメモ'),
     'REMOTE_WORKTREE_RM': lambda: coord.remove_remote_worktrees({'kid-x': {'host': 'srv-x', 'path': '/x/kid-x'}}),
     'WORKSPACE_PLACEMENT': _workspace_placement,

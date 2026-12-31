@@ -30,7 +30,7 @@ opts は `--<鍵> <値>` にする (fields は `--json`)。値が None のキー
 
 - `repo_of_remote(url)`: リモートの URL (`github.com:<持ち主>/<リポジトリ>` か `github.com/…`) から「持ち主/リポジトリ」
 - `pr_url(repo, number)`: `https://github.com/<repo>/pull/<number>`。`PR_URL` はその正規表現
-- `pr_command(command)`: コマンドの文が `gh pr create|ready|merge` なら (動き, 番号)。draft に戻す `gh pr ready --undo` は数えない。承認の要る操作と ready の前のチェック (フック coord-pr-ready-guard) をフックが見分けるのに使う
+- `pr_command(command)`: コマンドの文が `gh pr create|ready|merge` なら (動き, 番号)。draft に戻す `gh pr ready --undo` は数えない。承認の要る操作をフックが見分けるのに使う
 - `ready_gate(number)` (インターフェース `codehost.ready_gate`): PR を ready にした後の CI の回が立つまで待つ。最後の ready の 60 秒以内前にその head を push していれば、同じワークフローの 2 つ目の回 (ready で流れる回) を待つ。push の回は draft のときの内容で流れるので、ready の時刻より後に立っても外せない。5 分待っても立たなければ、draft に戻して ready にし直す手順の文を返す。push の時刻は `repos/<持ち主>/<リポジトリ>/activity`、ready の時刻は PR の timeline から読む。`scripts/coord-ci-watch` が監視の前に呼ぶ
 - `TEXT_COMMAND`: コードホストへ文を書くコマンド (`gh pr|issue create|edit|comment`)。二重引用符の中のバッククォートのチェックに使う
 - `PR_REF` (インターフェース `codehost.pr_ref_pattern`): 担当の文の中の PR の番号の書き方 (`#<番号>`)。CI の結果を待つ担当の PR を引く

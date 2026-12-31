@@ -221,7 +221,7 @@ def note_order(item, published_at, is_merged=merged):
 
 def approval_items(pr, state):
     """PR pr の番号を持つ承認のチケット {id: チケット}。
-    PR が 2 本以上のチケットは、文字で並べた欄の最後の 1 本でだけ見つかり、配列の欄では見つからない (わざとこのまま)。ほかの PR は、窓口が見せたコミットと今の頭を比べて順番の表に書いて通す"""
+    1 枚で複数の PR を聞くときは、文字で並べた欄の最後の 1 本でだけ見つかり、配列の欄では見つからない (わざとこのまま)。ほかの PR は、窓口が見せたコミットと今の頭を比べて順番の表に書いて通す"""
     return {t.get('id'): t for k in ('questions', 'todo_waiting', 'todo_drafts', 'todo') for t in state.get(k) or []
             if isinstance(t, dict) and pr_number(t.get('pr')) == pr and ordered_item(t)}
 

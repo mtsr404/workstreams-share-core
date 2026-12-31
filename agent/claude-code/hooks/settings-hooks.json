@@ -134,16 +134,6 @@
       "timeout": 5
      }
     ]
-   },
-   {
-    "matcher": "Bash",
-    "hooks": [
-     {
-      "type": "command",
-      "command": "\"${WORKSTREAMS_PYTHON:-python3}\" \"$WORKSTREAMS_HOOKS/coord-pr-ready-guard.py\"",
-      "timeout": 20
-     }
-    ]
    }
   ],
   "PostToolUse": [

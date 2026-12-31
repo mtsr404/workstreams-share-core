@@ -35,7 +35,6 @@
 | coord-after-compact.py | SessionStart (compact・clear・startup) | 圧縮・始め直しの後に、窓口の決まりの要点と要約を戻す |
 | coord-child-status-guard.py | PreToolUse・PostToolUse (Bash) | 担当と窓口の打つコマンドを流す前に確認、流れ終えた送り文を数える |
 | coord-self-reply-guard.py | PreToolUse (Bash) | 窓口が自分への自動の通知に返すのを止める |
-| coord-pr-ready-guard.py | PreToolUse (Bash) | PR を ready にする前に、プロジェクトが ready の前に済ませると決めた手順の抜けを止める (レイヤーの登録 `PR_READY_CHECKS`) |
 | coord-no-ask-ui.py | PreToolUse (AskUserQuestion) | 窓口・担当・監査役のセッションに選択肢のウィンドウを出させない |
 | coord-step-guard.py | PreToolUse (Agent・Task) | 担当がサブエージェントに渡す作業を、分けた作業 (coord-report step add) として記録してから渡させる (依頼の文の「step: <id>」がその担当の開いた作業か) |
 | coord-ci-watch-guard.py | PreToolUse (Monitor) | 裏の監視にプロジェクトの CI 待ちのスクリプト (値 ci_watch_script) を直に渡したら、止めずに coord-ci-watch を通す形に書き換える (通った回の行で担当を起こさない) |

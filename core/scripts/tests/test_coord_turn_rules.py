@@ -519,34 +519,5 @@ class Shown(unittest.TestCase):
 
 
 
-class PrReadyRefusal(unittest.TestCase):
-    """PR を ready にするコマンドの前に、レイヤーの登録 PR_READY_CHECKS を流す (フック coord-pr-ready-guard)"""
-
-    def refusal(self, command, fns, kind=('ready', '12')):
-        with mock.patch.object(rules.codehost, 'pr_command', return_value=kind), \
-                mock.patch.object(rules, 'layer_fns', return_value=fns):
-            return rules.pr_ready_refusal(command, '/w/a')
-
-    def test_first_reason_of_the_layers_stops(self):
-        seen = []
-
-        def quiet(number, cwd):
-            seen.append((number, cwd))
-
-        self.assertEqual(self.refusal('gh pr ready 12', [quiet, lambda n, c: '先にローカルの検査の結果を残す', lambda n, c: '二つ目']),
-                         '先にローカルの検査の結果を残す')
-        self.assertEqual(seen, [('12', '/w/a')])
-
-    def test_other_commands_and_no_reason_pass(self):
-        self.assertIsNone(self.refusal('gh pr merge 12', [lambda n, c: '止める'], kind=('merge', '12')))
-        self.assertIsNone(self.refusal('ls', [lambda n, c: '止める'], kind=None))
-        self.assertIsNone(self.refusal('gh pr ready 12', [lambda n, c: None]))
-
-    def test_a_broken_layer_check_does_not_stop(self):
-        def boom(n, c):
-            raise RuntimeError('壊れた検査')
-        self.assertIsNone(self.refusal('gh pr ready 12', [boom]))
-
-
 if __name__ == '__main__':
     unittest.main()
