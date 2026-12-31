@@ -837,7 +837,7 @@ def session_transcripts(worktree_path, session, roots=None):
     return [p for folder in _transcript_folders(worktree_path, roots) for p in glob.glob(os.path.join(folder, f'{session}.jsonl'))]
 
 
-def _hook_settings_files():
+def hook_settings_files():
     """フックを登録する設定のファイル: 持ち主の設定 (~/<agent_settings_file>) と、実行環境がアカウントごとに分けた設定の保存先の settings.json (あるものだけ)"""
     rel = _v().get('agent_settings_file') or '.claude/settings.json'
     files = [os.path.join(os.path.expanduser('~'), rel)]
@@ -852,7 +852,7 @@ def install_hooks(hooks_dir, apply=True, settings_files=None):
     reg = json.load(open(os.path.join(hooks_dir, 'settings-hooks.json'), encoding='utf-8'))['hooks']
     hd = os.path.abspath(hooks_dir)
     out = []
-    for path in settings_files or _hook_settings_files():
+    for path in settings_files or hook_settings_files():
         cfg = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
         have = cfg.setdefault('hooks', {})
         added = []
