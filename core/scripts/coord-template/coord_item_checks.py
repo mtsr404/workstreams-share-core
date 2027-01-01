@@ -1137,6 +1137,24 @@ def field_name_in_text_warnings(item):
             '「下の○○のボタン」「確認したこと」など、画面に出ている言葉で指す' + layers.note('field_name_in_text_warnings')]
 
 
+# 一覧のチケットを読むのは持ち主なので、持ち主を「本人」と呼ぶと第三者の話に読める。持ち主でない人 (社員など) を指す「本人」は除く
+NOT_READER_PERSON = re.compile(r'本人確認|足した本人|作った本人|社員本人|部署や本人|本人のみ|本人だけ|本人の(名前|判定|範囲|端末|記録|メール)|本人に(届|返|入力)|本人が打っ|本人が残|本人を主語')
+
+
+def reader_as_third_person_warnings(item):
+    """題・決めること・本文・本人に聞く理由・選択肢に、読む人を指す「本人」があるときの注意"""
+    texts = [str(item.get(k) or '') for k in ('title', 'decide', 'why', 'why_owner')] + [
+        str(o.get('label', '')) + ' ' + str(o.get('description', '')) for o in (item.get('options') or []) if isinstance(o, dict)]
+    for text in texts:
+        rest = NOT_READER_PERSON.sub('', text)
+        i = rest.find('本人')
+        if i >= 0:
+            around = rest[max(0, i - 10):i + 12].replace('\n', ' ')
+            return [f'読むのは本人なのに「本人」と書いている (「{around}」)。「あなた」にする (社員など、読む人でない人を指すならそのままでよい)'
+                    + layers.note('reader_as_third_person_warnings')]
+    return []
+
+
 # ---- チェックの登録 ----
 # コアの一覧のあとに、レイヤーのアダプターの同じ名前の一覧を layers.KINDS の順で流す。足すときは一覧に名前を足せば、出すときと書き換えのときの両方に効く
 
@@ -1148,7 +1166,7 @@ CTX_KEYS = ('answers', 'state', 'items_by_id', 'owner_notes', 'owner_times', 'en
 
 # チケットを出す・直すときに回す、止めない注意の一覧
 ITEM_WARNINGS = ('frozen_video_warnings', 'steps_not_procedure_warnings', 'handoff_without_open_warnings', 'ship_with_failed_check_warnings', 'visual_without_picture_warnings',
-                 'no_options_warnings', 'field_name_in_text_warnings',
+                 'no_options_warnings', 'field_name_in_text_warnings', 'reader_as_third_person_warnings',
                  'stale_run_evidence_warnings', 'recommend_with_bad_counts_warnings',
                  'past_no_build_warnings', 'bundled_features_warnings', 'page_url_without_open_warnings')
 
