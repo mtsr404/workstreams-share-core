@@ -1661,7 +1661,7 @@ def stalled_run(a):
     """止まっているタスクの洗い出しを今すぐ流す (監視は coord_stalled.sweep_slots() の時刻に自分で流す)"""
     import coord_stalled
     r = coord_stalled.run_sweep()
-    print(f"洗い出した ({r['at']}): 開いているタスク {r['open_rows']} 件のうち止まっている {len(r['rows'])} 件")
+    print(f"洗い出した ({r['at']}): 開いているタスク {r['open_rows']} 件のうち止まっている {len(r['rows'])} 件 (待っているだけなので外した {len(r['waiting'])} 件)")
     for line in coord_stalled.lines(r['rows']):
         print('  ' + line)
     print(coord_stalled.HANDLE)

@@ -6,6 +6,9 @@
 ここでは、その分け方を決まった時刻 (sweep_slots()) に自動で LLM に流させ、E (止まっている) のタスクを残す。
 窓口が手を打つ (担当へタスクの id を入れて送る・保留にする・閉じる・状態を書き直す) まで、監視が 3 時間ごとに通知し直す。
 語で拾う形は取りこぼしが多いので使わない。
+
+LLM が止まっていると言っても、決まりどおり待っている物 (PR を入れる順番の前が残っている・担当が「待っている」と返した物がまだ変わっていない) は出さない。
+外した物は結果と記録の waiting に理由と一緒に残し、外し過ぎていないかを後で見られるようにする。
 """
 import json
 import os
@@ -13,6 +16,8 @@ import re
 import time
 
 import agent
+import coord_ask_gates
+import coord_common
 import layers
 import coord_trials
 
@@ -45,13 +50,15 @@ PROMPT_BODY = """、AI の窓口が複数の担当 (<CHILD>のセッション) �
 - cards: 今の担当のカード (stage・now・next・note)。archived は閉じた担当の名前
 - todo: 本人の一覧に出ているチケット。waiting: 本人に見えない待ちのチケット (本人の答えは来ない)
 - answers: 直近の本人の答え (choices・note)
+- merge_order: 窓口が決めた PR を入れる順番 (済んだ物は無い)。state は ask=本人の答え待ち・wait=前の PR 待ち・hold=note の理由で止めている・go=今入れてよい。after は前に入れる PR
 - now: 今の時刻
 
 開いている全部のタスクを、次のどれかに分ける。
   A 作業中: 担当のカードの now・next がその件で、今日動いている
   B 本人の答え待ちで、本人の一覧 (todo) に質問が出ている
   C 本人が保留・やらないと言った (原文がタスクか答えにある)。セクションが on_hold のタスクは C
-  D 外の出来事待ち (会議・他の人・リリース) で、待つ相手と見直しの日がはっきりしていて、その日が過ぎていない
+  D 外の出来事待ち (会議・他の人・リリース) で、待つ相手と見直しの日がはっきりしていて、その日が過ぎていない。
+    merge_order で前に並ぶ PR がまだ済んでいない作業もここ (go なのにだれも動かしていない物・待つ理由がもう無くなった hold は E)
   E 止まっている: 上のどれでもない。例: 待つ担当がいない・閉じた・別の作業をしている / 渡した跡が無い /
     本人の一覧に質問が無いのに「本人待ち」/ 待っていた答えや出来事はもう済んでいる / 見直しの日・期限・「来週」が過ぎた /
     窓口が決めると書いたまま決めていない / 「変化なし」の転記が続いている
@@ -80,7 +87,69 @@ def _cut(text, n):
     return ' '.join(str(text or '').split())[:n]
 
 
-def snapshot(state, answers, config, now_str):
+AFTER_CLAUSE = re.compile(r'[^。、]*?(?:(?<!こ)の|った)後')
+
+
+def order_earlier(rows):
+    """順番の表で、前に入れる PR がまだ残っている PR {PR: [前の PR]}。前の PR は after の欄と、note の「… の後」に出る番号のうち、表に済んでいない行がある物。
+    今入れてよい行 (go) は、待つ物が無いので入れない。互いに待ち合う PR も、待っていても順番が来ないので入れない"""
+    refs = coord_common.pr_field_refs
+    left = {(refs(r.get('pr')) or [''])[0]: r for r in rows if isinstance(r, dict) and r.get('state') != 'done'}
+    out = {}
+    for ref, r in left.items():
+        named = refs(r.get('after')) + [x for clause in AFTER_CLAUSE.findall(str(r.get('note') or '')) for n in coord_common.text_pr_refs(clause) for x in refs(n)]
+        before = [x for x in dict.fromkeys(named) if x in left and x != ref]
+        if ref and before and r.get('state') != 'go':
+            out[ref] = before
+    return {ref: before for ref, before in out.items() if not _waits_on_itself(ref, out)}
+
+
+def _waits_on_itself(ref, earlier):
+    """前の PR をたどると自分に戻るか"""
+    seen, rest = set(), list(earlier[ref])
+    while rest:
+        x = rest.pop()
+        if x == ref:
+            return True
+        if x not in seen:
+            seen.add(x)
+            rest += earlier.get(x) or []
+    return False
+
+
+def waiting_reason(row, state, earlier, now_s, pr=None):
+    """タスクが決まりどおり待っているなら、その理由。待っていなければ空。
+    待ちに数えるのは、順番の表で前の PR が残っている物と、担当が「待っている」と返し、待つ物 (一覧のチケット・ほかの PR・書いた時刻) がまだ変わっていない物。
+    持つ担当がもういないタスクは、だれも待っていないので数えない"""
+    import coord_movers
+    import sync_notices
+    mover = row.get('mover') if isinstance(row.get('mover'), dict) else {}
+    child = mover.get('name') if mover.get('kind') == 'child' else ''
+    if child and child not in {c.get('key') for c in state.get('children') or [] if isinstance(c, dict)}:
+        return ''
+    own = coord_common.pr_field_refs(row.get('pr'))
+    before = next((earlier[p] for p in own if p in earlier), None)
+    if before:
+        return f"順番の表で {'・'.join(before)} の後"
+    text = str(row.get('status') or '')
+    if not child or f'{child}:' not in text or not SAID_WAITING.search(text):
+        return ''
+    # 自分の PR が開いているだけでは待ちに数えない (入れてよいのに、だれも入れていない物を見落とす)
+    others = {ref: st for ref, st in (sync_notices.row_pr_states(state, row, pr) or {}).items() if ref not in {str(p).lstrip('#') for p in own}}
+    item = sync_notices.child_row_waits_on_open_item(state, row, prs=others or None)
+    if item:
+        return f'一覧のチケット {item} の答え'
+    still = [ref for ref, (is_open, _) in others.items() if is_open]
+    if still:
+        return f"PR {'・'.join(still)} が入るのを待つ"
+    look = coord_movers.next_look(text, now_s)
+    return f'担当が {look} に見ると返した' if look else ''
+
+
+SAID_WAITING = re.compile(r'待[ちつっ]')
+
+
+def snapshot(state, answers, config, now_str, order=()):
     """LLM に渡す材料。長い欄は切る。保留のセクション (on_hold) は、止まっていても拾わない決まりなので渡さない"""
     rows = []
     for sec, items in (state.get('ledger') or {}).items():
@@ -98,6 +167,8 @@ def snapshot(state, answers, config, now_str):
             'todo': [{'id': t.get('id'), 'child': t.get('child'), 'title': _cut(t.get('title'), 80)} for t in state.get('todo') or []],
             'waiting': [{'id': t.get('id'), 'child': t.get('child'), 'title': _cut(t.get('title'), 80), 'since': t.get('waiting_since'),
                          'reason': _cut(t.get('waiting_reason'), 150)} for t in state.get('todo_waiting') or []],
+            'merge_order': [{'pr': r.get('pr'), 'state': r.get('state'), 'after': r.get('after'), 'note': _cut(r.get('note'), 160)}
+                            for r in order if isinstance(r, dict) and r.get('state') != 'done'],
             'answers': recent}
 
 
@@ -123,21 +194,26 @@ def parse(raw, snap):
 
 
 @coord_trials.judged  # LLM を呼ぶ判定。試しの間は時間とトークンを残す
-def run_sweep(run=None, now_s=None, state=None, answers=None, config=None):
+def run_sweep(run=None, now_s=None, state=None, answers=None, config=None, order=None, pr=None):
     """洗い出しを 1 回流して SWEEP に書く。書いた内容を返す"""
     now_s = time.time() if now_s is None else now_s
     now_str = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now_s))
     state = read_json(STATE, {}) if state is None else state
     answers = read_json(ANSWERS, []) if answers is None else answers
     config = load_config() if config is None else config
-    snap = snapshot(state, answers, config, now_str)
+    order = coord_ask_gates.order_rows() if order is None else order
+    snap = snapshot(state, answers, config, now_str, order)
     text = prompt() + json.dumps(snap, ensure_ascii=False)
     started = time.time()
     rows, counts = parse((run or run_llm)(text), snap)
-    result = {'at': now_str, 'rows': rows, 'counts': counts, 'open_rows': len(snap['ledger_rows'])}
+    now_rows, earlier = open_rows(state), order_earlier(order)
+    reasons = {r['id']: waiting_reason(now_rows[r['id']][1], state, earlier, now_s, pr) for r in rows}
+    waiting = [{'id': r['id'], 'why': reasons[r['id']]} for r in rows if reasons[r['id']]]
+    rows = [r for r in rows if not reasons[r['id']]]
+    result = {'at': now_str, 'rows': rows, 'waiting': waiting, 'counts': counts, 'open_rows': len(snap['ledger_rows'])}
     write_json_atomic(SWEEP, result)
     # 流し方が見合うかを本人に見せるため、拾えた件と使った枠 (流した回数・時間・渡した文の長さ) を毎回残す
-    append_log(SWEEP_LOG, {'at': now_str, 'found': [r['id'] for r in rows], 'open_rows': len(snap['ledger_rows']),
+    append_log(SWEEP_LOG, {'at': now_str, 'found': [r['id'] for r in rows], 'waiting': waiting, 'open_rows': len(snap['ledger_rows']),
                            'open_ids': [r['id'] for r in snap['ledger_rows']], 'model': SWEEP_MODEL,
                            'elapsed_s': round(time.time() - started, 1), 'prompt_chars': len(text)})
     return result

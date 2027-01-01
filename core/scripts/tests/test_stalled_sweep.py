@@ -56,6 +56,64 @@ class Parse(unittest.TestCase):
         self.assertEqual([r['id'] for r in snap['ledger_rows']], ['row-p', 'row-q'])  # 保留のタスクは渡さない
 
 
+class Waiting(unittest.TestCase):
+    """LLM が止まっていると言っても、決まりどおり待っている物は出さない"""
+    OPEN, MERGED = {'state': 'open'}, {'state': 'merged'}
+
+    def setUp(self):
+        self.now = time.mktime(time.strptime(NOW, '%Y-%m-%d %H:%M:%S'))
+        self.prs = {}
+
+    def reason(self, status='', order=(), pr=None, todo=(), mover='child-a'):
+        row = {'id': 'row-p', 'status': status, 'pr': pr, 'mover': {'kind': 'child', 'name': mover}}
+        s = {'children': [{'key': 'child-a'}], 'todo': [{'id': i, 'status': 'open'} for i in todo], 'ledger': {'shelf': [row]}}
+        return cs.waiting_reason(row, s, cs.order_earlier(list(order)), self.now, lambda n: self.prs.get(str(n).lstrip('#'), self.OPEN))
+
+    def test_earlier_prs_come_from_the_field_and_the_note(self):
+        order = [{'pr': '301', 'state': 'hold', 'note': '部品の更新の後'}, {'pr': '302', 'state': 'wait', 'after': '301'},
+                 {'pr': '303', 'state': 'ask', 'note': '#301 と #302 の両方が入った後。#304 より先'}, {'pr': '304', 'state': 'go', 'after': '302'},
+                 {'pr': '305', 'state': 'wait', 'after': '300'}, {'pr': '300', 'state': 'done'}, {'pr': '306', 'state': 'hold', 'note': '#307 はこの後'}, {'pr': '307', 'state': 'hold'}]
+        self.assertEqual(cs.order_earlier(order), {'#302': ['#301'], '#303': ['#301', '#302']})
+
+    def test_prs_that_wait_for_each_other_are_not_waiting(self):
+        self.assertEqual(cs.order_earlier([{'pr': '301', 'state': 'wait', 'after': '302'}, {'pr': '302', 'state': 'wait', 'after': '301'},
+                                           {'pr': '303', 'state': 'wait', 'after': '301'}]), {'#303': ['#301']})
+
+    def test_a_pr_behind_another_is_waiting_until_the_other_lands(self):
+        order = [{'pr': '301', 'state': 'go'}, {'pr': '302', 'state': 'wait', 'after': '301'}]
+        self.assertIn('#301', self.reason(pr='#302', order=order))
+        self.assertEqual(self.reason(pr='#301', order=order), '')  # 今入れてよいのに、だれも入れていない
+        order[0]['state'] = 'done'
+        self.assertEqual(self.reason(pr='#302', order=order), '')
+
+    def test_said_waiting_holds_until_the_awaited_thing_changes(self):
+        ticket = '2015-03-08 child-a: row-p 続ける: item-b の答えを待つ'
+        self.assertIn('item-b', self.reason(ticket, todo=['item-b']))
+        self.assertEqual(self.reason(ticket), '')  # 答えが出て一覧から消えた
+        other = '2015-03-08 child-a: row-p 続ける: #301 が入ってから始めるので待つ'
+        self.assertIn('301', self.reason(other))
+        self.prs['301'] = self.MERGED
+        self.assertEqual(self.reason(other), '')
+
+    def test_said_time_holds_until_it_passes(self):
+        text = '2015-03-08 child-a: row-p 続ける: 計測のデータがたまるのを待つ。次は 2015-03-{} 10:00 に見る'
+        self.assertIn('2015-03-10 10:00', self.reason(text.format('10')))
+        self.assertEqual(self.reason(text.format('08')), '')
+
+    def test_not_waiting(self):
+        for name, kw in (('自分の PR が開いているだけ', {'status': '2015-03-08 child-a: row-p 続ける: #301 が入ったら閉じるので待つ', 'pr': '#301'}),
+                         ('待つと書いていない', {'status': '2015-03-08 child-a: row-p 続ける: item-b を作っている', 'todo': ['item-b']}),
+                         ('ほかの人が書いた文', {'status': 'item-b の答えを待つ', 'todo': ['item-b']}),
+                         ('担当がもういない', {'status': '2015-03-08 child-z: row-p 続ける: item-b の答えを待つ', 'todo': ['item-b'], 'mover': 'child-z'})):
+            with self.subTest(name):
+                self.assertEqual(self.reason(**kw), '')
+
+    def test_the_order_is_given_without_finished_rows(self):
+        snap = cs.snapshot(state(), [], {}, NOW, [{'pr': '301', 'state': 'done'}, {'pr': '302', 'state': 'wait', 'after': '301', 'note': '次'}])
+        self.assertEqual(snap['merge_order'], [{'pr': '302', 'state': 'wait', 'after': '301', 'note': '次'}])
+        self.assertIn('merge_order', cs.prompt())
+
+
 class Unresolved(unittest.TestCase):
     def sweep(self):
         snap = cs.snapshot(state(), [], {}, NOW)
@@ -145,10 +203,20 @@ class Effectiveness(unittest.TestCase):
 
     def test_every_sweep_leaves_what_it_found_and_what_it_used(self):
         cs.run_sweep(run=lambda text: reply([{'id': 'row-p', 'what': 'ラベルの文字', 'why': '担当が決まっていない', 'quote': '2015-03-07 変化なし'}]),
-                     now_s=time.mktime(time.strptime(NOW, '%Y-%m-%d %H:%M:%S')), state=state(), answers=[], config={})
+                     now_s=time.mktime(time.strptime(NOW, '%Y-%m-%d %H:%M:%S')), state=state(), answers=[], config={}, order=[])
         [row] = cs._rows(cs.SWEEP_LOG)
         self.assertEqual((row['found'], row['open_rows'], row['model']), (['row-p'], 2, cs.SWEEP_MODEL))
         self.assertGreater(row['prompt_chars'], 0)
+
+    def test_waiting_rows_are_left_out_and_kept_on_record(self):
+        s = state()
+        s['ledger']['shelf'][0]['pr'] = '#302'
+        found = [{'id': i, 'what': '作業', 'why': '動いていない', 'quote': q} for i, q in (('row-p', '2015-03-07 変化なし'), ('row-q', 'child-z の表は一覧に無い'))]
+        r = cs.run_sweep(run=lambda text: reply(found), now_s=time.mktime(time.strptime(NOW, '%Y-%m-%d %H:%M:%S')), state=s, answers=[], config={},
+                         order=[{'pr': '301', 'state': 'ask'}, {'pr': '302', 'state': 'wait', 'after': '301'}])
+        self.assertEqual(([x['id'] for x in r['rows']], [x['id'] for x in r['waiting']]), (['row-q'], ['row-p']))
+        [row] = cs._rows(cs.SWEEP_LOG)
+        self.assertEqual((row['found'], row['waiting']), (['row-q'], r['waiting']))
 
     def test_sensitivity_and_specificity_from_verdicts_and_owner_misses(self):
         log = [{'found': ['a', 'b', 'c'], 'open_rows': 10, 'elapsed_s': 20, 'prompt_chars': 1000}]
@@ -177,7 +245,7 @@ class Effectiveness(unittest.TestCase):
         self.assertEqual(e['tn'], 1)
 
     def test_run_sweep_logs_the_open_row_ids(self):
-        cs.run_sweep(run=lambda text: '{"stalled": []}', now_s=time.mktime(time.strptime(NOW, '%Y-%m-%d %H:%M:%S')), state=state(), answers=[], config={})
+        cs.run_sweep(run=lambda text: '{"stalled": []}', now_s=time.mktime(time.strptime(NOW, '%Y-%m-%d %H:%M:%S')), state=state(), answers=[], config={}, order=[])
         [row] = cs._rows(cs.SWEEP_LOG)
         self.assertEqual(len(row['open_ids']), row['open_rows'])
 
