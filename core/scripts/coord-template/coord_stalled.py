@@ -9,6 +9,7 @@
 
 LLM が止まっていると言っても、決まりどおり待っている物 (PR を入れる順番の前が残っている・担当が「待っている」と返した物がまだ変わっていない) は出さない。
 外した物は結果と記録の waiting に理由と一緒に残し、外し過ぎていないかを後で見られるようにする。
+「次に見る時刻」だけを理由に外した物は、その時刻を先へ書き直していたら、次の回では外さない (延ばし続けるだけで、ずっと出なくなるのを防ぐ)。
 """
 import json
 import os
@@ -46,9 +47,9 @@ PROMPT_BODY = """、AI の窓口が複数の担当 (<CHILD>のセッション) �
 止まっている作業 (誰も手を動かしておらず、本人が「やらない」「保留」と言ってもいないもの) を漏れなく洗い出す。
 
 材料:
-- ledger_rows: 作業の記録の開いているタスク (what・needs・status・revisit_at・blocked_by。blocked_by の on が待つ相手)
+- ledger_rows: 作業の記録の開いているタスク (what・needs・status・revisit_at・blocked_by・mover。blocked_by の on が待つ相手。mover は今の持ち主で、name は担当かチケットの名前、at は渡した時刻)
 - cards: 今の担当のカード (stage・now・next・note)。archived は閉じた担当の名前
-- todo: 本人の一覧に出ているチケット。waiting: 本人に見えない待ちのチケット (本人の答えは来ない)
+- todo: 本人の一覧に出ているチケット (task はそのチケットで聞いているタスクの id)。waiting: 本人に見えない待ちのチケット (本人の答えは来ない)
 - answers: 直近の本人の答え (choices・note)
 - merge_order: 窓口が決めた PR を入れる順番 (済んだ物は無い)。state は ask=本人の答え待ち・wait=前の PR 待ち・hold=note の理由で止めている・go=今入れてよい。after は前に入れる PR
 - now: 今の時刻
@@ -117,13 +118,16 @@ def _waits_on_itself(ref, earlier):
     return False
 
 
-def waiting_reason(row, state, earlier, now_s, pr=None):
-    """タスクが決まりどおり待っているなら、その理由。待っていなければ空。
+def waiting_reason(row, state, earlier, now_s, pr=None, put_off=()):
+    """タスクが決まりどおり待っているなら、その理由。待っていなければ空。put_off は、前の回に外す理由にした「次に見る時刻」。
+    本人のチケットが持ち主のタスクは、そのチケットが一覧に開いている間だけ待ちに数える。
     待ちに数えるのは、順番の表で前の PR が残っている物と、担当が「待っている」と返し、待つ物 (一覧のチケット・ほかの PR・書いた時刻) がまだ変わっていない物。
     持つ担当がもういないタスクは、だれも待っていないので数えない"""
     import coord_movers
     import sync_notices
     mover = row.get('mover') if isinstance(row.get('mover'), dict) else {}
+    if mover.get('kind') == 'owner' and mover.get('name') in sync_notices.open_item_ids(state):
+        return f"一覧のチケット {mover['name']} の答え"
     child = mover.get('name') if mover.get('kind') == 'child' else ''
     if child and child not in {c.get('key') for c in state.get('children') or [] if isinstance(c, dict)}:
         return ''
@@ -143,7 +147,21 @@ def waiting_reason(row, state, earlier, now_s, pr=None):
     if still:
         return f"PR {'・'.join(still)} が入るのを待つ"
     look = coord_movers.next_look(text, now_s)
-    return f'担当が {look} に見ると返した' if look else ''
+    return LOOK_SAID.format(look) if look and not set(put_off) - {look} else ''
+
+
+LOOK_SAID = '担当が {} に見ると返した'
+
+
+def looks_used(log):
+    """これまでの回で、外す理由にした「次に見る時刻」 {タスクの id: {時刻}}"""
+    said = re.compile(re.escape(LOOK_SAID).replace(r'\{\}', '(.+)'))
+    out = {}
+    for w in (w for r in log for w in r.get('waiting') or []):
+        m = said.fullmatch(str(w.get('why') or ''))
+        if m:
+            out.setdefault(w.get('id'), set()).add(m.group(1))
+    return out
 
 
 SAID_WAITING = re.compile(r'待[ちつっ]')
@@ -156,15 +174,17 @@ def snapshot(state, answers, config, now_str, order=()):
         for r in items if isinstance(items, list) and sec != 'on_hold' else []:
             rows.append({'id': r.get('id'), 'section': sec, 'what': _cut(r.get('what'), 300), 'needs': _cut(r.get('needs'), 200),
                          'status': _cut(r.get('status'), 400), 'revisit_at': r.get('revisit_at'), 'added_at': r.get('added_at'),
+                         'mover': {k: v for k, v in (r.get('mover') or {}).items() if k in ('kind', 'name', 'at')} if isinstance(r.get('mover'), dict) else None,
                          'blocked_by': [{'on': b.get('on'), 'what': _cut(b.get('what'), 100), 'at': b.get('at')} for b in r.get('blocked_by') or []]})
     cards = [{'key': c.get('key'), 'stage': c.get('stage'), 'phase': c.get('phase'), 'now': _cut(c.get('now'), 200),
               'next': _cut(c.get('next'), 200), 'note': _cut(c.get('note'), 200)} for c in state.get('children') or []]
+    kids = {c.get('key') for c in state.get('children') or []}
     cutoff = time.strftime('%Y-%m-%d', time.localtime(time.mktime(time.strptime(now_str[:10], '%Y-%m-%d')) - ANSWER_DAYS * 86400))
     recent = [{'item': a.get('question_id'), 'at': a.get('at'), 'choices': a.get('choices'), 'note': _cut(a.get('note'), 200)}
               for a in answers if str(a.get('at') or '') >= cutoff]
     return {'now': now_str, 'ledger_rows': rows, 'cards': cards,
             'archived': sorted({c.get('key') for c in state.get('children_archived') or []} - set((config or {}).get('children') or {})),
-            'todo': [{'id': t.get('id'), 'child': t.get('child'), 'title': _cut(t.get('title'), 80)} for t in state.get('todo') or []],
+            'todo': [{'id': t.get('id'), 'child': t.get('child'), 'title': _cut(t.get('title'), 80), 'task': coord_common.item_task(t, kids)} for t in state.get('todo') or []],
             'waiting': [{'id': t.get('id'), 'child': t.get('child'), 'title': _cut(t.get('title'), 80), 'since': t.get('waiting_since'),
                          'reason': _cut(t.get('waiting_reason'), 150)} for t in state.get('todo_waiting') or []],
             'merge_order': [{'pr': r.get('pr'), 'state': r.get('state'), 'after': r.get('after'), 'note': _cut(r.get('note'), 160)}
@@ -206,8 +226,8 @@ def run_sweep(run=None, now_s=None, state=None, answers=None, config=None, order
     text = prompt() + json.dumps(snap, ensure_ascii=False)
     started = time.time()
     rows, counts = parse((run or run_llm)(text), snap)
-    now_rows, earlier = open_rows(state), order_earlier(order)
-    reasons = {r['id']: waiting_reason(now_rows[r['id']][1], state, earlier, now_s, pr) for r in rows}
+    now_rows, earlier, looks = open_rows(state), order_earlier(order), looks_used(_rows(SWEEP_LOG))
+    reasons = {r['id']: waiting_reason(now_rows[r['id']][1], state, earlier, now_s, pr, looks.get(r['id'], ())) for r in rows}
     waiting = [{'id': r['id'], 'why': reasons[r['id']]} for r in rows if reasons[r['id']]]
     rows = [r for r in rows if not reasons[r['id']]]
     result = {'at': now_str, 'rows': rows, 'waiting': waiting, 'counts': counts, 'open_rows': len(snap['ledger_rows'])}

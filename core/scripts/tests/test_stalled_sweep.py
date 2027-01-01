@@ -100,6 +100,33 @@ class Waiting(unittest.TestCase):
         self.assertIn('2015-03-10 10:00', self.reason(text.format('10')))
         self.assertEqual(self.reason(text.format('08')), '')
 
+    def test_a_row_held_by_an_open_ticket_waits_for_the_answer(self):
+        s = {'children': [], 'todo': [{'id': 'item-b', 'status': 'open'}]}
+        row = {'id': 'row-p', 'status': '答えも作業もまだ', 'mover': {'kind': 'owner', 'name': 'item-b'}}
+        self.assertIn('item-b', cs.waiting_reason(row, s, {}, self.now))
+        s['todo'] = []
+        self.assertEqual(cs.waiting_reason(row, s, {}, self.now), '')  # 答えが出て一覧から消えた
+
+    def test_a_look_time_put_off_again_is_not_waiting(self):
+        s = {'children': [{'key': 'child-a'}], 'todo': []}
+        row = {'id': 'row-p', 'status': '2015-03-08 child-a: row-p 続ける: 計測のデータがたまるのを待つ。次は 2015-03-10 10:00 に見る',
+               'mover': {'kind': 'child', 'name': 'child-a'}}
+        first = cs.waiting_reason(row, s, {}, self.now)
+        log = [{'waiting': [{'id': 'row-p', 'why': first}, {'id': 'row-q', 'why': '順番の表で #301 の後'}]}]
+        self.assertEqual(cs.looks_used(log), {'row-p': {'2015-03-10 10:00'}})
+        used = cs.looks_used(log)['row-p']
+        self.assertEqual(cs.waiting_reason(row, s, {}, self.now, put_off=used), first)  # 同じ時刻のまま待っている
+        row['status'] = row['status'].replace('03-10', '03-11')
+        self.assertEqual(cs.waiting_reason(row, s, {}, self.now, put_off=used), '')
+
+    def test_the_holder_and_the_task_of_a_ticket_are_given(self):
+        s = state()
+        s['ledger']['shelf'][0]['mover'] = {'kind': 'child', 'name': 'child-a', 'at': '2015-03-08 09:00', 'report_pos': 3}
+        s['todo'] = [{'id': 'item-b', 'child': 'child-a', 'title': '板の色', 'task': 'row-p'}]
+        snap = cs.snapshot(s, [], {}, NOW)
+        self.assertEqual([r['mover'] for r in snap['ledger_rows']], [{'kind': 'child', 'name': 'child-a', 'at': '2015-03-08 09:00'}, None])
+        self.assertEqual(snap['todo'][0]['task'], 'row-p')
+
     def test_not_waiting(self):
         for name, kw in (('自分の PR が開いているだけ', {'status': '2015-03-08 child-a: row-p 続ける: #301 が入ったら閉じるので待つ', 'pr': '#301'}),
                          ('待つと書いていない', {'status': '2015-03-08 child-a: row-p 続ける: item-b を作っている', 'todo': ['item-b']}),
