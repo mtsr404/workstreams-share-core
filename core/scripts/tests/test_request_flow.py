@@ -276,7 +276,7 @@ class CentralKeepsRequests(FreshCentral):
 
 
 class DropRule(TreeBase):
-    """取り下げに本人の出典が要るのは、本人の要求に結ばれたタスクだけ。ほかは窓口の理由で取り下げる"""
+    """本人の要求に結ばれたタスクの取り下げには、本人の出典が要る。ほかのタスクも、窓口の理由だけでは取り下げない"""
 
     def setUp(self):
         super().setUp()
@@ -285,14 +285,18 @@ class DropRule(TreeBase):
         p.start()
         self.addCleanup(p.stop)
 
-    def drop_without_source(self, row_id, with_children=False):
-        return self.run_cmd(coord.ledger_drop, row_id=row_id, why='前の PR で済んでいた', source=None, with_children=with_children)
+    def drop_without_source(self, row_id, with_children=False, **kw):
+        return self.run_cmd(coord.ledger_drop, row_id=row_id, why='前の PR で済んでいた', source=None, with_children=with_children, **kw)
 
-    def test_unlinked_row_is_dropped_with_the_coordinator_reason(self):
+    def test_unlinked_row_is_not_dropped_by_the_coordinator_reason_alone(self):
         self.add('loose')
+        self.add('other')
         self.drop_without_source('loose')
+        self.assertIn('loose', self.open_ids())
+        self.assertEqual([d['id'] for d in self.read()['todo_drafts']], ['drop-loose'])
+        self.drop_without_source('loose', replaced_by='other')
         done = {d['id']: d for d in self.read()['ledger_done']}
-        self.assertEqual((done['loose']['closed_how'], done['loose']['evidence']), ('dropped', '窓口の理由: 前の PR で済んでいた'))
+        self.assertEqual((done['loose']['closed_how'], done['loose']['evidence']), ('dropped', 'replaced: other'))
 
     def test_row_linked_to_a_request_and_its_children_need_the_owner_source(self):
         self.add('P')

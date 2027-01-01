@@ -105,6 +105,19 @@ REPORT_ASKS = re.compile(r'して(ほ|欲)しい|頼(みたい|みます|んで(
 REPORT_WAITS = re.compile(r'(止まって|待って)います')  # 担当が自分のことを言う形だけ (「待っている間」のような説明では鳴らさない)
 
 
+def done_without_building(coord_dir, text):
+    """「<タスクの id> 済み」の報告が、本人の答えも作った物も無しに、やらない理由だけで終えているなら、止める文"""
+    import coord_no_drop
+    from coord_common import read_json
+    if not re.search(r'[A-Za-z][\w-]*-[\w.-]+\s{0,2}済み', text) or not coord_no_drop.NOT_BUILT.search(text):
+        return ''
+    if coord_no_drop.REF.search(text) or coord_no_drop.PATH.search(text) or re.search(r'https?://|(?<![\w-])[0-9a-f]{7,40}(?![\w-])', text) \
+            or coord_no_drop.decided_refs(text, read_json(os.path.join(coord_dir, 'dashboard', 'answers.json'), []) or []):
+        return ''
+    return ('残さなかった: 何も作らずに終える報告は「済み」にできない。やめると決めるのは本人なので、やめたい理由と、やめると残る困りごとを書いて coord-checkpoint list → ask でチケットにする。'
+            '本人がもう答えているなら、その答え (answers[<番号>]) を書く')
+
+
 def report_asks(text):
     """報告に窓口への依頼か、窓口・本人を待って止まっていることが書いてあるか"""
     text = str(text or '')
@@ -506,6 +519,10 @@ def main():
     errors = written_text_errors(coord_dir, text)
     if errors:
         print(errors[0] + '。書き直して残し直す', file=sys.stderr)
+        return 2
+    dropped = done_without_building(coord_dir, text)
+    if dropped:
+        print(dropped, file=sys.stderr)
         return 2
     if not config.get('child_reports'):
         return send_status(config, child, text)

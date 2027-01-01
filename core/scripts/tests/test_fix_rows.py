@@ -87,7 +87,7 @@ class Flow(Base):
         row = self.rows()['item-k-f03']
         self.assertEqual(row['mover'], {'kind': 'owner', 'name': 'drop-item-k-f03', 'at': mock.ANY})
         draft = next(t for t in self.read()['todo_drafts'] if t['id'] == 'drop-item-k-f03')
-        self.assertEqual([o['label'] for o in draft['options']], ['外してよい', '直す'])
+        self.assertEqual([o['label'] for o in draft['options']], ['外してよい', '続ける'])
         self.run_cmd(coord.ledger_drop, row_id='item-k-f02', why='写真の枠は今の太さで足りると読んだ')
         self.assertEqual(self.rows()['item-k-f02']['mover']['name'], 'drop-item-k-f02')
         # 本人の答えが「外してよい」なら閉じられ、閉じた記録の根拠に答えの位置 (answers[n]) が残る

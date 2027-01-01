@@ -9,6 +9,7 @@ import layers
 import runtime
 import codehost
 import coord_movers
+import coord_no_drop
 import coord_requests
 import coord_decisions
 import ledger_central
@@ -399,6 +400,32 @@ def close_requests(a, linked):
     coord_request_close.apply(a.close_plan, linked, str(a.row_id))
 
 
+def row_item_ids(s, r):
+    """タスクのチケットの id (task の欄で結ばれた物と、本人に聞いた drop-<id>)"""
+    rid = str(r['id'])
+    return {str(t.get('id')) for k in ('todo', TODO_WAITING, 'todo_drafts', 'questions') for t in s.get(k) or [] if isinstance(t, dict) and str(t.get('task') or '') == rid} | {f'drop-{rid}'}
+
+
+def closing_way(a, s, r):
+    """作らずに終えるときの閉じ方。(記録, 通らない理由の list)"""
+    import coord_owner_words
+    return coord_no_drop.ways(coord_no_drop.options(a), str(r['id']), s, _coord.read_json(_coord.ANSWERS, []) or [], coord_owner_words.read_rows(), coord_requests.pr_fact, None, row_item_ids(s, r))
+
+
+def has_commit(sha):
+    where = (_coord.load_config() or {}).get('coordinator_worktree')
+    return bool(where) and subprocess.run(['git', '-C', where, 'cat-file', '-e', sha + '^{commit}'], capture_output=True).returncode == 0
+
+
+def nothing_made(a, r):
+    """済みの証拠と理由から、何も作らずに終えたと読めるか。(作らずに終えた, 証拠に実物が無い)。理由に「作らない」とあれば、本人の選択だけを証拠に数える"""
+    answers = _coord.read_json(_coord.ANSWERS, []) or []
+    text = f'{a.verified} {a.note or ""}'
+    if coord_no_drop.NOT_BUILT.search(str(a.note or '')) and not coord_no_drop.decided_refs(text, answers):
+        return True, False
+    return False, not coord_no_drop.made(text, answers, coord_requests.pr_fact, has_commit)
+
+
 def ledger_done(a):
     """タスクを閉じる。何で確認したか (--verified) が無いと閉じない。本人が外してよいと答えた直しのタスク (--owner-ok) は取り下げとして閉じる"""
     verified = (getattr(a, 'verified', None) or '').strip()
@@ -434,7 +461,19 @@ def ledger_done(a):
                 f'  やめる → ledger drop {a.row_id} --why "<理由>" --source "<本人の発言の出典: w-… / answers[n] / URL / 本人のチケットの id>"')
         else:
             refuse_open_children(s, r)
-            close_row(led, s, sec, r, a.note, 'verified', verified)
+            closing, errors = closing_way(a, s, r)
+            if errors:
+                _coord.die(f'{a.row_id} を閉じなかった: ' + ' / '.join(errors))
+            if not closing:
+                dropped, empty = nothing_made(a, r)
+                if dropped:
+                    drop_to_owner(s, r, a.note)
+                    return
+                if empty:
+                    coord_no_drop.log(_coord.DASH, id=str(r['id']), what=r.get('what'), child=(r.get('mover') or {}).get('name'), why=a.note, how='unclear', by=verified)
+            close_row(led, s, sec, r, a.note, 'dropped' if closing else 'verified', f"{closing['how']}: {closing['by']}" if closing else verified)
+            if closing:
+                coord_no_drop.log(_coord.DASH, id=str(r['id']), what=r.get('what'), child=(r.get('mover') or {}).get('name'), why=a.note, **closing)
             linked = next_rows(a, s, sec, r)
     print(f'作業の記録の {a.row_id} を取り下げた (出典 {source}): {a.note}' if getattr(a, 'owner_ok', None) else f'作業の記録の {a.row_id} を閉じた: {a.note}')
     close_requests(a, linked)
@@ -522,6 +561,8 @@ def step_cmd(a):
                 _coord.die('step done <id> --evidence "<何で確認したか (コミット・テストの出力・画面・ログ)>"' if a.sub == 'done'
                            else 'step drop <id> --why "<やめた理由>"')
             x = ledger_central.steps_close(dash, a.id, 'done' if a.sub == 'done' else 'dropped', text, who, _coord.NOW())
+            if a.sub == 'drop':
+                coord_no_drop.log(dash, id=x['id'], what=x['what'], child=who, why=text, how='step', by=who)
             print(f"{x['id']} を{'閉じた' if a.sub == 'done' else 'やめた'}: {x['what']}")
             return
         roots = [a.root] if getattr(a, 'root', None) else None
@@ -552,8 +593,10 @@ def owner_ok_answer(row_id):
 
 def drop_source_errors(source, s):
     """取り下げの出典が本人の発言を指しているか (w-…・answers[n]・URL・本人のチケットの id)。決まりは中央が持つ"""
+    import coord_owner_words
     source = (source or '').strip()
-    return ledger_central.close_errors('dropped', source, ledger_central.owner_items(s))
+    return ledger_central.close_errors('dropped', source, ledger_central.owner_items(s)) or \
+        coord_no_drop.source_errors(source, _coord.read_json(_coord.ANSWERS, []) or [], coord_owner_words.read_rows())
 
 
 def drop_to_owner(s, r, why):
@@ -563,15 +606,15 @@ def drop_to_owner(s, r, why):
     if not any(t.get('id') == item_id for k in ('todo', 'todo_drafts', TODO_WAITING) for t in s.get(k) or []):
         s.setdefault('todo_drafts', []).append({
             'id': item_id, 'kind': 'question', 'task': r['id'], 'child': child,
-            'title': f"直しを 1 件外してよいか: {str(r.get('what') or '')[:60]}",
-            'decide': f"{r.get('from')} で直すことになった 1 件を外してよいか",
-            'why': f"外したい理由 (窓口か担当の読み): {str(why or '')[:300]}",
-            'options': [{'label': '外してよい', 'description': 'この 1 件は直さない。タスクを閉じる'},
-                        {'label': '直す', 'description': '外さずに直す。担当が PR に入れる'}],
+            'title': f"作らずに終えてよいか: {str(r.get('what') or '')[:60]}",
+            'decide': f"{r.get('from')} の 1 件を、作らずに終えてよいか",
+            'why': f"外したい理由 (窓口か担当の読み): {str(why or '')[:300]}\nやめると残る困りごと: <ここに書く>",
+            'options': [{'label': '外してよい', 'description': 'この 1 件は作らない・直さない。タスクを閉じる'},
+                        {'label': '続ける', 'description': '外さずに進める'}],
             'created_at': _coord.NOW(), 'from_ledger': r['id']})
     r['status'] = '外すかを本人に確認中: ' + str(why or '')[:150]
     r['mover'] = {'kind': 'owner', 'name': item_id, 'at': _coord.NOW()}
-    print(f"{r['id']} は直しのタスクなので閉じず、本人に聞くチケットの下書き {item_id} を作った (todo publish {item_id} で出す)。"
+    print(f"{r['id']} は、本人がやめると決めていないので閉じず、本人に聞くチケットの下書き {item_id} を作った (todo publish {item_id} で出す)。"
           f"本人が「外してよい」を選んだら ledger done {r['id']} --note … --owner-ok で閉じる")
 
 
@@ -612,7 +655,14 @@ def ledger_drop(a):
         if not source and not ({r['id'], *below} & requested_rows(s)):
             if below and not getattr(a, 'with_children', False):
                 refuse_open_children(s, r)
-            reason = f'窓口の理由: {a.why}'
+            closing, errors = closing_way(a, s, r)
+            if errors:
+                _coord.die(f'{a.row_id} を取り下げなかった: ' + ' / '.join(errors))
+            if not closing:
+                drop_to_owner(s, r, a.why)
+                return
+            coord_no_drop.log(_coord.DASH, id=str(r['id']), what=r.get('what'), child=(r.get('mover') or {}).get('name'), why=a.why, **closing)
+            reason = f"{closing['how']}: {closing['by']}"
             for cid in below:
                 c = ledger_row(s, cid)
                 csec = next(sec for sec, rows in s['ledger'].items() for x in rows or [] if x is c)

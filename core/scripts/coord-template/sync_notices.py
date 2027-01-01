@@ -661,6 +661,19 @@ def request_daily_notification(notified, now_s, data=None, words=None):
             f"本人が進みや抜けを聞き直した回数 {c['asked_again']} 回")
 
 
+def not_built_notification(notified, now_s, dash=None):
+    """毎朝 request_daily_hour() 時に、前の日に作らずに終えた物があれば、1 枚にして出すよう窓口へ (件名, 本文)。1 日 1 回"""
+    import coord_no_drop
+    lt = time.localtime(now_s)
+    today = time.strftime('%Y-%m-%d', lt)
+    if lt.tm_hour < request_daily_hour() or notified.get('not_built') == today:
+        return None
+    notified['not_built'] = today
+    day = time.strftime('%Y-%m-%d', time.localtime(now_s - 86400))
+    n = sum(r.get('how') in coord_no_drop.HOW_LABEL for r in coord_no_drop.rows_of(dash or _sync_live.DASH, day))
+    return (f'NOT-BUILT 前の日に作らずに終えた {n} 件', f'coord.py not-built で 1 枚の下書きを作り、todo publish not-built-{day} で本人の一覧に出す') if n else None
+
+
 def chat_question_notification(notified, now_s, data=None):
     """窓口が本人への返事を質問で終えたら、その質問を一覧に出すよう窓口へ通知する (件名, 本文)。返事は差し戻さない。同じ返事は 1 回だけ"""
     found = coord_chat.open_question(_sync_live.read_json(coord_chat.CHAT_FILE, {}) if data is None else data, now_s)
@@ -1468,6 +1481,7 @@ def notify_due(live_children=None):
              ('chat_wait_notification', chat_wait_notification(notified, now_s), None),
              ('mover_notification', mover_notification(state, notified, now_s), None),
              ('request_daily_notification', request_daily_notification(notified, now_s), None),
+             ('not_built_notification', not_built_notification(notified, now_s), None),
              ('shadow_routes', shadow_routes(notified, now_s), None),
              ('order_turns', order_turns(), None),
              ('remind_unmarked_decisions', remind_unmarked_decisions(state, notified, now_s), None),

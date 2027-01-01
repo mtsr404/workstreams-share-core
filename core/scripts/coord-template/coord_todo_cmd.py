@@ -8,6 +8,7 @@ import coord_common
 import coord_cut
 import coord_findings
 import coord_item_checks
+import coord_no_drop
 import coord_origin
 import coord_trials
 import layers
@@ -1020,7 +1021,28 @@ def todo_unhold(a):
     print(f'{a.id} を保留から一覧の先頭へ戻した')
 
 
+def not_built(a):
+    """前の日に作らずに終えた物を、本人が見る 1 枚の下書きにする。0 件なら作らない"""
+    day = a.day or time.strftime('%Y-%m-%d', time.localtime(time.time() - 86400))
+    item = coord_no_drop.daily_item(coord_no_drop.rows_of(_coord.DASH, day), day, _coord.NOW())
+    if not item:
+        print(f'{day} に作らずに終えた物は 0 件。1 枚は作らない')
+        return
+    with _coord.StateEdit() as s:
+        if item['id'] in coord_no_drop.open_ids(s):
+            _coord.die(f"{item['id']} はもうある")
+        s.setdefault('todo_drafts', []).append(item)
+    print(f"下書き {item['id']} を作った。todo publish {item['id']} で出す")
+
+
+def no_drop_way(a, s, self_id, item=None, ids=()):
+    import coord_owner_words
+    import coord_requests
+    return coord_no_drop.ways(coord_no_drop.options(a), self_id, s, _coord.read_json(_coord.ANSWERS, []), coord_owner_words.read_rows(), coord_requests.pr_fact, item, ids)
+
+
 def todo_close(a):
+    stopped = False
     with _coord.StateEdit() as s:
         lst, i, t = find_todo_or_draft(s, a.id)
         # 本人の質問に答えないまま、答えを閉じた記録にだけ書いて閉じない。閉じた記録は「済んだ」の表にしか出ず、本人は気づけない
@@ -1030,8 +1052,28 @@ def todo_close(a):
                 f'答えを別の所で返したなら --answered-in "<窓口のチャットの時刻 / 別のチケットの id>" を付けて閉じる')
         if asked:
             t['answered_in'] = a.answered_in
-        lst.pop(i)
-        t['status'] = 'closed'
-        t['closed_note'] = a.note
-        s.setdefault('questions', []).append(t)
+        if not coord_no_drop.latest_choice(a.id, _coord.read_json(_coord.ANSWERS, [])):
+            closing, errors = no_drop_way(a, s, a.id, item=t)
+            if not closing:
+                draft = coord_no_drop.stop_draft(t, a.note, _coord.NOW())
+                if not errors and draft['id'] not in coord_no_drop.open_ids(s):
+                    s.setdefault('todo_drafts', []).append(draft)
+                    print(f"{a.id} を閉じなかった: 本人がやめると決めていない。「やめるか」を聞く下書き {draft['id']} を作った。残る困りごとを書いて todo publish {draft['id']} で出す。\n"
+                          f'作らずに終えるのでないなら、次のどれかを付けて閉じ直す:\n{coord_no_drop.HOW}\n'
+                          '  本人がまだ何も書いていない、おすすめが「今のまま」のチケット → --unasked "<理由>" --left "<残る困りごと>" (1 日 1 回の 1 枚に載る)')
+                    stopped = True  # 下書きを残すため、state を書いてから止める
+                else:
+                    _coord.die(f'{a.id} を閉じなかった: ' + ' / '.join(errors or [f"「やめるか」を聞く下書き {draft['id']} がもうある"]) + '\n' + coord_no_drop.HOW)
+            else:
+                t['closed_way'] = closing
+        if not stopped:
+            lst.pop(i)
+            t['status'] = 'closed'
+            t['closed_note'] = a.note
+            t['closed_at'] = _coord.NOW()
+            s.setdefault('questions', []).append(t)
+    if stopped:
+        raise SystemExit(1)
+    if t.get('closed_way'):
+        coord_no_drop.log(_coord.DASH, id=a.id, what=t.get('title'), child=t.get('child'), why=a.note, **t['closed_way'])
     print(f'{a.id} を閉じて questions へ移した: {a.note}')

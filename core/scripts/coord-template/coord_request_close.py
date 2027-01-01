@@ -117,6 +117,11 @@ def plan(a, verb, pr=None, argv=None):
             errors.append(f'{rid} は{"閉じた依頼" if row else "依頼の記録に無い"}')
     if not errors:
         errors = [f'{rid} を済みにしなかった: {e}' for rid, ev in out['done'] for e in [cr.finish_error(cr.find(data, rid), ev, after, pr, words)] if e]
+    if not errors:
+        import coord_no_drop
+        answers = read_json(cr.ANSWERS, []) or []
+        errors = [f'{rid} を済みにしなかった: 証拠が「作らない」と読める。本人がやめると決めた答え (answers[<番号>]) を書くか、チケットで本人に聞く'
+                  for rid, ev in out['done'] if coord_no_drop.NOT_BUILT.search(ev) and not coord_no_drop.decided_refs(ev, answers)]
     left = [r for r in rows if r['id'] not in named]
     if not errors and not left:
         return out, None

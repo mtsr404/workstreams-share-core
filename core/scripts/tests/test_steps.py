@@ -127,6 +127,13 @@ class Commands(StepsBase):
             self.step('drop', 'A-1.1', why='短')
         self.assertIn('理由', str(e.exception))
 
+    def test_a_dropped_step_is_kept_for_the_daily_sheet(self):
+        import coord_no_drop
+        self.step('add', what='棚 B のラベル')
+        with mock.patch.object(coord_no_drop, 'log') as log:
+            self.step('drop', 'A-1.1', why='棚 A と一緒に貼る形にした')
+        self.assertEqual((log.call_args.kwargs['how'], log.call_args.kwargs['id']), ('step', 'A-1.1'))
+
     def test_ledger_done_stops_on_open_steps(self):
         self.step('add', what='一')
         with self.assertRaises(SystemExit) as e:

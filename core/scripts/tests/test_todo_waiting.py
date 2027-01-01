@@ -22,6 +22,8 @@ PLAN = '担当に、ほかの集計の表が合計の行をどこに置いてい
 ANSWER = '件数の列は残し、合計だけ太字にします'
 
 
+MERGED = mock.patch('coord_requests.pr_fact', lambda ref: {'state': 'merged'})
+
 class ProgressReply(unittest.TestCase):
     def test_progress_notices_and_answers(self):
         for text in ('担当に集計の元を調査させています', '件数を数えさせる。結果が出たら返します', 'kid-h に表の元を頼んでいます。分かり次第、列を足します',
@@ -243,16 +245,37 @@ class WaitingFlow(unittest.TestCase):
             coord.todo_close(argparse.Namespace(id='item-w', note='件数の列の和だと答えた', answered_in=None))
         self.assertTrue(any(t['id'] == 'item-w' for k in ('todo', cc.TODO_WAITING) for t in self.read().get(k, [])))  # 閉じていない
         # 答えた場所 (answered_in) を書けば閉じられる
-        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(coord, 'ANSWERS', a_path):
-            coord.todo_close(argparse.Namespace(id='item-w', note='閉じる', answered_in='窓口のチャットの 3 通目'))
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(coord, 'ANSWERS', a_path), MERGED:
+            coord.todo_close(argparse.Namespace(id='item-w', note='閉じる', answered_in='窓口のチャットの 3 通目', merged_pr='#12'))
         self.assertEqual(self.read()['questions'][0]['answered_in'], '窓口のチャットの 3 通目')
+
+    def test_close_without_the_owner_deciding_makes_a_ticket_instead(self):
+        a_path = os.path.join(os.path.dirname(self.state), 'a.json')
+        with open(a_path, 'w') as f:
+            json.dump([{'question_id': 'item-w', 'at': '2999-03-03 10:00:01', 'choices': [], 'note': 'こんなに手間をかける話じゃない'}], f)
+
+        def close(**kw):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), mock.patch.object(coord, 'ANSWERS', a_path):
+                coord.todo_close(argparse.Namespace(id='item-w', note='何も作らずに終える', answered_in=None, **kw))
+        with self.assertRaises(SystemExit):
+            close(owner_said='手間をかける話じゃない', left='表の合計が合わないまま')
+        self.assertEqual(self.read().get('todo_drafts') or [], [])
+        with self.assertRaises(SystemExit):
+            close()
+        s = self.read()
+        self.assertTrue(any(t['id'] == 'item-w' for k in ('todo', cc.TODO_WAITING) for t in s.get(k, [])))
+        self.assertEqual([(d['id'], d['closes']) for d in s['todo_drafts']], [('stop-item-w', ['item-w'])])
+        with open(a_path, 'w') as f:
+            json.dump([{'question_id': 'item-w', 'at': '2999-03-03 10:00:01', 'choices': [], 'note': 'もういらない'}], f)
+        close(owner_said='もういらない', left='表の合計が合わないまま')
+        self.assertEqual(self.read()['questions'][0]['closed_way']['how'], 'owner')
 
     def test_close_passes_when_the_comment_is_not_a_question(self):
         a_path = os.path.join(os.path.dirname(self.state), 'a.json')
         with open(a_path, 'w') as f:
             json.dump([{'question_id': 'item-w', 'at': '2999-03-03 10:00:01', 'choices': [], 'note': 'ひとまず、合計の行は太字にした。'}], f)
-        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(coord, 'ANSWERS', a_path):
-            coord.todo_close(argparse.Namespace(id='item-w', note='閉じる', answered_in=None))
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(coord, 'ANSWERS', a_path), MERGED:
+            coord.todo_close(argparse.Namespace(id='item-w', note='閉じる', answered_in=None, merged_pr='#12'))
         self.assertEqual(self.read()['questions'][0]['status'], 'closed')
 
     def test_waiting_item_can_be_closed_and_is_due_after_two_hours(self):
@@ -263,8 +286,8 @@ class WaitingFlow(unittest.TestCase):
         self.assertEqual(subject, 'TODO-WAITING-DUE 1 件')
         self.assertIn('item-w', body)
         self.assertIsNone(sync_live.waiting_notification(self.read(), {}, time.time()))  # 待ちに移して 2 時間を過ぎるまでは通知しない
-        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(coord, 'ANSWERS', os.path.join(os.path.dirname(self.state), 'a.json')):
-            coord.todo_close(argparse.Namespace(id='item-w', note='表ごと要らなくなった', sent_checked=None, answered_in=None))
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(coord, 'ANSWERS', os.path.join(os.path.dirname(self.state), 'a.json')), MERGED:
+            coord.todo_close(argparse.Namespace(id='item-w', note='表ごと要らなくなった', sent_checked=None, answered_in=None, merged_pr='#12'))
         s = self.read()
         self.assertEqual(s[cc.TODO_WAITING], [])
         self.assertEqual(s['questions'][0]['status'], 'closed')

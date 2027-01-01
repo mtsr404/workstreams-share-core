@@ -572,11 +572,11 @@ def act(row, state, run=None, replied=None):
             pub += ['--keeps'] + list(item['keeps']) + ['--keep-reason', str(item.get('keep_reason') or '')]
         stop = answered()  # 取り込みの間に窓口が返事をしたら出さない
         if stop:
-            run(['todo', 'close', iid, '--note', '一覧に出す前に窓口が担当へ返事をしたので出さなかった'])
+            run(['todo', 'close', iid, '--note', '一覧に出す前に窓口が担当へ返事をしたので出さなかった', '--returned', str(stop.get('act_note') or '窓口の返事')])
             return {**stop, 'id': iid}
         code, out = run(pub)
         if code != 0:
-            run(['todo', 'close', iid, '--note', f'窓口の{layers.scripts_word()}が担当の質問を一覧に出そうとして、出す前のチェックで止まった。担当へ理由を返した'])
+            run(['todo', 'close', iid, '--note', f'窓口の{layers.scripts_word()}が担当の質問を一覧に出そうとして、出す前のチェックで止まった。担当へ理由を返した', '--returned', 'チェックで止まった理由を担当へ返した'])
             told = reply(f'チケットの下書き {row["draft"]} を一覧に出せなかった (publish のチェックで止まった):\n{out[-1500:]}\n'
                   '同じ担当の開いたチケットと重なるときは、下書きの JSON に closes (置き換えて閉じる id) か keeps と keep_reason を書く。直して coord-checkpoint check → ask で出し直す')
             return {'acted': 'back', 'id': iid, 'act_note': out[-300:], 'replied': told}

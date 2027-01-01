@@ -42,6 +42,7 @@ import coord_checkpoints
 import coord_decisions
 import coord_events
 import coord_night
+import coord_no_drop
 import coord_press
 import coord_worktree_gc
 import coord_topics
@@ -2085,7 +2086,13 @@ def main():
     x = todo.add_parser('unhold', help='保留の画面から一覧へ戻す'); x.add_argument('id'); x.set_defaults(fn=todo_unhold)
     x = todo.add_parser('close'); x.add_argument('id'); x.add_argument('--note', required=True)
     x.add_argument('--answered-in', help='本人の最後のコメントの質問への答えを、返事の欄でなく別の所で返したとき、その場所 (窓口のチャットの時刻・別のチケットの id)')
+    coord_no_drop.add_flags(x)
+    x.add_argument('--unasked', metavar='<理由>', help='本人がまだ何も書いていない、おすすめが「今のまま」のチケットを、聞かずに決めた理由')
+    x.add_argument('--returned', metavar='<返事の先>', help='一覧に出す前に、窓口が担当へ返事をした下書き')
     x.set_defaults(fn=todo_close)
+
+    x = sub.add_parser('not-built', help='前の日に作らずに終えた物を、本人が見る 1 枚の下書きにする')
+    x.add_argument('--day', help='YYYY-MM-DD。無ければ前の日'); x.set_defaults(fn=not_built)
 
     child = sub.add_parser('child').add_subparsers(dest='sub', required=True)
     x = child.add_parser('add'); x.add_argument('key'); x.add_argument('--title', required=True)
@@ -2192,6 +2199,7 @@ def main():
     x.add_argument('--with-children', action='store_true', help='開いた子・孫もまとめて同じ出典で取り下げる (付けないと、開いた子があるタスクは取り下げない)')
     x.set_defaults(fn=ledger_drop)
     for y in (led.choices['done'], led.choices['drop']):
+        coord_no_drop.add_flags(y)
         y.add_argument('--request-done', action='append', metavar='r-…=<証拠>', help='これが最後の開いたタスクの依頼を、済みにする証拠。"r-1,r-2=<証拠>" とまとめて書ける。重ねられる')
         y.add_argument('--request-next', action='append', metavar='r-…=<次のタスク>', help='これが最後の開いたタスクの依頼の、次にやること 1 行 (タスクを作って結ぶ) か、開いたタスクの id。重ねられる')
     x = led.add_parser('history', help='タスクの出来事 (足した・変えた・渡した・閉じた・取り下げた を誰が何時に)'); x.add_argument('row_id'); x.set_defaults(fn=ledger_history)
@@ -2409,6 +2417,7 @@ from coord_todo_cmd import (  # noqa: E402,F401
     reading_check_on,
     sort_todo,
     todo_add,
+    not_built,
     todo_close,
     todo_close_answered,
     todo_fill_tasks,
