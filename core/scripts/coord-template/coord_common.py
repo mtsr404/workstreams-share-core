@@ -1387,6 +1387,11 @@ def why_with_decide(item):
     # 一度公開したチケットを下書きに戻して出し直すと重なる。もう付いていれば足さない
     if why.startswith(f'{mark} 決めること:') or why.startswith(f'{mark} やること:'):
         return why
+    # 下書きが本文の途中に同じ文の行を書いていると 2 回出る。同じ文だけ除く (違う文は中身があるかもしれないので残す)
+    lines = why.split('\n')
+    rest = [x for x in lines if x.strip() != lead.strip()]
+    if len(rest) < len(lines):
+        why = re.sub(r'\n{3,}', '\n\n', '\n'.join(rest)).strip('\n')
     return f"{lead}\n\n{why}"
 
 

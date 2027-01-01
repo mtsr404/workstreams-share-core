@@ -44,6 +44,17 @@ class Words(unittest.TestCase):
         self.assertEqual(cc.why_with_decide({**item, 'why': why}), why)  # もう付いていれば足さない
         self.assertTrue(ic.revision_head(why))  # 頭の見出しの行は飛ばして 1 行目を見る
 
+    def test_decide_line_shows_once(self):
+        """本文の途中に頭の行と同じ文があると、本文に 2 回出た"""
+        lead = '## 決めること: A か'
+        for name, why, want in (
+                ('途中に同じ行', f'前置き\n\n{lead}\n\n理由', f'{lead}\n\n前置き\n\n理由'),
+                ('1 行目に同じ行', f'{lead}\n\n理由', f'{lead}\n\n理由'),
+                ('途中に違う文の行', '前置き\n\n## 決めること: B か\n\n理由', f'{lead}\n\n前置き\n\n## 決めること: B か\n\n理由'),
+                ('行なし', '前置き\n\n\n理由', f'{lead}\n\n前置き\n\n\n理由')):
+            with self.subTest(name):
+                self.assertEqual(cc.why_with_decide({'kind': 'question', 'decide': 'A か', 'why': why}), want)
+
     def test_old_field_names_are_read_by_the_table(self):
         row = {'id': 'a', 'old_place': 'front-x'}
         self.assertIs(layers.renamed_fields('owner_words', row), row)  # 表が無ければそのまま
