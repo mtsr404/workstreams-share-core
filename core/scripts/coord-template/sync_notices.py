@@ -491,9 +491,8 @@ def mover_notification(state, notified, now_s, remind=None):
     held = [r for _, r in coord_movers.open_rows(state) if (r.get('mover') or {}).get('kind') == 'child']
     said = {n: coord_movers.child_said(n, _sync_live.DASH) for n in dict.fromkeys(r['mover']['name'] for r in held)}
     # 担当が「<タスクの id> 済み」と返したタスク。窓口が確認して閉じないと、開いたまま残る
-    # 報告を今の文へ転記した後に「続ける」と書いたか、窓口が今の文を書き直したタスクは、前の「済み」では候補にしない (見直しの通知のほうに出る)
-    done = [(r, text) for r in held if (text := coord_movers.done_text(r, said[r['mover']['name']])) is not None
-            and (coord_movers.status_says_done(r) or not r['mover'].get('reported_at'))]
+    # その後に「続ける」と書いたか、窓口が今の文を書き直したタスクは候補にしない (見直しの通知のほうに出る)
+    done = [(r, text) for r in held if (text := coord_movers.done_text(r, said[r['mover']['name']])) is not None]
     done_ids = {r['id'] for r, _ in done}
     stuck = [r for r in held if r['id'] not in done_ids and int(r['mover'].get('reminded') or 0) >= coord_movers.REMIND_LIMIT and coord_movers.overdue([r], now_s)]
     miss = coord_movers.missing(state)
@@ -894,6 +893,20 @@ TRIAL_RENOTIFY_S = 24 * 3600  # 一覧に出ていない期限の下書きを通
 TRIAL_NOTIFY_MAX = 3       # 通知し直す回数の上限 (越えたら夜の整理の範囲の外の件で拾う)
 
 
+def _trial_in_hand(name, path, state, told_s):
+    """通知した下書きを、別の id のチケットかタスクで受け持っているか。下書きの id か、通知した後に足した物の文にあるチェックの名前で見る"""
+    ledger = state.get('ledger') or {}
+    rows = [r for v in [*ledger.values(), *state.values()] if isinstance(v, list) for r in v if isinstance(r, dict)]
+    told = time.strftime('%Y-%m-%d %H:%M', time.localtime(told_s))
+    word = lambda s: re.compile(r'(?<![\w-])' + re.escape(s) + r'(?![\w-])', re.A)  # noqa: E731  日本語の字が続いても 1 語と読む
+    by_id, by_name = word(coord_trials.item_id(path)), word(name)
+    for r in rows:
+        text = '\n'.join(str(r.get(k) or '') for k in ('what', 'from', 'needs', 'title', 'decide', 'why', 'checked'))
+        if by_id.search(text) or (str(r.get('added_at') or r.get('drafted_at') or '')[:16] >= told and by_name.search(text)):
+            return True
+    return False
+
+
 def trial_notification(state, notified, now_s, out_dir=None):
     """試しのチェックの期限が来た・残したチェックが弊害の許容幅を超えた、の下書きを作り、一覧に出ていなければ窓口へ通知する (件名, 本文)。
     下書きは coord-checkpoint の形で、窓口は todo add --from-child でそのまま出す (言い直さない)。下書きは PC 全体で 1 つで、
@@ -914,7 +927,7 @@ def trial_notification(state, notified, now_s, out_dir=None):
     for name, path in made:
         path = os.path.abspath(path)
         times = sent.get(path) or []
-        if path in taken or coord_trials.item_id(path) in taken or len(times) >= TRIAL_NOTIFY_MAX or (times and now_s - times[-1] < TRIAL_RENOTIFY_S):
+        if path in taken or coord_trials.item_id(path) in taken or (times and _trial_in_hand(name, path, state, times[0])) or len(times) >= TRIAL_NOTIFY_MAX or (times and now_s - times[-1] < TRIAL_RENOTIFY_S):
             continue
         sent[path] = times + [now_s]
         rows.append((name, path))
@@ -922,6 +935,7 @@ def trial_notification(state, notified, now_s, out_dir=None):
         return None
     lines = [f"coord.py todo add --id {coord_trials.item_id(path)} --from-child {path}" for _, path in rows]
     return (f'TRIAL-DUE {len(rows)} 件', '\n'.join(lines) + '\n試しのチェックの期限が来た (残したチェックは弊害の許容幅を超えた)。下書きを上のコマンドで取り込み、todo publish で出す。'
+            '別の id のチケットで出すときは、受け持つタスクの what か from に上の --id の名前を書く (書いてあれば、もう通知しない)。'
             '同じ日の分をまとめた下書き (together-due) は、出す前に止めた記録を読み、正しく止めた数と間違って止めた数を数えて案を直す。記録の行の item がチケットの id。'
             '根拠の文書 (実測の表と止めた例) は下書きの evidence にある')
 

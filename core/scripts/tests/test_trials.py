@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -259,6 +260,17 @@ class Trials(unittest.TestCase):
         self.assertTrue(first[0][1].endswith(f"trial_errors-review-{t.today():%Y%m}.json"))
         self.assertTrue(t.item_id(first[0][1]).startswith('trial-trial-errors-review-'))
 
+    def test_review_counts_only_what_came_after_the_decision(self):
+        """残すと決める前の超過では聞き直さない。決めた後の 2 週間で超えたら、前の下書きを使わず新しく作る"""
+        kept = entry(adopted='2099-04-02')
+        t, _, _ = self.layers(trials={}, adopted={'trial_errors': kept})
+        over = {'ms_p95': 9000, 'runs': 1, 'blocks': 0, 'warns': 0, 'passes': 0, 'tokens_per_day': 0, 'samples': []}
+        with mock.patch.object(t, 'summary', return_value=over):
+            self.assertEqual(t.review_due(D(2099, 4, 3)), [])
+            self.assertEqual(t.review_due(D(2099, 4, 2) + datetime.timedelta(days=t.REVIEW_WINDOW_DAYS)), [])
+            self.assertEqual([n for n, _ in t.review_due(D(2099, 4, 3) + datetime.timedelta(days=t.REVIEW_WINDOW_DAYS))], ['trial_errors'])
+        self.assertNotEqual(t.stem_of('trial_errors', kept, True, D(2099, 4, 20)), t.stem_of('trial_errors', entry(), True, D(2099, 4, 20)))
+
     def test_hook_runs_are_counted_from_hook_rows_only(self):
         t, _, _ = self.layers(trials={'trial-hook': entry(kind='hook')}, baseline=('old_warnings', 'trial_errors'))
         t.record({'t': 'gate', 'fired': {}})
@@ -363,6 +375,23 @@ class Trials(unittest.TestCase):
             path = os.path.join(out, 'trial_errors-due-2099-03-24.json')
             notified2 = {}
             self.assertIsNone(sync_notices.trial_notification({'todo': [{'from_child': path}]}, notified2, base, out_dir=out))
+
+    def test_a_draft_taken_up_under_another_id_is_not_announced_again(self):
+        t, _, _ = self.layers()
+        import sync_notices
+        out, base, day = tempfile.mkdtemp(), 4 * 10 ** 9, 24 * 3600
+        at = lambda s: time.strftime('%Y-%m-%d %H:%M', time.localtime(s))  # noqa: E731
+        with mock.patch.object(t, 'today', return_value=D(2099, 3, 25)):
+            def second(**state):
+                notified = {}
+                self.assertIsNotNone(sync_notices.trial_notification({}, notified, base, out_dir=out))
+                return sync_notices.trial_notification(state, notified, base + day + 3600, out_dir=out)
+            row = {'id': 'row-a', 'what': '止め (trial_errors) を残すか決める', 'added_at': at(base + 600)}
+            self.assertIsNone(second(ledger={'infra': [row]}))
+            self.assertIsNone(second(ledger={'infra': [{**row, 'what': '残すか決める', 'from': 'trial-trial-errors-due-2099-03-24 の通知'}]}))
+            self.assertIsNone(second(questions=[{'id': 'item-q', 'title': 'trial_errorsを残すか', 'drafted_at': at(base + 600)}]))
+            self.assertIsNotNone(second(ledger={'infra': [{**row, 'added_at': at(base - day)}]}))  # 通知の前からある別の作業
+            self.assertIsNotNone(second(ledger={'infra': [{**row, 'what': 'other_trial_errors を直す'}]}))
 
 
 if __name__ == '__main__':

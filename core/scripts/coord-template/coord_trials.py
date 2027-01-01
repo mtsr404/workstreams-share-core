@@ -612,13 +612,15 @@ def due(on=None):
 
 
 def review_due(on=None):
-    """残すと決めたもののうち、直近の記録で弊害の許容幅を超えたもの [(名前, 数)]"""
+    """残すと決めたもののうち、直近の記録で弊害の許容幅を超えたもの [(名前, 数)]。
+    決めた日 (adopted) までの記録は、本人がもう見て決めた分なので数えない。決めた後の記録が期間の分たまってから見る"""
     on = on or today()
     since = on - datetime.timedelta(days=REVIEW_WINDOW_DAYS)
     days = indexed(since, on)
     out = []
     for n, e in sorted(adopted().items()):
-        if entry_errors(n, e):
+        decided = _day(e.get('adopted'))
+        if entry_errors(n, e) or decided and decided >= since:
             continue
         s = summary(n, since, on, kind=e.get('kind'), days=days)
         if harms_over(e, s):
@@ -627,8 +629,10 @@ def review_due(on=None):
 
 
 def stem_of(name, e, review=False, on=None):
-    """下書きのファイルの名前の元。期限のチケットは名前と期限で 1 つ、見直しは名前と月で 1 つ (毎日作り直さない)"""
-    return f'{name}-review-{(on or today()):%Y%m}' if review else f'{name}-due-{e.get("until")}'
+    """下書きのファイルの名前の元。期限のチケットは名前と期限で 1 つ、見直しは名前と月で 1 つ (毎日作り直さない)。
+    見直しの名前には残すと決めた日も入れる (決める前に作った同じ月の下書きを、古い数のまま出さない)"""
+    decided = _day(e.get('adopted'))
+    return f'{name}-review-{f"{decided:%Y%m%d}-" if decided else ""}{(on or today()):%Y%m}' if review else f'{name}-due-{e.get("until")}'
 
 
 def item_id(path):

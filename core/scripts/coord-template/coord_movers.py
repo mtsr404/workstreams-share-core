@@ -203,11 +203,16 @@ def said_done(row, said):
 
 
 def done_text(row, said):
-    """持たせた後の「<タスクの id> 済み」の報告のうち、いちばん新しい文。無ければ None"""
+    """持たせた後の「<タスクの id> 済み」の報告のうち、いちばん新しい文。無いか、その後に今の文が替わっていれば None。
+    今の文へ転記した報告 (reported_at) より新しい「済み」は、転記を待つ間の物なので数える"""
     since = str((row.get('mover') or {}).get('handed_at') or '')[:16]
     hits = [(at, text) for at, text in said
             if names_done(row, text) and at[:16] >= since and after_reopened(row, at)]
-    return max(hits)[1] if hits else None
+    if not hits:
+        return None
+    at, text = max(hits)
+    told = str((row.get('mover') or {}).get('reported_at') or '')[:16]
+    return text if not told or at[:16] > told or status_says_done(row) else None
 
 
 def status_says_done(row):

@@ -241,6 +241,25 @@ class MoverNotice(unittest.TestCase):
         with FakeLayers(), mock.patch.object(cm, 'child_said', return_value=[('2015-03-09 09:00', 'row-a 済み: 数えた')]):
             self.assertIsNone(sync_live.mover_notification({'ledger': {'found': [row]}}, {}, time.time(), remind=lambda: None))
 
+    def test_only_the_latest_word_on_a_row_counts_as_done(self):
+        """前の「済み」の後に続けると返した・窓口が今の文を書き直したタスクは済みに数えない。転記を待つ新しい「済み」は数える"""
+        def done(status, reported, *said):
+            row = {'id': 'row-a', 'status': status, 'mover': {'kind': 'child', 'name': 'child-a', 'handed_at': '2015-03-08 09:00', 'reported_at': reported}}
+            return cm.said_done(row, list(said))
+        first, on, again = ('2015-03-09 09:00', 'row-a 済み: 数えた'), ('2015-03-09 10:00', 'row-a 続ける: 下の段'), ('2015-03-09 11:00', 'row-a 済み: 下の段も数えた')
+        self.assertTrue(done('03-09 09:00 child-a: row-a 済み: 数えた', '2015-03-09 09:00', first))
+        self.assertFalse(done('03-09 10:00 child-a: row-a 続ける: 下の段', '2015-03-09 10:00', first, on))
+        self.assertFalse(done('棚の数を見てから閉じる', '2015-03-09 09:00', first))
+        self.assertTrue(done('03-09 10:00 child-a: row-a 続ける: 下の段', '2015-03-09 10:00', first, on, again))
+
+    def test_resume_does_not_list_a_row_continued_after_its_done_report(self):
+        row = {'id': 'row-a', 'what': '段階の数', 'status': '03-09 10:00 child-a: row-a 続ける: 下の段', 'revisit_at': '2099-03-09 10:00',
+               'mover': {'kind': 'child', 'name': 'child-a', 'handed_at': '2015-03-08 09:00', 'reported_at': '2015-03-09 10:00'}}
+        with FakeLayers(), mock.patch.object(coord, 'read_json', return_value={'ledger': {'found': [row]}}), \
+                mock.patch.object(cm, 'child_said', return_value=[('2015-03-09 09:00', 'row-a 済み: 数えた')]), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(coord.movers_report(), [])
+        self.assertIn('済んだと返した 0 件', out.getvalue())
+
     def test_without_the_project_value_only_on_hold_is_skipped(self):
         state = {'ledger': {'unassigned': [{'id': 'row-a', 'what': '段階の数'}], 'on_hold': [{'id': 'hold-a'}], 'outside': [{'id': 'side-a'}]}}
         with FakeLayers():
