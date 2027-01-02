@@ -1,12 +1,14 @@
 # 本人が画面で押した物 (答え・差し戻し・高中低) の番号と、押した時に見えていた内容。
-# 画面は、送れなかった物を番号ごとブラウザに残して送り直す。送り直しは遅れて届くので、ここで次を見る:
-#   - 同じ番号がもう届いていれば、2 回目は受け取らない (書いた後に返事だけが切れた時・同時に 2 回届いた時)
-#   - 押した時に見えていた内容 (seen) と今のチケットが違えば、答えとして受け取らない (古い内容への答えが、新しいコミットへの承認にならないように)
-#   - チケットが閉じている・別の答えがもう届いているなら、上書きしない
-# 受け取らなかった物は dashboard/press-refused.jsonl に残し、画面がそのチケットに理由を出す (中継を通るスマホには、断った返事が届かないため)
+# 本人の答えは断らない。画面は、送れなかった物を番号ごとブラウザに残して送り直すので、ここで次を見る:
+#   - 同じ番号がもう届いていれば、2 回目は数えない (書いた後に返事だけが切れた時・同時に 2 回届いた時)
+#   - 押した時に見えていた内容 (seen) と今のチケットが違う・別の答えが先に届いた・一覧から外れている時は、選んだ物を late の欄に分けて受け取る。
+#     choices は「コメント」だけにするので、選択を読むどの所でも承認・決定に数えない (古い内容への答えが、新しいコミットへの承認にならないように)
+# 窓口には、本人が見ていた内容と今の違いを添えて渡す。窓口が比べて同じ意味なら adopt で選択にし、違えば窓口が合わせる (本人に答え直させない)
+# 受け取れなかった物 (壊れた要求など。0 件のはず) は dashboard/press-refused.jsonl に残す
 import hashlib
 import json
 import os
+import re
 import time
 
 import coord_approved
@@ -15,11 +17,10 @@ import coord_item_checks
 from coord_common import DASH, TODO_WAITING
 
 REFUSED = os.path.join(DASH, 'press-refused.jsonl')
-REFUSED_SHOW_S = 24 * 3600
-WHY = {'changed': '押した後に内容が変わりました。見直してください',
-       'answered': '別の答えがもう届いているので、この答えは受け取っていません',
-       'closed': 'このチケットは一覧から外れているため、受け取っていません'}
-LOST = '答えを受け取らないまま、チケットが閉じました'
+SEEN_DIR = os.path.join(DASH, 'seen-items')  # 画面に渡したチケットの内容 (指紋ごとに 1 つ)
+SEEN_KEEP_S = 30 * 24 * 3600
+LATE = {'changed': '見ていた間に、チケットの内容が替わった', 'answered': '別の答えが先に届いていた', 'closed': 'チケットが一覧から外れていた'}
+COMMENT = 'コメント'
 SEEN_FIELDS = ('how', 'steps', 'pr', 'approval', 'reply', 'acts')  # 本文の指紋 (coord_item_checks.BODY_FIELDS) に入らない、答えの意味を変える欄
 
 
@@ -35,7 +36,7 @@ def _mark(value):
 
 
 def parts(item):
-    """seen の指紋を欄ごとに分けた物 {欄: 指紋}。断った時に、どの欄が違ったかを残すためだけに使い、受け取るかの判定には使わない。
+    """seen の指紋を欄ごとに分けた物 {欄: 指紋}。どの欄が違ったかを残すためだけに使い、同じ内容かの判定には使わない。
     図は、並びと説明 (images) と、ファイルの更新時刻 (image_times) に分ける"""
     images = [im for im in item.get('images') or [] if isinstance(im, dict) and not im.get('judge_round')]
     times = [os.path.getmtime(im['path']) if im.get('path') and os.path.isfile(str(im['path'])) else None for im in images]
@@ -74,8 +75,44 @@ def taken(rows, press):
     return bool(press) and any(r.get('press') == press for r in rows)
 
 
-def answer_refusal(data, state, answers):
-    """答えを受け取らない理由 (WHY のキー)。受け取るなら None。内容の指紋の無い答え (前の画面・保留の画面から) は見ない"""
+_KEPT = set()
+
+
+def keep_seen(items):
+    """画面に渡したチケットの内容を、指紋ごとに残す。替わった後に届いた答えに、本人が見ていた内容を添えるため"""
+    new = [t for t in items or [] if isinstance(t, dict) and (t.get('press_seen') or {}).get('stamp') not in _KEPT]
+    if not new:
+        return
+    os.makedirs(SEEN_DIR, exist_ok=True)
+    if not _KEPT:
+        old = time.time() - SEEN_KEEP_S
+        for name in os.listdir(SEEN_DIR):
+            path = os.path.join(SEEN_DIR, name)
+            if os.path.getmtime(path) < old:
+                os.remove(path)
+    for t in new:
+        path = os.path.join(SEEN_DIR, t['press_seen']['stamp'] + '.json')
+        if os.path.exists(path):
+            os.utime(path)
+        else:
+            coord_common.write_json_atomic(path, {k: v for k, v in t.items() if k != 'press_seen'})
+        _KEPT.add(t['press_seen']['stamp'])
+
+
+def seen_path(then):
+    """本人が見ていた内容のファイル。残っていなければ None"""
+    stamp = str((then or {}).get('stamp') or '') if isinstance(then, dict) else ''
+    path = os.path.join(SEEN_DIR, stamp + '.json')
+    return path if re.fullmatch(r'[0-9a-f]{20}', stamp) and os.path.isfile(path) else None
+
+
+def seen_item(then):
+    path = seen_path(then)
+    return coord_common.read_json(path, {}) if path else {}
+
+
+def late_reason(data, state, answers):
+    """選択をそのまま答えにできない理由 (LATE のキー)。できるなら None。内容の指紋の無い答え (保留の画面から) は見ない"""
     then = data.get('press_seen')
     if not isinstance(then, dict):
         return None
@@ -86,6 +123,94 @@ def answer_refusal(data, state, answers):
     if last > str(data.get('last_at') or ''):  # last_at は、押した時の画面が知っていた最後の答えの時刻
         return 'answered'
     return None if same_content(then, item) else 'changed'
+
+
+def any_item(state, item_id):
+    return next((t for k in ('todo', TODO_WAITING, 'questions', 'todo_drafts') for t in state.get(k) or [] if isinstance(t, dict) and t.get('id') == item_id), {})
+
+
+def late_entry(why, data, state):
+    """選択を late に分けた答えの欄。why は LATE のキー"""
+    then, item = data.get('press_seen'), any_item(state, data.get('question_id'))
+    then = {k: then.get(k) for k in ('stamp', 'heads', 'parts')} if isinstance(then, dict) else {}
+    return {'choices': [COMMENT], 'late': {'why': why, 'choices': [str(c) for c in data.get('choices') or [] if c != COMMENT],
+                                           'fields': changed_fields(then, item) or [], 'seen': then}}
+
+
+def _plain(value):
+    if isinstance(value, list):
+        value = ' / '.join(str(v.get('label') or v.get('caption') or v) + (f" ({v['description']})" if v.get('description') else '') if isinstance(v, dict) else str(v) for v in value)
+    return ' '.join(str(value if value is not None else '').split())
+
+
+def _differ(old, new):
+    """違う所の前後だけを切り出した 2 つの文"""
+    old, new, k = _plain(old), _plain(new), 0
+    while k < min(len(old), len(new)) and old[k] == new[k]:
+        k += 1
+    k = max(0, k - 20)
+    return tuple(('…' if k and x else '') + x[k:k + 160] + ('…' if len(x) > k + 160 else '') or '(空)' for x in (old, new))
+
+
+def picked_late(answer):
+    """替わる前の内容を見て選んだ物の 1 行。無ければ空"""
+    late = answer.get('late') or {}
+    return f"{' / '.join(late.get('choices') or [])} (前の内容を見て選んだ。承認・決定に数えない)" if late.get('choices') and not late.get('adopted') else ''
+
+
+def late_note(idx, answer, state):
+    """替わる前の内容への答えを窓口に見せる文。そうでなければ空"""
+    late = answer.get('late') or {}
+    if not late:
+        return ''
+    if late.get('adopted'):
+        return f"前の内容を見て選んだ物を、窓口が比べて答えにした: {late['adopted'].get('compared')}"
+    now, was, path = any_item(state, answer.get('question_id')), seen_item(late.get('seen')), seen_path(late.get('seen'))
+    lines = [f"{LATE.get(late.get('why'), '')}。本人が選んだ物: {' / '.join(late.get('choices') or []) or '無し (コメントだけ)'}。このままでは承認・決定に数えない"]
+    for k in late.get('fields') or []:
+        if k.startswith('heads:'):
+            n = k.split(':', 1)[1]
+            lines.append(f"  コミットが違う (PR {n}): 見ていた {str((late['seen'].get('heads') or {}).get(n))[:9]} → 今 {str(seen(now)['heads'].get(n))[:9]}")
+        elif was and k in was or now.get(k):
+            old, new = _differ(was.get(k), now.get(k))
+            lines.append(f'  {k}: 見ていた「{old}」 → 今「{new}」' if was else f'  {k} が違う')
+        else:
+            lines.append(f'  {k} が違う')
+    if path:
+        lines.append(f'  見ていた内容の全文: {path}')
+    lines.append('窓口が本人の答えを今の内容に合わせる。本人に同じ答えを求めない' + (
+        f'。比べて同じ意味なら coord.py answers adopt {idx} --compared "<何を比べ、何が分かったか>" (コミット・承認の種類・選んだ選択肢が違えば断る)' if late.get('choices') else ''))
+    return '\n'.join(lines)
+
+
+ADOPT_SAME = ('decide', 'how', 'steps', 'pr', 'approval', 'acts', 'plan_file')  # 違えば、選んだ意味が変わる欄
+
+
+def adopt_errors(answer, item, answers, compared):
+    """前の内容を見て選んだ物を、今の内容への答えにしてはいけない理由。空ならしてよい"""
+    late = answer.get('late') or {}
+    if not late.get('choices') or late.get('adopted'):
+        return ['前の内容を見て選んだ物が無い' if not late.get('choices') else 'もう答えにしてある']
+    was = seen_item(late.get('seen'))
+    if not item or not was:
+        return ['チケットが見つからない' if not item else '本人が見ていた内容の記録が無いので、比べられない']
+    out = [f'{k} が違う' for k in ADOPT_SAME if (was.get(k) or None) != (item.get(k) or None)]
+    picked = lambda t: {str(o.get('label')): o for o in t.get('options') or [] if isinstance(o, dict) and str(o.get('label')) in late['choices']}  # noqa: E731
+    if picked(was) != picked(item) or set(picked(item)) != set(late['choices']):
+        out.append('選んだ選択肢が違う')
+    old, now = late['seen'].get('heads') or {}, seen(item)['heads']
+    out += [f'PR {n} のコミットが違うか、見ていた時の記録が無い' for n in sorted({*map(str, coord_approved.asked_prs(item)), *now, *old}) if not old.get(n) or old.get(n) != now.get(n)]
+    since = coord_approved.shown_at(item)
+    if any(a is not answer and a.get('question_id') == answer.get('question_id') and str(a.get('at') or '') >= since and [c for c in a.get('choices') or [] if c != COMMENT] for a in answers):
+        out.append('同じチケットに別の選択の答えがある')
+    if len(' '.join(str(compared or '').split())) < 10:
+        out.append('--compared に、何を比べて何が分かったかを 1 文で書く')
+    return out
+
+
+def adopt(answer, compared):
+    answer['choices'] = list(answer['late']['choices'])
+    answer['late']['adopted'] = {'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'compared': ' '.join(compared.split())}
 
 
 def no_commit(data, state):
@@ -104,8 +229,8 @@ def no_commit_note(answer):
             '承認として渡す前に、チケットの本文のコミットと照らす') if left else ''
 
 
-def flag_refusal(data, state):
-    """チケットの返事の差し戻しを受け取らない理由。一言は、下げた後にも届くので見ない"""
+def flag_late(data, state):
+    """返事の差し戻しを押した時に見ていた返事が、今と違うか (LATE のキー)。一言は、下げた後にも届くので見ない"""
     then = data.get('press_seen')
     if not isinstance(then, dict) or str(data.get('note') or '').strip():
         return None
@@ -115,59 +240,10 @@ def flag_refusal(data, state):
     return None if item_of(state, data.get('item_id'), (TODO_WAITING,)) else 'closed'
 
 
-def refuse(why, item_id, press, said, state, path=None, now=None, then=None):
-    """受け取らなかった物を残す。同じ番号は 1 回だけ。then (押した時に見えていた内容) があれば、内容が変わった断りに、違った欄 (fields) も残す。返す: 画面に出す文"""
-    path = path or REFUSED
-    with coord_common.file_lock(path):
-        if not taken(coord_common.read_jsonl(path), press) or not press:
-            item = next((t for k in ('todo', TODO_WAITING, 'questions') for t in state.get(k) or [] if isinstance(t, dict) and t.get('id') == item_id), {})
-            fields = {'fields': changed_fields(then, item)} if why == 'changed' and isinstance(then, dict) else {}
-            with open(path, 'a', encoding='utf-8') as f:
-                f.write(json.dumps({'at': now or time.strftime('%Y-%m-%d %H:%M:%S'), 'press': press, 'item': item_id, 'title': item.get('title') or item_id,
-                                    'why': why, 'said': str(said or '')[:200], **fields}, ensure_ascii=False) + '\n')
-    return WHY[why]
-
-
-TELL_WHY = {'answered': '別の答えがもう届いていたので', 'closed': 'チケットが一覧から外れていたので'}
-
-
-def tell_text(place, item_id, said, why=''):
-    """受け取らなかった答えを窓口へ渡す文。place は押した所 (画面・スマホ)、why は WHY のキー"""
-    return (f"本人が{place}でチケット {item_id} に答えたが、{TELL_WHY.get(why, '見ていた間に担当が内容を差し替えたので')}、答えとして受け取っていない。"
-            f"承認とみなさない。{'' if why == 'closed' else 'チケットは一覧に残っている。'}コメントがあれば答える:\n「{said}」")
-
-
-def tell(item_id, said, why, press, notify):
-    """パソコンの画面で押して受け取らなかった答えを窓口へ渡し、渡せたら残す。渡せなければ画面の通知が残る。スマホの分は中継が渡す"""
-    if notify('OWNER-PC 受け取らなかった答え', tell_text('パソコンの画面', item_id, said, why)):
-        mark_told(press)
-
-
-def mark_told(press, path=None):
-    """受け取らなかった物 (番号 press) を、窓口へ渡せたと残す。渡した所が呼ぶ"""
-    path = path or REFUSED
-    if press:
-        with coord_common.file_lock(path), open(path, 'a', encoding='utf-8') as f:
-            f.write(json.dumps({'told': press, 'at': time.strftime('%Y-%m-%d %H:%M:%S')}, ensure_ascii=False) + '\n')
-
-
-def refused(answers, state=None, now_s=None, path=None):
-    """画面に出す、受け取らなかった物 {チケットの id: 行}。次は出さない:
-    - 断った後に、そのチケットへ本人の答えが届いた
-    - 窓口へ渡した記録 (mark_told) があり、チケットが閉じたか、断った後に返事が付いた。記録の無い物は、本人の言葉が消えないように残す"""
-    since = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime((now_s or time.time()) - REFUSED_SHOW_S))
-    rows = coord_common.read_jsonl(path or REFUSED, tail_bytes=200_000)
-    told = {r['told'] for r in rows if r.get('told')}
-    out = {r['item']: {**r, 'text': WHY.get(r.get('why'), '')} for r in rows
-           if r.get('item') and str(r.get('at') or '') >= since}
-    for a in answers if out else ():
-        r = out.get(a.get('question_id'))
-        if r and str(a.get('at') or '') > r['at']:
-            del out[a['question_id']]
-    for i, r in list(out.items()) if state is not None else ():
-        item = item_of(state, i, ('todo', TODO_WAITING))
-        if r.get('press') in told and (not item or str(item.get('reply_at') or '') > r['at']):
-            del out[i]
-        elif not item and r['why'] != 'closed':
-            r['text'] = LOST
-    return out
+def note_failed(path, code, error, data):
+    """本人の押した物を受け取れなかった記録。0 件のはずで、あれば不具合"""
+    data = data if isinstance(data, dict) else {}
+    said = ' / '.join([*map(str, data.get('choices') or []), str(data.get('note') or '').strip()]).strip(' /')
+    with coord_common.file_lock(REFUSED), open(REFUSED, 'a', encoding='utf-8') as f:
+        f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'press': data.get('press'), 'item': data.get('question_id') or data.get('item_id'), 'why': 'failed',
+                            'path': path, 'code': code, 'error': str(error)[:200], 'said': said[:2000]}, ensure_ascii=False) + '\n')

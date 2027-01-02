@@ -506,6 +506,12 @@ def session_states(cfg):
     return dict(fn(cfg) or {}) if fn else {}
 
 
+def waiting_prompt(cfg, sid):
+    """担当のセッション sid の画面に出て、人の入力を待っている文 (選択肢の質問・許可の確認・エージェント本体の確認)。読めなければ空"""
+    fn = _fn('waiting_prompt')
+    return str(fn(cfg, sid) or '') if fn else ''
+
+
 def cancel_question(cfg, sid):
     """担当のセッションに出た選択肢のウィンドウを取り消し、セッションで聞かずに窓口へ送るよう答える。(取り消せたか, 説明の文)。
     アダプターが無ければ (False, 理由)"""

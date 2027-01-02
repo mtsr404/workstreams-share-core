@@ -461,9 +461,14 @@ class Handler(SimpleHTTPRequestHandler):
             state, answers = read_json_unchanged(STATE, {}), read_json_unchanged(ANSWERS, [])
             view, shown_answers, answers_total, done_count = state_view(state, answers, read_json_unchanged(coord_requests.REQUESTS, {}),
                                                                         read_json_unchanged(coord_requests.QUIET_FILE, {}))
+            try:
+                coord_press.keep_seen(view['todo'])
+            except OSError as e:  # 残せなくても一覧は出す
+                log_line(f'画面に渡した内容を残せなかった: {e!r}')
             shown = replace_owner_names({'state': view, 'answers': shown_answers, 'live': read_json(LIVE, {}), 'lowered': coord_common.marks_by_item(read_json(LOWERED, {}), state), 'priority': coord_common.marks_by_item(read_json(coord_common.PRIORITY, {}), state)})
             shown['answers_total'], shown['done_count'] = answers_total, done_count
             shown['live_age_s'] = live_age_s()
+            shown['answered_at'] = {a['question_id']: a['at'] for a in answers[-300:] if a.get('question_id') and a.get('at')}  # 一覧から外れたチケットに、ほかの端末で答えたかを画面が知るため
             if isinstance((shown['live'] or {}).get('children'), dict):  # 前のバージョンが書いた欄の名前を今の名前で渡す (値 old_field_names)
                 shown['live']['children'] = {k: layers.renamed_fields('live', v) for k, v in shown['live']['children'].items()}
             for k in ('todo', 'questions'):
@@ -481,7 +486,6 @@ class Handler(SimpleHTTPRequestHandler):
                 shown['state']['todo'] = sorted(shown['state']['todo'], key=lambda t: 0 if pinned(t, checks) else 1)
             cfg = load_config()
             shown['busy'] = coord_busy.read()
-            shown['refused'] = replace_owner_names(coord_press.refused(answers, state))  # 押した後に内容が変わったなどで受け取らなかった物 (チケットの id → 理由)
             shown['item_flags'] = coord_chat_flags.view()['item']  # チケットの返事の欄の差し戻しのラベル (チケットの id → 札)
             # 答え直しを求めた文の前の、まだ答えていない元のコメント (チケットの id → 古い順の並び)
             shown['owed'] = replace_owner_names(coord_chat_flags.owed_by_item(state.get('todo'), answers))
@@ -935,19 +939,22 @@ class Handler(SimpleHTTPRequestHandler):
             st = read_json(STATE, {})
             iid = str(data.get('item_id') or '')
             t = next((x for k in ('todo', coord_common.TODO_WAITING, 'questions') for x in st.get(k) or [] if isinstance(x, dict) and x.get('id') == iid), None)
-            if not t or not t.get('reply'):
+            late = coord_press.flag_late(data, st)
+            was = coord_press.seen_item(data.get('press_seen')) if late else {}  # 押した時に見ていた返事を渡す
+            t = t or was
+            reply = was.get('reply') or (t or {}).get('reply')
+            if not reply:
+                coord_press.note_failed(self.path, 404, '返事の付いたチケットが無い', data)
                 return self._json(404, {'error': '返事の付いたチケットが無い'})
-            why = None if coord_press.taken(coord_chat_flags.read_rows(), data.get('press')) else coord_press.flag_refusal(data, st)
-            if why:
-                return self._json(409, {'why': why, 'error': coord_press.refuse(why, iid, data.get('press'), coord_chat_flags.KINDS.get(kind), st, then=data.get('press_seen'))})
             answers = read_json(ANSWERS, [])
             said = next((a.get('note') for a in reversed(answers) if a.get('question_id') == iid and str(a.get('note') or '').strip()), '')
-            args = dict(item_id=iid, title=t.get('title') or '', said=said, reply=t.get('reply'), asked=coord_chat_flags.owed_comments(iid, answers, coord_chat_flags.merged(coord_chat_flags.read_rows()).values()))
+            args = dict(item_id=iid, title=t.get('title') or '', said=said, reply=reply, asked=coord_chat_flags.owed_comments(iid, answers, coord_chat_flags.merged(coord_chat_flags.read_rows()).values()))
         else:
             pair_at = str(data.get('pair_at') or '')
             p = next((x for x in coord_chat.view()['pairs'] if x.get('at') == pair_at), None)
             if not p:
                 return self._json(404, {'error': f'{pair_at} の組が無い'})
+            late = None
             args = dict(pair_at=pair_at, said=p.get('said') or '', reply=p.get('reply'), reply_at=p.get('reply_at'))
         try:
             flag, how = coord_chat_flags.add(kind, where, note=note, origin=origin, press=data.get('press'), **args)
@@ -967,6 +974,8 @@ class Handler(SimpleHTTPRequestHandler):
                 log_line(f"差し戻したチケットを一覧から下げられなかった ({flag['id']}): {e!r}")
         if how == 'new':
             msg = coord_chat_flags.notice({**flag, 'lowered': lowered})
+            if late:
+                msg = (msg[0], f'{msg[1]}\n{coord_press.LATE[late]}。上の返事は、本人が見ていた物。今の返事がもう答えになっているかを見て、合わせる')
         elif how == 'note':
             msg = coord_chat_flags.note_notice(flag, note.strip())
         else:
@@ -1001,12 +1010,12 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path != '/api/answer': return self._json(404, {'error': 'not found'})
         n = int(self.headers.get('Content-Length', 0))
         try: data = json.loads(self.rfile.read(n))
-        except Exception: return self._json(400, {'error': 'bad json'})
+        except Exception:
+            coord_press.note_failed(self.path, 400, 'bad json', None)
+            return self._json(400, {'error': 'bad json'})
         if not data.get('question_id') or not (data.get('choices') or data.get('note', '').strip()):
+            coord_press.note_failed(self.path, 400, '選択か記述が無い', data)
             return self._json(400, {'error': '選択か記述のどちらかが要ります'})
-        if not data.get('press_seen') and replaced_at(data['question_id']) not in (None, data.get('seen') or ''):
-            # 画面の読み直しは間が空くので、差し替えの前の内容を見て押した答えが届くことがある。受け取ると、見ていない内容への答えになる
-            return self._json(409, {'error': '見ていた間に、担当がこのチケットの内容を差し替えました。新しい内容を見て、もう一度選んでください'})
         entry = {'question_id': data['question_id'], 'choices': data.get('choices', []), 'note': data.get('note', ''),
                  'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'processed_at': None}
         if data.get('press'):
@@ -1024,17 +1033,18 @@ class Handler(SimpleHTTPRequestHandler):
             answers = read_json(ANSWERS, [])
             if coord_press.taken(answers, entry.get('press')):  # 書いた後に返事だけが切れて、画面が送り直した
                 return self._json(200, {'ok': True, 'dup': True})
-            st = read_json(STATE, {}) if data.get('press_seen') else {}
-            why = coord_press.answer_refusal(data, st, answers)
+            st = read_json(STATE, {})
+            # 画面の読み直しは間が空くので、差し替えの前の内容を見て押した答えが届く。断らずに受け取り、選択だけを分けて残す
+            replaced = not data.get('press_seen') and replaced_at(data['question_id']) not in (None, data.get('seen') or '')
+            why = 'changed' if replaced else coord_press.late_reason(data, st, answers)
             if why:
-                said = ' / '.join([*map(str, entry['choices']), entry['note'].strip()]).strip(' /')
-                log_line(f"答えを受け取らなかった ({why}): {entry['question_id']}")
-                again = coord_press.taken(coord_common.read_jsonl(coord_press.REFUSED), entry.get('press'))
-                text = coord_press.refuse(why, entry['question_id'], entry.get('press'), said, st, then=data.get('press_seen'))
-                if not again and self.headers.get('X-Coord-From') != 'phone':
-                    threading.Thread(target=coord_press.tell, daemon=True, args=(entry['question_id'], said, why, entry.get('press'), notify_coordinator)).start()
-                return self._json(409, {'why': why, 'error': text})
-            entry.update(coord_press.no_commit(data, st))
+                entry.update(coord_press.late_entry(why, data, st))
+                was = coord_press.seen_item(data.get('press_seen'))
+                if was and entry.get('body_hash'):  # 本文の指紋も、本人が見ていた内容で付ける
+                    entry['body_hash'] = coord_common.item_body_hash(was)
+                log_line(f"替わる前の内容への答えとして受け取った ({why}): {entry['question_id']}")
+            else:
+                entry.update(coord_press.no_commit(data, st))
             answers.append(entry)
             write_json_atomic(ANSWERS, answers)
             idx = len(answers) - 1
@@ -1042,7 +1052,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:  # 球を AI の側へ返したコメントなら、チケットを「あなたがやること」から外す (窓口が返事を書くと戻る)。保留の宣言なら保留の画面へ
             with file_lock(STATE):
                 st = read_json(STATE, {})
-                twins = coord_common.close_answered_twins(st, entry['question_id'], entry['at'])  # 同じ質問の複製も一緒に一覧から外す
+                twins = [] if entry.get('late') else coord_common.close_answered_twins(st, entry['question_id'], entry['at'])  # 同じ質問の複製も一緒に一覧から外す
                 if twins:
                     write_json_atomic(STATE, st)
                     log_line(f"複製を閉じた ({entry['question_id']} に答えがあった): {' '.join(twins)}")
@@ -1178,8 +1188,9 @@ def notify_answer(idx, entry, held=False):
     except Exception as e:  # noqa: BLE001  記録に失敗しても inbox へは通知する (回答を落とさない)
         log_line(f'回答 answers[{idx}] を受付の記録に書けなかった: {e!r}')
     body = f"answers[{idx}] {entry['at']}\n選択: {' / '.join(entry['choices']) or '-'}\n記述: {entry['note'] or '-'}\n処理したら coord.py answers done {idx}"
-    if coord_press.no_commit_note(entry):
-        body += '\n' + coord_press.no_commit_note(entry)
+    more = coord_press.late_note(idx, entry, read_json(STATE, {})) or coord_press.no_commit_note(entry)
+    if more:
+        body += '\n' + more
     if held:
         body += f"\n窓口のスクリプトがチケットを保留の画面へ移した (閉じなくてよい)。窓口は担当とタスク・要求を保留にする。保留の意味でなければ coord.py todo unhold {entry['question_id']}"
     if not child:

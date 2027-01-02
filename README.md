@@ -185,6 +185,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 - CI の費用: `ci_cost` (`{owner, name, label, rate, unit, round, show_rate}`。組織 `owner` の CI の費用を、ダッシュボードの上のバーに小さく出す。`name` は説明に書く名前、`label` はバーに出す短い名前、`rate` は 1 ドルの換算、`unit` は額の後ろの単位、`round` は丸めの単位、`show_rate` は換算を説明に書くか。無ければ出さない。`coord_ci_cost`)
 - 一覧が空のときの絵: `empty_art` (画像の URL。`http(s):`・`data:image/`・`/` で始まるもの。無ければ線の汎用の形 (丸の中のチェック))
 - チケットの平文の塊の線: `item_block_max_chars` (担当がチケットを出す前に止める、本文・確認したこと・灰色の欄で、太字の頭・空行・箇条書きで区切られない塊の字数の上限。既定 200)
+- 人の入力を待つ画面の見分け方: `human_wait_kinds` (`{name, pattern, how}` の並び。画面の文に pattern が当たれば、通知 HUMAN-WAIT にその名前と片付け方 how を書く。無くても通知は出る)
 - 灰色の字の欄の線: `gray_text_limits` (`{how_chars, how_sentences, option_chars, option_sentences}`。how と選択肢の説明が超えると一覧に出す前に止める線。既定は `coord_item_checks.GRAY_TEXT_LIMITS` の 60 字・1 文・60 字・2 文)・`how_old_tail_heads` (以前のスクリプトが how の末尾に書き足した段階の見出しの並び。その見出しから後ろは線に数えない)
 - 本人の言葉の引用の見分け: `owner_quote_allow` (`coord_owner_quotes` が引用と見なさない決まった言い回しの正規表現の並び。`coord-decision mark --in` の行の見分けに使う)
 - 使用量: `account_daily_limit_pct` (1 日で 1 アカウントが使ってよい割合。無ければ鳴らさない)

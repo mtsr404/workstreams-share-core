@@ -21,7 +21,7 @@ import os
 import re
 import time
 
-from coord_common import ANSWERS, DASH, STATE, file_lock, load_config, read_json, write_json_atomic
+from coord_common import ANSWERS, DASH, STATE, file_lock, load_config, picked_late, read_json, write_json_atomic
 from coord_stalled import _cut
 
 WORDS = os.path.join(DASH, 'owner-words.jsonl')
@@ -85,7 +85,7 @@ WORD_MAX = 3000  # 記録に持つ発言の長さ。続きは full_text が元�
 def answer_text(a):
     """ダッシュボードの答えを発言の記録に入れる形"""
     choices = [str(c) for c in a.get('choices') or [] if str(c).strip()]
-    return f"[チケット {a.get('question_id')} への答え] 選択: {' / '.join(choices)} / " + str(a.get('note') or '').strip()
+    return f"[チケット {a.get('question_id')} への答え] 選択: {' / '.join([*choices, *filter(None, [picked_late(a)])])} / " + str(a.get('note') or '').strip()
 
 
 def same_key(row):

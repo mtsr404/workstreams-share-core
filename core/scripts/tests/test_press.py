@@ -1,5 +1,5 @@
-"""押した物の番号と、押した時に見えていた内容 (coord_press): 送り直しで 2 重に受け取らない・内容が変わったチケットへの古い答えを受け取らない・
-閉じたチケットや別の答えが届いたチケットを上書きしない。サーバーの本物の受け口に送って見る"""
+"""押した物の番号と、押した時に見えていた内容 (coord_press): 送り直しで 2 重に受け取らない・本人の答えは必ず受け取り、
+見ていた内容が今と違う時の選択は、承認・決定に数えずに窓口へ渡す。サーバーの本物の受け口に送って見る"""
 import json
 import os
 import socket
@@ -13,7 +13,9 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', 'coord-template'))
+import coord_ask_gates  # noqa: E402
 import coord_common  # noqa: E402
+import coord_owner_words  # noqa: E402
 import coord_press as P  # noqa: E402
 import test_chat_flags as flags  # noqa: E402  (クラスを直に読み込むと、向こうのテストがここでも流れる)
 
@@ -31,8 +33,10 @@ class Base(unittest.TestCase):
 
     def setUp(self):
         self.setUp0()
-        self.refused = os.path.join(os.path.dirname(self.state), 'refused.jsonl')
-        for target, name, value in ((P, 'REFUSED', self.refused), (self.server, 'notify_answer', lambda *a, **k: None), (self.server, 'notify_coordinator', lambda *a, **k: False), (self.server, 'LOWERED', self.state + '.lowered'),
+        self.refused, self.told = os.path.join(os.path.dirname(self.state), 'refused.jsonl'), []
+        P._KEPT.clear()
+        self.real_notify = self.server.notify_answer
+        for target, name, value in ((P, 'REFUSED', self.refused), (P, 'SEEN_DIR', self.state + '.seen'), (self.server, 'notify_answer', lambda *a, **k: None), (self.server, 'notify_coordinator', lambda s, b, **k: self.told.append((s, b)) or True), (self.server, 'LOWERED', self.state + '.lowered'),
                                     (coord_common, 'PRIORITY', self.state + '.priority')):
             p = mock.patch.object(target, name, value)
             p.start()
@@ -94,88 +98,120 @@ class Answer(Base):
         self.assertEqual(self.send('/api/answer', json.loads(body)), (200, {'ok': True, 'dup': True}))
         self.assertEqual(len(self.rows()), 1)
 
-    def test_changed_content_is_refused_and_told_on_the_item(self):
+    def late(self, n=-1):
+        return self.rows()[n].get('late') or {}
+
+    def note(self, n=-1):
+        rows = self.rows()
+        return P.late_note(len(rows) + n if n < 0 else n, rows[n], coord_common.read_json(self.state, {}))
+
+    def test_changed_content_is_taken_but_is_not_a_choice(self):
+        """答えは必ず受け取る。選んだ物は choices に入れないので、承認・決定として読まれない"""
         seen = self.shown()['state']['todo'][0]['press_seen']
         for k, changed in enumerate(({'why': '3 色に変えた'}, {'options': [{'label': '足す', 'description': '黄'}]}, {'reply': '青に直した'}, {'pr': '42'}, {'how': '選ぶ'})):
             self.put(item(**changed))
-            code, got = self.send('/api/answer', self.body(f'p-{k}', seen=seen))
-            self.assertEqual((code, got['why'], got['error']), (409, 'changed', '押した後に内容が変わりました。見直してください'), changed)
-        self.assertEqual(self.rows(), [])
-        row = self.shown()['refused']['item-a']
-        self.assertEqual((row['why'], row['said'], row['press']), ('changed', '足す', 'p-4'))
-        # 見直して答えれば受け取り、理由は消える
-        with mock.patch.object(self.server.time, 'strftime', return_value='2031-08-19 10:00:00'):
-            self.assertEqual(self.send('/api/answer', self.body('p-new'))[0], 200)
-        self.assertEqual(self.shown()['refused'], {})
+            self.write(answers=[])
+            self.assertEqual(self.send('/api/answer', self.body(f'p-{k}', seen=seen, note='青が見づらい'))[0], 200, changed)
+            row = self.rows()[0]
+            self.assertEqual((row['choices'], row['note'], row['late']['why'], row['late']['choices'], row['late']['fields']), (['コメント'], '青が見づらい', 'changed', ['足す'], list(changed)))
+            self.assertEqual(row['body_hash'], coord_common.item_body_hash(item()))  # 見ていた内容の指紋
+            self.assertFalse(coord_ask_gates.approves(row))
+            self.assertFalse(coord_common.is_decided_answer(row))
+            self.assertEqual([t['id'] for t in self.shown()['state']['todo']], [])  # 球は窓口の側。本人の一覧には残さない
+        self.assertFalse(os.path.exists(self.refused))
 
-    def test_a_told_refusal_leaves_when_the_item_is_closed_or_replied(self):
-        """済んだチケットの通知が一覧の上に重なり続けないように。窓口へ渡した記録の無い物は、本人の言葉が消えないように残す"""
-        at = '2031-08-19 10:00:00'
-        s = time.mktime(time.strptime(at, '%Y-%m-%d %H:%M:%S')) + 60
-
-        def left(told=False, answers=(), todo=(), why='changed'):
-            if os.path.exists(self.refused):
-                os.remove(self.refused)
-            P.refuse(why, 'item-a', 'p-1', '青が見づらい', {}, now=at)
-            if told:
-                P.mark_told('p-1')
-            return {k: r['text'] for k, r in P.refused(list(answers), {'todo': list(todo)}, now_s=s).items()}
-        self.assertEqual(left(told=True), {})
-        self.assertEqual(left(), {'item-a': P.LOST})
-        self.assertEqual(left(why='closed'), {'item-a': P.WHY['closed']})
-        self.assertEqual(left(told=True, todo=[item()]), {'item-a': P.WHY['changed']})
-        self.assertEqual(left(told=True, todo=[item(reply_at='2031-08-19 09:59:59')]), {'item-a': P.WHY['changed']})
-        self.assertEqual(left(told=True, todo=[item(reply_at='2031-08-19 10:00:30')]), {})
-        for why in P.WHY:  # 後から本人が答えた物は、渡した記録が無くても消える
-            self.assertEqual(left(answers=[{'question_id': 'item-a', 'at': '2031-08-19 10:00:30'}], why=why), {})
-            self.assertEqual(len(left(answers=[{'question_id': 'item-a', 'at': '2031-08-19 09:00:00'}], why=why)), 1)
-
-    def test_a_refused_answer_is_told_to_the_coordinator_once(self):
-        """パソコンの画面で押した分。スマホの分は中継が渡すので、ここでは渡さない。渡せなければ記録を付けない"""
-        got, ok = [], [True]
-        seen = self.shown()['state']['todo'][0]['press_seen']
+    def test_a_choice_without_words_also_leaves_the_list(self):
+        body = self.body()
         self.put(item(why='3 色に変えた'))
+        self.send('/api/answer', body)
+        waiting = coord_common.read_json(self.state, {})['todo_waiting']
+        self.assertEqual([t['id'] for t in waiting], ['item-a'])
+        self.assertIn('足す', waiting[0]['waiting_reason'])
 
-        def press(name, **headers):
-            body = json.dumps(self.body(name, seen=seen, note='青が見づらい')).encode()
-            req = urllib.request.Request(self.base + '/api/answer', data=body, method='POST', headers={'Content-Type': 'application/json', **headers})
-            with self.assertRaises(urllib.error.HTTPError) as e:
-                urllib.request.urlopen(req, timeout=30)
-            e.exception.close()
-            self.assertEqual(e.exception.code, 409)
-            time.sleep(0.2)
-            return [r['told'] for r in coord_common.read_jsonl(self.refused) if r.get('told')]
-        with mock.patch.object(self.server, 'notify_coordinator', lambda s, b: got.append((s, b)) or ok[0]):
-            self.assertEqual((press('p-1'), press('p-1')), (['p-1'], ['p-1']))
-            self.assertEqual(len(got), 1)
-            for text in ('item-a', '承認とみなさない', '足す / 青が見づらい'):
-                self.assertIn(text, got[0][1])
-            self.assertEqual((press('p-2', **{'X-Coord-From': 'phone'}), len(got)), (['p-1'], 1))
-            ok[0] = False
-            self.assertEqual((press('p-3'), len(got)), (['p-1'], 2))
-        self.assertNotIn('一覧に残っている', P.tell_text('スマホ', 'item-a', '足す', 'closed'))
+    def test_the_coordinator_sees_what_the_owner_saw(self):
+        body = self.body()
+        self.put(item(why='3 色に変えた', pr_head={'heads': {'41': B}}))
+        body['press_seen']['heads'] = {'41': A}
+        self.send('/api/answer', body)
+        for text in ('本人が選んだ物: 足す', '承認・決定に数えない', 'why: 見ていた「2 色では足りない」 → 今「3 色に変えた」', f'見ていた {A[:9]} → 今 {B[:9]}', 'answers adopt 0', '本人に同じ答えを求めない'):
+            self.assertIn(text, self.note())
+        with open(P.seen_path(self.late()['seen'])) as f:
+            self.assertEqual(json.load(f)['why'], '2 色では足りない')
+        row = self.rows()[0]
+        self.assertIn('前の内容を見て選んだ', coord_common.relay_text('凡例', row, ''))
+        self.assertIn('足す', coord_common.answer_line(0, row))
+        self.assertIn('足す (前の内容を見て選んだ', coord_owner_words.answer_text(row))
+        self.assertIsNone(coord_common.auto_relay_child({'id': 'item-a', 'kind': 'question', 'child': 'c'}, {**row, 'note': '青が'}, {'c': 's'}, []))
 
-    def test_the_refusal_says_which_fields_changed(self):
-        """断った理由を後から 1 つに絞れるように、違った欄を残す。図は、内容の並びが同じでファイルの時刻だけが動いたことが分かる"""
+    def test_notice_carries_the_difference(self):
+        body = self.body()
+        self.put(item(why='3 色に変えた'))
+        self.real_notify(0, {**self.body(seen=body['press_seen']), 'at': '2031-03-04 10:00:01', **P.late_entry('changed', body, coord_common.read_json(self.state, {}))})
+        self.assertIn('今「3 色に変えた」', self.told[0][1])
+
+    def adopt(self, seen=None, now=None, more=(), compared='本文の言い回しだけが違い、選ぶ物は同じ'):
+        old, new = item(**(seen or {})), item(**(now or {'why': '2 色だと足りない'}))
+        self.put(old)
+        body = self.body()
+        self.put(new)
+        self.write(answers=[])
+        self.send('/api/answer', body)
+        rows = [*self.rows(), *more]
+        errors = P.adopt_errors(rows[0], P.any_item(coord_common.read_json(self.state, {}), 'item-a'), rows, compared)
+        return errors, rows[0]
+
+    def test_adopt_only_when_the_choice_still_means_the_same(self):
+        errors, row = self.adopt()
+        self.assertEqual(errors, [])
+        P.adopt(row, '本文の言い回しだけが違い、選ぶ物は同じ')
+        self.assertEqual((row['choices'], P.picked_late(row)), (['足す'], ''))
+        self.assertTrue(P.adopt_errors(row, item(), [row], '本文の言い回しだけが違う'))  # 2 回目
+        for now in ({'decide': '色を減らすか'}, {'pr': '42'}, {'approval': ['plan']}, {'how': '選ぶ'}, {'options': [{'label': '足す', 'description': '黄'}]}, {'options': [{'label': '足さない'}]}):
+            self.assertTrue(self.adopt(now=now)[0], now)
+        heads = lambda sha: {'pr_head': {'heads': {'41': sha}}}  # noqa: E731
+        self.assertEqual(self.adopt(heads(A), {**heads(A), 'why': '別'})[0], [])
+        self.assertIn('コミット', self.adopt(heads(A), {**heads(B), 'why': '別'})[0][0])
+        self.assertTrue(self.adopt(now={**heads(B), 'why': '別'})[0])  # 見ていた時にコミットの記録が無かった
+        self.assertTrue(self.adopt(compared='同じ')[0])
+        self.assertTrue(self.adopt(more=[{'question_id': 'item-a', 'choices': ['足さない'], 'at': '2031-03-04 10:00:05'}])[0])
+
+    def test_adopt_needs_the_record_of_what_was_seen(self):
+        body = self.body()
+        self.put(item(why='別'))
+        self.send('/api/answer', body)
+        os.remove(P.seen_path(self.late()['seen']))
+        row = self.rows()[0]
+        self.assertIn('記録が無い', P.adopt_errors(row, item(why='別'), [row], '本文の言い回しだけが違う')[0])
+        self.assertIsNone(P.seen_path({'stamp': '../../state'}))
+
+    def test_it_says_which_fields_changed(self):
+        """違った欄を残す。図は、内容の並びが同じでファイルの時刻だけが動いたことが分かる"""
         fig = self.state + '.png'
         with open(fig, 'w') as f:
             f.write('x')
         os.utime(fig, (1000, 1000))
         base = {'images': [{'path': fig, 'caption': '凡例'}], 'pr_head': {'heads': {'41': A}}}
         self.put(item(**base))
-        seen, want = self.shown()['state']['todo'][0]['press_seen'], []
-        for k, (changed, fields) in enumerate((({f: ['別'] if f != 'images' else [{'path': fig, 'caption': '別'}]}, [f])
-                                               for f in (*P.coord_item_checks.BODY_FIELDS, *P.SEEN_FIELDS))):
-            self.put(item(**{**base, **changed}))
-            self.assertEqual(self.send('/api/answer', self.body(f'p-{k}', seen=seen))[1]['why'], 'changed', fields)
-            want.append(fields)
-        self.put(item(**{**base, 'pr_head': {'heads': {'41': B}}}))
-        self.send('/api/answer', self.body('p-head', seen=seen))
-        self.put(item(**base))
+        seen, got, want = self.shown()['state']['todo'][0]['press_seen'], [], []
+
+        def press(now, then=seen):
+            self.put(item(**now))
+            self.write(answers=[])
+            self.send('/api/answer', self.body('p-1', seen=then))
+            got.append(self.late()['fields'])
+        for f in (*P.coord_item_checks.BODY_FIELDS, *P.SEEN_FIELDS):
+            press({**base, f: ['別'] if f != 'images' else [{'path': fig, 'caption': '別'}]})
+            want.append([f])
+        press({**base, 'pr_head': {'heads': {'41': B}}})
         os.utime(fig, (2000, 2000))
-        self.send('/api/answer', self.body('p-time', seen=seen))
-        self.send('/api/answer', self.body('p-old', seen={k: v for k, v in seen.items() if k != 'parts'}))  # 欄ごとの指紋の無い、前の画面から
-        self.assertEqual([r['fields'] for r in coord_common.read_jsonl(self.refused)], [*want, ['heads:41'], ['image_times'], None])
+        press(base)
+        press(base, {k: v for k, v in seen.items() if k != 'parts'})  # 欄ごとの指紋の無い、前の画面から
+        self.assertEqual(got, [*want, ['heads:41'], ['image_times'], []])
+
+    def test_what_could_not_be_taken_is_logged(self):
+        """受け取れなかった物は 0 件のはず。あれば数えられるように残す"""
+        self.assertEqual(self.send('/api/answer', {'question_id': 'item-a', 'choices': [], 'note': ' '})[0], 400)
+        self.assertEqual([(r['code'], r['item']) for r in coord_common.read_jsonl(self.refused)], [(400, 'item-a')])
 
     def test_the_field_marks_do_not_decide(self):
         """欄ごとの指紋は記録のためだけ。違っていても、判定に使う指紋が同じなら受け取る"""
@@ -187,7 +223,9 @@ class Answer(Base):
         self.put(item(pr_head={'heads': {'41': A}}))
         body = self.body()
         self.put(item(pr_head={'heads': {'41': B}}))
-        self.assertEqual(self.send('/api/answer', body)[1]['why'], 'changed')
+        self.send('/api/answer', body)
+        self.assertEqual((self.rows()[0]['choices'], self.late()['fields']), (['コメント'], ['heads:41']))
+        self.write(answers=[])
         self.put(item(pr_head={'heads': {'41': A}}))
         self.assertEqual(self.send('/api/answer', self.body('p-2'))[0], 200)
 
@@ -213,15 +251,18 @@ class Answer(Base):
         self.put(item(models=['x'], drafted_at='2031-03-04 09:00:00', priority='早く', edited_by_coord=['why']))
         self.assertEqual(self.send('/api/answer', body)[0], 200)
 
-    def test_closed_item_or_another_answer_is_not_overwritten(self):
+    def test_closed_item_or_another_answer_is_taken_beside_it(self):
         body = self.body()
         self.put(questions=[item(status='closed')])
-        self.assertEqual(self.send('/api/answer', body)[1]['why'], 'closed')
+        self.send('/api/answer', body)
+        self.assertEqual((self.late()['why'], self.rows()[0]['choices']), ('closed', ['コメント']))
         self.put(item())
         self.write(answers=[{'question_id': 'item-a', 'choices': ['足さない'], 'note': '', 'at': '2031-03-04 10:00:05'}])
-        self.assertEqual(self.send('/api/answer', self.body('p-3'))[1]['why'], 'answered')
-        self.assertEqual([a['choices'] for a in self.rows()], [['足さない']])
+        self.send('/api/answer', self.body('p-3'))
+        self.assertEqual(([a['choices'] for a in self.rows()], self.late()['why']), ([['足さない'], ['コメント']], 'answered'))
+        self.put(item())
         self.assertEqual(self.send('/api/answer', self.body('p-4', last_at='2031-03-04 10:00:05'))[0], 200)  # その答えを見た上で押した
+        self.assertEqual(self.rows()[-1]['choices'], ['足す'])
 
     def test_old_page_without_the_fingerprint_works_as_before(self):
         self.assertEqual(self.send('/api/answer', {'question_id': 'item-a', 'choices': ['足す'], 'note': '', 'seen': ''})[0], 200)
@@ -249,12 +290,17 @@ class FlagAndPriority(Base):
         note = {'where': 'item', 'item_id': 'item-a', 'kind': 'not_answer', 'note': '色の話', 'press': 'p-n'}
         self.assertEqual([self.send('/api/chat/flag', note)[1]['how'] for _ in range(2)], ['note', 'dup'])
 
-    def test_flag_on_a_rewritten_reply_is_refused(self):
-        body = self.flag()
-        self.put(item(reply='黄を足した'))
-        self.assertEqual(self.send('/api/chat/flag', body)[1]['why'], 'changed')
-        self.assertEqual(F.read_rows(self.flags), [])
-        self.assertEqual(self.shown()['refused']['item-a']['said'], '答えになっていない')
+    def test_flag_on_a_rewritten_reply_carries_the_reply_the_owner_saw(self):
+        for now in (item(reply='黄を足した'), {k: v for k, v in item().items() if k != 'reply'}):
+            self.put(item())
+            body = self.flag('p-' + str(len(self.told)))
+            self.put(now)
+            self.told.clear()
+            self.assertEqual(self.send('/api/chat/flag', body)[0], 200)
+            time.sleep(0.2)
+            self.assertIn('赤に直した', self.told[0][1])
+            self.assertIn('見ていた間に', self.told[0][1])
+            F.close(F.read_rows(self.flags)[-1]['id'])
 
     def test_late_priority_does_not_undo_a_newer_one(self):
         def press(level, at, key):

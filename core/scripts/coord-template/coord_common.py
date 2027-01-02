@@ -1313,10 +1313,10 @@ REPLY_DONE = re.compile(r'(足し|直し|書き|入れ|反映し|まとめ)ま�
 
 
 def owner_hands_back(entry):
-    """本人の答えが、選択なしのコメントだけか (「あなたの作業」のチケットのコメントは choices に「コメント」が入って届く。それは選択に数えない)"""
+    """球が AI の側にある答えか: 選択なしのコメントだけか、替わる前の内容を見て選んだ物 (late。窓口が合わせる)。(「あなたの作業」のチケットのコメントは choices に「コメント」が入って届く。それは選択に数えない)"""
     if not isinstance(entry, dict) or [c for c in entry.get('choices') or [] if c != 'コメント']:
         return False
-    return bool(str(entry.get('note') or '').strip())
+    return bool(str(entry.get('note') or '').strip() or entry.get('late'))
 
 
 def hide_while_ai_works(state, entry, now_str):
@@ -1331,7 +1331,7 @@ def hide_while_ai_works(state, entry, now_str):
         return False
     t = todo.pop(i)
     t['waiting_since'] = t.get('waiting_since') or now_str
-    t['waiting_reason'] = '本人のコメントで AI の側の作業に戻った (窓口のスクリプトが一覧から外した): ' + coord_cut.cut(entry.get('note'), 120, both_how(entry.get('question_id')))
+    t['waiting_reason'] = '本人のコメントで AI の側の作業に戻った (窓口のスクリプトが一覧から外した): ' + coord_cut.cut(entry.get('note') or ' / '.join((entry.get('late') or {}).get('choices') or []), 120, both_how(entry.get('question_id')))
     state.setdefault(TODO_WAITING, []).append(t)
     return True
 
@@ -1452,6 +1452,11 @@ def with_coord_header(text):
     return text if text.lstrip().startswith((COORD_HEAD, *layers.scripts_heads(), AUTO_HEADER)) else f'{COORD_HEADER}\n{text}'
 
 
+def picked_late(answer):
+    import coord_press  # 向こうがこのファイルを読むので、使う時に読む
+    return coord_press.picked_late(answer)
+
+
 def relay_text(title, answer, note, added=''):
     """本人の答えを担当へ渡す文。原文・窓口の補足・窓口が足した作業を分け、窓口の読みが本人の決定に見えないようにする"""
     lines = [f'【本人の答え (原文のまま)。{layers.child_word()}の成果物についての言葉として窓口が確認した】', OWNER_WORDS_NO_COPY]
@@ -1459,6 +1464,8 @@ def relay_text(title, answer, note, added=''):
         lines.append(f'チケット: {title}')
     if answer.get('choices'):
         lines.append('選択: ' + ' / '.join(answer['choices']))
+    if picked_late(answer):
+        lines.append('選んだ物: ' + picked_late(answer))
     if (answer.get('note') or '').strip():
         lines += ['コメント:'] + [f'> {line}' for line in answer['note'].splitlines()]
     if note:
@@ -1475,8 +1482,8 @@ def auto_relay_child(item, answer, children, moments):
     how (答えた後の動き) の無いチケットも渡す: 本人の答えは窓口の作業列を通さず担当へその場で届ける。
     コメント付きの答えも渡す。本人の原文と、どのチケットへの答えか (題と決めること) だけを付け、窓口の補足は付けない (要れば窓口が後から send で送る)"""
     choices = answer.get('choices') or []
-    if answer.get('relayed_at') or answer.get('processed_at'):
-        return None
+    if answer.get('relayed_at') or answer.get('processed_at') or (answer.get('late') and not answer['late'].get('adopted')):
+        return None  # 替わる前の内容への答えは、窓口が今の内容に合わせてから渡す
     if is_comment_answer(answer) and not (answer.get('note') or '').strip():
         return None  # 文の無いコメントは渡す内容が無い
     if not item or item.get('kind') != 'question' or layers.renamed_fields('item', item).get('reply_choice') or moments or is_outgoing(item):
@@ -2673,6 +2680,8 @@ def answer_line(idx, a):
     choices = [c for c in (a.get('choices') or []) if c and c != 'コメント']
     note = str(a.get('note') or '').strip()
     what = ('選択「' + ' / '.join(choices) + '」') if choices else ''
+    if picked_late(a):
+        what += f'選んだ物「{picked_late(a)}」'
     if note:  # 本人の原文は引かない。字数と番号だけ出し、読むのは answers show で
         what += (' + ' if what else '') + f'コメント {len(note)} 字'
     to = a.get('relayed_to')

@@ -120,7 +120,7 @@ def compact_due(config, state, live_children, now_s, seen, events=(), agents=Non
                 continue
             if 'context' in before and before.get('mtime') == transcript_mtime(before.get('transcript')):
                 continue  # 小さいと見たまま会話が進んでいない。進んでいれば測り直す
-        if (live_children or {}).get(child, {}).get('working') or any(p.get('state') in ('working', 'blocked') for p in (agents or {}).get(child) or []):
+        if (live_children or {}).get(child, {}).get('working') or any(p.get('state') in ('working', 'blocked', 'waiting') for p in (agents or {}).get(child) or []):
             continue
         path = coord_wake.newest_transcript(child, paths_of, now_s)
         if not path:

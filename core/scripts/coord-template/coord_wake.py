@@ -775,9 +775,9 @@ def parallel_sessions(child, paths_of, now_s, agents=None):
         panes = agents.get(child) or []
         if len(panes) < 2:
             return []
-        panes = sorted(panes, key=lambda x: (x['state'] in ('working', 'blocked'), x['since_s']), reverse=True)
+        panes = sorted(panes, key=lambda x: (x['state'] in ('working', 'blocked', 'waiting'), x['since_s']), reverse=True)
         return [(f"{x['title'] or x['sid']} ({_short_sid(x['sid'])})", int((now_s - x['since_s']) // 60), int(x['since_s'])) for x in panes[1:]
-                if x['state'] not in ('working', 'blocked') and now_s - x['since_s'] >= PARALLEL_IDLE_S]
+                if x['state'] not in ('working', 'blocked', 'waiting') and now_s - x['since_s'] >= PARALLEL_IDLE_S]
     import coord_common
     talked = []
     for p in paths_of(child):

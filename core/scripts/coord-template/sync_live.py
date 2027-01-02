@@ -13,6 +13,7 @@ import layers
 import machine
 import runtime
 import coord_flow
+import coord_human_wait
 import coord_chat
 import coord_compact
 import coord_events
@@ -24,10 +25,8 @@ from coord_common import (TODO_WAITING, ANSWERS, LOWERED, read_reports, HERE, LI
 # 担当ごとに、通知済みの「本人の直接の書き込み」の時刻 (observedAt ms)。既読位置の正本
 DIRECT_NOTIFIED = os.path.join(DASH, 'direct-notified.json')
 # 担当ごとに、通知済みの「止まり」(実行環境の state=blocked) の開始時刻。同じ止まりで通知を重ねない
-STALL_NOTIFIED = os.path.join(DASH, 'stall-notified.json')
 # 本人が担当のセッションに書いた文に数えない、実行環境と窓口が担当の会話に入れる文の頭 (受信の通知・再起動の通知・利用枠が戻った後の自動の続き) は
 # runtime.injected_prefixes() (使うときに読む)。数えると、実行環境が数十秒おきに入れる文を本人の書き込みと取り違える。どの文かは実行環境のアダプターが持つ
-STALL_NOTIFY_AFTER_S = 600  # 操作の許可の確認・担当の画面の選択肢で 10 分止まったら窓口に通知する
 HOST_NOTIFIED = None  # PC 全体の通知の記録 (None なら使う時に layers.pc_state で引く。テストでフォルダを差すときに替える)
 GIB = 1024 ** 3
 DISK_LOW_GIB = 30  # 既定。満杯になると書き込みが止まり、全部の worktree が止まる (どう止まるかは PC の言葉 disk_full)。値 disk_low_gib で替える
@@ -154,7 +153,7 @@ def snapshot(deadline_s=SNAPSHOT_DEADLINE_S, previous=None, now_s=None):
         st = states.get(coord_common.session_key(sid)) or {}
         # worktree かセッションを閉じたのに登録に残っている担当は gone (送っても届かない)
         live[name].update(missing_marks(coord_common.session_gone(sid, set(states)), prev.get(name), last_at, now_s))
-        if st.get('state') == 'blocked':
+        if coord_human_wait.waiting(st.get('state')):
             # 操作の許可の確認か担当の画面の選択肢で止まっている (どちらで止まるかはエージェントと実行環境の設定による)。止まっている間、窓口からの連絡は届かない
             live[name]['blocked'] = {'since': time.strftime('%m-%d %H:%M', time.localtime(st['since_ms'] / 1000)) if st.get('since_ms') else None,
                                      'since_ms': st.get('since_ms'), 'tool': st.get('tool'), 'tool_input': replace_owner_names(st.get('tool_input') or '')}
@@ -323,22 +322,6 @@ def hand_gone_children(gone_since, notify, now_s=None):
     if done or keep != handed:
         write_json_atomic(GONE_HANDED, keep)
     return done
-
-
-def notify_stalls(data):
-    notified = read_json(STALL_NOTIFIED, {})
-    changed = False
-    for name, l in data['children'].items():
-        b = l.get('blocked')
-        if not b or not b.get('since_ms'):
-            continue
-        if time.time() - b['since_ms'] / 1000 < STALL_NOTIFY_AFTER_S or notified.get(name) == b['since_ms']:
-            continue
-        what = f"ツール {b['tool']} の許可待ち: {b['tool_input']}" if b.get('tool') and b['tool'] != agent.ask_ui_tool() else f"{session_place()}の選択肢: {' / '.join(pending_choices(l)) or b.get('tool') or '不明'}"
-        notify_coordinator(f'STALLED {name}', f"{b['since']} から止まっている ({what})。止まっている間は{layers.parent_word()}からの連絡が届かない。本人に{session_place()}で答えてもらう必要がある")
-        notified[name] = b['since_ms']; changed = True
-    if changed:
-        write_json_atomic(STALL_NOTIFIED, notified)
 
 
 # 担当の画面に出た選択肢のウィンドウ (エージェントの選択肢のツール) は、見つけたらすぐ取り消し、画面で聞かずに窓口へ送らせる (インターフェース runtime.cancel_question)。
@@ -714,6 +697,7 @@ def urgent_subjects():
     """溜めずにすぐ送る通知の件名の頭。コンテナの通知の名前は PC のアダプターの言葉なので、使う時に読む"""
     return ('LOAD-HIGH', 'SYNC-SLOW', 'COMMENT-STALL', 'PROC-CRASHED', 'PROC-AFTER-REBOOT', 'SERVER-DOWN', f"{container_alert().upper()}-DOWN", 'DISK-LOW',
             'CHILD-ASK-CHECK-DOWN', 'CHILD-GONE', 'OUTBOX-STUCK', 'CHAT-QUESTION', 'CHECK ',
+            coord_human_wait.SUBJECT,
             'LEDGER-NEGLECT')  # 放置はまとめを待つと、本人が一覧で先に見つける  # 点検 (CHECK <id>) は時刻が決まっているので、まとめに入れると遅れる
 
 
@@ -1051,6 +1035,7 @@ if __name__ == '__main__':
     import threading
     threading.Thread(target=server_watch_loop, daemon=True).start()
     threading.Thread(target=inbox_intake_loop, daemon=True).start()
+    threading.Thread(target=coord_human_wait.loop, args=(load_config, DASH, notify_coordinator), daemon=True).start()
     # restart.sh を通らない起動 (落ちたのを常駐の仕組みが再起動した) なら窓口へ通知する
     threading.Thread(target=coord_common.note_boot, args=('sync',), kwargs={'notify': notify_coordinator}, daemon=True).start()
     latest = Latest()
@@ -1062,7 +1047,6 @@ if __name__ == '__main__':
             if got:
                 data, raw_direct = got
                 notify_new_direct(raw_direct)
-                notify_stalls(data)
                 notify_gone_children(data)
                 cancel_child_questions(data, raw_direct)
                 question_cancel_followups(read_json(STATE, {}), time.time())

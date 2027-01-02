@@ -104,7 +104,8 @@
   .todo .prio-btn.on { background:#fff; color:var(--ink); box-shadow:0 0 0 1px var(--line), 0 1px 2px rgba(16,24,40,.12); }
   .todo .prio-btn.on[data-level="high"] { color:var(--red); box-shadow:0 0 0 1px #F4C7C2, 0 1px 2px rgba(16,24,40,.12); }
   #undo-toast { position:fixed; left:50%; bottom:calc(20px + env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:50; width:max-content; max-width:calc(100vw - 32px); display:flex; align-items:center; gap:16px; background:#1F2933; color:#fff; border-radius:12px; padding:10px 12px 10px 18px; font-size:15px; box-shadow:0 6px 20px rgba(0,0,0,.25); }
-  #undo-toast[hidden] { display:none; }
+  #got-toast { position:fixed; left:50%; bottom:calc(20px + env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:50; width:max-content; background:#1F2933; color:#fff; border-radius:12px; padding:10px 18px; font-size:15px; }
+  #undo-toast[hidden], #got-toast[hidden] { display:none; }
   #undo-toast span, #undo-toast button { white-space:nowrap; }  /* 1 行に収める (折れると読みにくい) */
   #undo-toast button { border:0; background:none; color:#7FD8B4; font:inherit; font-weight:700; padding:8px 10px; cursor:pointer; }  /* スクロールの合わせは patchKeyed が自分でする (ブラウザの合わせと二重にしない) */
   .empty-art { display:flex; flex-direction:column; align-items:center; gap:10px; padding:28px 0 20px; color:var(--sub); }
@@ -338,13 +339,11 @@
   .cf .cf-note { display:flex; gap:6px; width:100%; align-items:flex-end; }
   .cf .cf-note textarea { flex:1; min-height:38px; font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
   @media (max-width:640px) { .cf .cf-btn { min-height:40px; } }
-  /* 押した後に内容が変わって受け取られなかった答えと、まだ届いていない物 */
-  #todo .refused { margin:8px 0; padding:8px 12px; border-radius:6px; background:var(--warn-weak); font-size:13px; overflow-wrap:anywhere; } #todo .refused b { color:var(--warn); }
-  /* 画面に付いてくるのは、まだ送れていない物の 1 行だけ。受け取られなかった物は一覧の上に置き、チケットに重ねない */
-  #unsent { position:sticky; top:64px; z-index:20; } #unsent .out, #refused .out { margin:0 0 12px; padding:8px 16px; border:1px solid var(--warn); border-radius:8px; background:var(--warn-weak); font-size:13px; }
-  #unsent summary { cursor:pointer; } #unsent b, #refused b { color:var(--warn); font-size:14px; } #unsent ul, #refused ul { list-style:none; margin:0; padding:0; } #unsent li, #refused li { display:flex; gap:12px; align-items:center; justify-content:space-between; }
-  #refused li { padding:8px 0; } #refused li + li { border-top:1px solid var(--line); } #refused small { display:block; color:var(--sub); font-size:12px; }
-  #unsent span, #refused span { overflow-wrap:anywhere; min-width:0; } #unsent button, #refused button { flex:none; margin:4px 0; min-height:36px; font:inherit; font-size:13px; padding:4px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; }
+  /* まだ届いていない物 */
+  /* 画面に付いてくるのは、まだ送れていない物の 1 行だけ */
+  #unsent { position:sticky; top:64px; z-index:20; } #unsent .out { margin:0 0 12px; padding:8px 16px; border:1px solid var(--warn); border-radius:8px; background:var(--warn-weak); font-size:13px; }
+  #unsent summary { cursor:pointer; } #unsent b { color:var(--warn); font-size:14px; } #unsent ul { list-style:none; margin:0; padding:0; } #unsent li { display:flex; gap:12px; align-items:center; justify-content:space-between; }
+  #unsent span { overflow-wrap:anywhere; min-width:0; } #unsent button { flex:none; margin:4px 0; min-height:36px; font:inherit; font-size:13px; padding:4px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; }
   /* 差し戻して一覧から下げたチケットの場所に、少しの間だけ出す細いカード */
   #todo > li.flag-down { background:var(--warn-weak); padding:12px 16px; }
   #todo > li.flag-down b { color:var(--warn); } #todo > li.flag-down p { margin:4px 0 0; font-size:13px; color:var(--sub); overflow-wrap:anywhere; }
@@ -498,7 +497,6 @@
   <section class="busy" id="busy" hidden></section>
   <div class="neglect" id="neglect" hidden></div>
   <section class="todo-panel"><h2>あなたがやること (優先度順) <span class="count" id="tcount" title="優先度を下げていないチケット"></span> <span class="count lowered-count" id="tlowcount" title="優先度を下げたチケット"></span></h2>
-    <div id="refused" role="status"></div>
     <div id="unsent" role="status"></div>
     <ol class="todo" id="todo"></ol></section>
   <section><details><summary><b>参考: 担当の worktree の状況</b></summary><div class="cards" id="children" style="margin-top:12px"></div></details></section>
@@ -947,7 +945,6 @@ function itemCard(t, comments, lowered, held) {
     const low = lowered[t.id];
     return `<li data-id="${esc(t.id)}" data-kind="${esc(t.kind)}"${low ? ' class="lowered"' : ''}>
       <div>${held ? `<button class="lower" data-id="${esc(t.id)}" data-back="1">↑ 一覧に戻す</button><span class="lowered-mark">保留 ${esc(mdhm((t.held || {}).at))}</span>` : `<button class="lower${low ? '' : ' icon'}" data-id="${esc(t.id)}" data-lowered="${low ? '1' : ''}"${low ? '' : ' title="優先度を下げる" aria-label="優先度を下げる"'}>${low ? '↑ 上に戻す' : ICON_DOWN}</button>${low ? '' : `<button class="lower morning icon" data-id="${esc(t.id)}" data-until="morning" title="朝まで下げる" aria-label="朝まで下げる">${ICON_MOON}</button>`}`}${t.task_id ? `<span class="task-id" title="このチケットが結ぶ作業の記録のタスク">${esc(t.task_id)}</span>` : ''}${held ? '' : priorityBar(t)}${modelTag(t)}${t.origin ? `<button type="button" class="item-origin" data-origin="${esc(t.id)}" title="押すと、その時の話の流れを開く">${esc(t.origin)}</button>` : ''}${low ? `<span class="lowered-mark">下げた ${esc(mdhm(low.at))}${low.until ? ` ・ ${esc(mdhm(low.until))} に戻る` : ''}</span>` : ''}</div>
-      ${(refusedNow[t.id] || {}).why === 'changed' ? `<p class="refused"><b>${esc(refusedNow[t.id].text)}</b>${refusedNow[t.id].said ? `<br>${esc(mdhm(refusedNow[t.id].at))} に届いた答え: ${esc(refusedNow[t.id].said)}` : ''}</p>` : ''}
       <h3>${esc(t.title)}</h3>
       ${(t.criteria || []).length ? `<details class="criteria"><summary>外す基準 (${t.criteria.length})</summary><table>${t.criteria.map(c => `<tr><th>${esc(c.label)}</th><td>${esc(c.detail)}</td></tr>`).join('')}</table></details>` : ''}
       ${(t.reply || lastC) ? `<div class="reply">${askedBlock(t, cs, held)}${t.reply ? `<div class="md">${mdLite(t.reply)}</div>${flagBar('item', t.id, true, (window.__itemFlags || {})[t.id])}` : ''}</div>` : ''}
@@ -977,7 +974,7 @@ const pendingSend = new Map();  // チケットの id → { send, timer }
 const SENT_HOLD_MS = 60000, justSent = new Map();
 let seenAt = {};
 let drawnAt = {};  // チケットの id → いま画面に描いてある内容に差し替わった時刻 (差し替えていなければ空)
-// 答えを送る関数を作る。押したときに見ていた内容の時刻を付け、送るまでに差し替わっていればサーバーが断る
+// 答えを送る関数を作る。押したときに見ていた内容の時刻を付ける。送るまでに差し替わっていても、サーバーは受け取って窓口に合わせさせる
 // 押した時に控え (outAdd)、送る関数を返す。cancel は取り消した時に呼ぶ
 const answerPost = (id, answer) => {
   const seen = pressSeen[id] ? { press_seen: pressSeen[id], last_at: seenAt[id] || '' } : {}, li = document.querySelector(`li[data-id="${CSS.escape(id)}"]`);
@@ -990,9 +987,15 @@ const answerPost = (id, answer) => {
   return send;
 };
 const sentPress = {};  // チケットの id → 最後に押した答えの番号
+// 受け取ったことだけを短く出す
+function gotToast() {
+  let el = document.getElementById('got-toast');
+  if (!el) { el = document.createElement('div'); el.id = 'got-toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.textContent = '受け取りました'; el.hidden = false;
+  clearTimeout(gotToast.timer); gotToast.timer = setTimeout(() => { el.hidden = true; }, 2500);
+}
 function sentHidden(id, lastAt) {
   const e = justSent.get(id);
-  if (e && refusedNow[id] && refusedNow[id].press === sentPress[id]) { justSent.delete(id); return false; }  // 受け取られなかった。理由を付けて一覧へ戻す
   if (e && (Date.now() > e.until || (lastAt[id] || '') > e.prev)) { justSent.delete(id); return false; }
   return !!e;
 }
@@ -1047,7 +1050,7 @@ function flagDownCard(id, d) {
 // ---- まだ届いていない物 (押した物の控え) ----
 // 答え・差し戻し・高中低は、押した時に番号 (press) を付けてブラウザに残し、届いたら消す。通信が切れている間は残り、つながったら送り直す。
 // ページを閉じて開き直しても残る。同じ番号が 2 回届いても、サーバーは 1 回だけ受け取る。押した時に見えていた内容 (seen) も一緒に送り、
-// 届いた時に内容が変わっていれば、サーバーは受け取らない (理由はそのチケットに出る)
+// 届いた時に内容が変わっていても、サーバーは受け取る (見ていた内容との違いは窓口が合わせる)
 const OUT_KEY = 'coord.unsent', OUT_TIMEOUT_MS = 20000, OUT_GRACE_MS = 2500;
 const readOut = () => { try { return JSON.parse(localStorage.getItem(OUT_KEY) || '[]'); } catch { return []; } };
 const writeOut = rows => { try { localStorage.setItem(OUT_KEY, JSON.stringify(rows)); } catch {} };
@@ -1084,9 +1087,7 @@ async function outSend(e) {
     return { ok: true, queued: true, status: r ? r.status : 0, json: j };
   }
   outDrop(e.press); drawOut();
-  if (r.status === 409 && e.kind === 'answer') {  // 内容が変わった。書いた文は残し、選んだ物は外して選び直してもらう
-    const d = readDrafts(), x = d[e.id] || e.draft; if (x) { d[e.id] = { ...x, checked: [] }; try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch {} }
-  }
+  if (r.ok && e.kind === 'answer') gotToast();
   return { ok: r.ok, status: r.status, json: j };
 }
 // 押した答えを外して、選んだ物と書いた文を元の場所へ戻す
@@ -1103,41 +1104,45 @@ async function outFlush(all) {
     moved = true;
     if (r.ok && e.kind === 'answer') { justSent.set(e.id, { until: Date.now() + SENT_HOLD_MS, prev: seenAt[e.id] || '' }); clearDraft(e.id); }
     if (r.ok && e.kind === 'flag' && flagDown[e.id]) flagDown[e.id].queued = false;
-    if (!r.ok && r.status !== 409) alert(`「${e.title}」の${e.label}を送れませんでした: ${r.json.error || r.status}`);
-    if (!r.ok && e.kind === 'answer' && r.status !== 409) outBack(e);
+    if (!r.ok) alert(`「${e.title}」の${e.label}を送れませんでした: ${r.json.error || r.status}`);
+    if (!r.ok && e.kind === 'answer') outBack(e);
   }
   if (moved) { lastStamp = null; load(true); }
 }
 setInterval(() => outFlush(false), 3000);
 window.addEventListener('online', () => outFlush(true));
-// 届いていない物と、受け取られなかった物のうち一覧にもう無いチケットの分を、一覧の上に出す
-const REFUSED_KEY = 'coord.refused.closed';
-const readClosed = () => { try { return JSON.parse(localStorage.getItem(REFUSED_KEY) || '[]'); } catch { return []; } };
-let refusedNow = {};
+// 届いていない物を、一覧の上に出す
 function outHtml(rows) {
   const late = rows.filter(e => e.tries > 0 || Date.now() > e.due + OUT_GRACE_MS + 1500);
   return late.length ? `<details class="out"><summary><b>まだ届いていない${late.every(e => e.kind === 'answer') ? '答え' : '物'}が ${late.length} 件あります</b> つながったら送ります</summary><ul>${late.map(e =>
     `<li><span>${esc(e.title)}: ${esc(e.label)}</span><button type="button" data-out-cancel="${esc(e.press)}">取り消す</button></li>`).join('')}</ul></details>` : '';
 }
-function refusedHtml(rows) {
-  return rows.length ? `<div class="out"><b>受け取れなかった答えが ${rows.length} 件あります</b><ul>${rows.map(r =>
-    `<li><span>${esc(r.title)}${r.said ? `: 「${esc(r.said)}」` : ''}<small>${esc(mdhm(r.at))} ${esc(r.text)}</small></span><button type="button" data-refused-close="${esc(r.press || r.at)}">閉じる</button></li>`).join('')}</ul></div>` : '';
-}
 function drawOut() {
   const put = (id, html) => { const box = document.getElementById(id); if (box && box.__html !== html) { box.innerHTML = html; box.__html = html; } };
-  const closed = readClosed();
   put('unsent', outHtml(readOut()));
-  put('refused', refusedHtml(Object.values(refusedNow).filter(r => (r.why !== 'changed' || !todoIds.has(r.item)) && !closed.includes(r.press || r.at))));
 }
 document.addEventListener('click', e => {
-  const c = e.target.closest('[data-out-cancel]'), x = e.target.closest('[data-refused-close]');
+  const c = e.target.closest('[data-out-cancel]');
   if (c) {
     const row = readOut().find(r => r.press === c.dataset.outCancel);
     if (row) { outCancelled.add(row.press); outBack(row); if (row.kind === 'flag') delete flagDown[row.id]; if (row.kind === 'prio') delete prioLocal[row.id]; }
     drawOut(); lastStamp = null; load(true);
   }
-  if (x) { try { localStorage.setItem(REFUSED_KEY, JSON.stringify([...readClosed(), x.dataset.refusedClose].slice(-50))); } catch {} drawOut(); }
 });
+// 書きかけか、「もっと見る」で開いているカードは、読んでいる途中で内容を差し替えない。描いた時の内容 (と、答えに付ける指紋) のまま残す。
+// 書きかけのカードは、一覧から外れても、画面を読み直しても残る。文と選択を消すか、閉じるか、答えを送ると、今の内容に替わる
+const HELD_KEY = 'coord.held:' + location.port;
+let drawnItems = (() => { try { return JSON.parse(sessionStorage.getItem(HELD_KEY) || '{}'); } catch { return {}; } })();  // チケットの id → { t: 描いた内容, at: 本人の最後の答え, idx: 並び }
+function holdItems(items, lastAt) {
+  const drafts = readDrafts(), now = new Map(items.map(t => [t.id, t])), next = {};
+  const keep = id => { const d = drawnItems[id]; return d && !flagDown[id] && (lastAt[id] || '') <= d.at && !pendingSend.has(id) && !outHas(id, 'answer') && !justSent.has(id) && (drafts[id] ? 'draft' : itemOpen.get(id) ? 'open' : ''); };
+  const out = items.map(t => (keep(t.id) ? { ...drawnItems[t.id].t, models: t.models } : t));
+  for (const [id, d] of Object.entries(drawnItems)) if (!now.has(id) && keep(id) === 'draft') out.splice(Math.min(d.idx, out.length), 0, d.t);
+  out.forEach((t, idx) => { next[t.id] = { t, at: lastAt[t.id] || '', idx }; });
+  drawnItems = next;
+  try { sessionStorage.setItem(HELD_KEY, JSON.stringify(Object.fromEntries(Object.entries(next).filter(([id]) => drafts[id])))); } catch {}
+  return out;
+}
 window.addEventListener('pagehide', () => { for (const e of [...pendingSend.values()]) e.send(); });
 function renderTodo(state, answers, lowered) {
   // 「朝まで下げる」は until を過ぎたら下げていない扱い (記録は残るが効かない)
@@ -1146,10 +1151,10 @@ function renderTodo(state, answers, lowered) {
   lowered = Object.fromEntries(Object.entries(lowered || {}).filter(([, v]) => !v.until || v.until > nowStr));
   const comments = {};
   for (const a of answers) if (!a.choices || !a.choices.length || a.choices[0] === 'コメント') (comments[a.question_id] = comments[a.question_id] || []).push(a);
-  const items = state.todo || [];
   // 本人が押したチケットは消す。拾うのは窓口の仕事。窓口が直す (revised_at が新しくなる) と、また出る
   const lastAt = {}; for (const a of answers) lastAt[a.question_id] = a.at;
   seenAt = lastAt;
+  const items = holdItems(state.todo || [], { ...window.__answeredAt, ...lastAt });
   for (const t of items) if (!pendingSend.has(t.id)) { drawnAt[t.id] = t.replaced_at || ''; pressSeen[t.id] = t.press_seen; }
   for (const a of answers) if (a.press && outCancelled.delete(a.press)) alert('取り消す前に届いていました');
   todoIds = new Set(items.map(t => t.id));
@@ -1471,9 +1476,9 @@ async function load(force) {
   const got = await fetch('/api/state', { cache:'no-store' }).then(r => r.json()).then(d => (d && d.state ? d : null)).catch(() => null);
   if (!got && !lastGot) return;
   if (got) lastGot = got;
-  const { state, answers, answers_total, done_count, live, live_age_s, page_version, meta, lowered, events, busy, commented, priority, item_flags, owed, refused } = got || lastGot;
+  const { state, answers, answers_total, done_count, live, live_age_s, page_version, meta, lowered, events, busy, commented, priority, item_flags, owed, answered_at } = got || lastGot;
   if (seq < loadShown) return; loadShown = seq;
-  refusedNow = refused || {}; window.__itemFlags = item_flags || {}; window.__owed = owed || {}; window.__priority = { ...(priority || {}), ...Object.fromEntries(Object.entries(prioLocal).filter(([, v]) => Date.now() - v.t < 120000)) };
+  window.__itemFlags = item_flags || {}; window.__answeredAt = answered_at || {}; window.__owed = owed || {}; window.__priority = { ...(priority || {}), ...Object.fromEntries(Object.entries(prioLocal).filter(([, v]) => Date.now() - v.t < 120000)) };
   window.__liveAge = live_age_s || 0;  // 監視が止まると checked_at が古いまま変わらない (画面から分かるようにする)
   // 混み具合は回答を打っている間も描き直す (一覧は入力が消えないよう描き直さない)
   renderBusy(busy || [], events);
@@ -1482,7 +1487,7 @@ async function load(force) {
   if (meta) { window.__meta = meta; applyStageColors(meta.stage_colors); if (meta.chat_name) document.querySelectorAll('.chat-name').forEach(e => { e.textContent = meta.chat_name; }); document.title = meta.title; document.getElementById('title').textContent = meta.title; }
   if (pageVersion === null) pageVersion = page_version;
   else if (page_version !== pageVersion) { location.reload(); return; }
-  const stamp = JSON.stringify([state.updated_at, answers_total ?? answers.length, live && live.checked_at, live && live.containers && live.containers.ratio, window.__lowered, new Date().getHours() >= (window.__meta || {}).morning_hour, events && events.at, Math.floor(window.__liveAge / 300), window.__itemFlags, refusedNow, [...justSent.values()].filter(e => Date.now() > e.until).length]);
+  const stamp = JSON.stringify([state.updated_at, answers_total ?? answers.length, live && live.checked_at, live && live.containers && live.containers.ratio, window.__lowered, new Date().getHours() >= (window.__meta || {}).morning_hour, events && events.at, Math.floor(window.__liveAge / 300), window.__itemFlags, [...justSent.values()].filter(e => Date.now() > e.until).length]);
   if (stamp === lastStamp) return; lastStamp = stamp;
   document.getElementById('meta').textContent = `窓口の更新 ${state.updated_at || '-'} ・ 担当の様子の自動取得 ${(live && live.checked_at) || '-'}${(window.__liveAge || 0) >= 300 ? ` (${Math.floor(window.__liveAge / 60)} 分止まっている。コメントは届いていない可能性がある)` : ''} ・ 窓口: ${(window.__meta && window.__meta.coordinator) || '-'}`;
   const L = (live && live.children) || {};
@@ -1646,7 +1651,6 @@ async function sendFlag(where, target, kind, note) {
   if (where === 'item' && !note && pressSeen[target]) body.press_seen = pressSeen[target];
   const h = where === 'item' && document.querySelector(`li[data-id="${CSS.escape(target)}"] h3`);
   const r = await outSend(outAdd({ path: '/api/chat/flag', kind: where === 'item' ? 'flag' : 'chatflag', id: target, title: h ? h.textContent : (flagDown[target] || {}).title || '窓口とのやりとり', label: FLAG_KINDS[kind] + (note ? ': ' + note.slice(0, 80) : ''), body }));
-  if (r.status === 409 && !r.queued) { lastStamp = null; load(true); return false; }  // 押した後に内容が変わった (理由はチケットに出る)
   if (!r.ok) { alert('窓口に届きませんでした: ' + ((r.json || {}).error || r.status)); return false; }
   return { lowered: (r.json || {}).lowered, queued: !!r.queued };
 }

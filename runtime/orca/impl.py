@@ -583,7 +583,7 @@ def worktrees(runner):
         stamps = [max(a.get('updatedAt') or 0, a.get('stateStartedAt') or 0) for a in agents]
         last = max(stamps) if stamps and max(stamps) else w.get('lastActivityAt')
         out[w['path'].rstrip('/')] = {'main': bool(w.get('isMainWorktree')),
-                                      'busy': any(a.get('state') in ('working', 'blocked') for a in agents),
+                                      'busy': any(a.get('state') in ('working', 'blocked', 'waiting') for a in agents),
                                       'last_active_s': last / 1000 if last else None}
     return out
 
@@ -995,6 +995,18 @@ def session_states(cfg):
                         'tool_input': json.dumps(a.get('toolInput'), ensure_ascii=False)[:300] if a.get('toolInput') else ''}
     out.update(remote_session_states(cfg))  # 別の機械の担当 (キーは端末の名前)
     return out
+
+
+def waiting_prompt(cfg, sid, runner=None):
+    """agent read の終わりの数件のうち、答えを待っている物 (pending が真) の文。別の機械の担当は --environment で読む"""
+    r, chat, where = _remote(cfg, sid), session_key(sid), []
+    if r:
+        chat, where = _chat_id(_agent_of(remote_ps(cfg, r['host'], runner), r)), ['--environment', r['host']]
+    if not chat:
+        return ''
+    code, out, _ = _run([cli(cfg), 'agent', 'read', f'orca_session_id:{chat}', '--limit', '5', *where, '--json'], runner, REMOTE_PS_TIMEOUT_S)
+    entries = (json.loads(out).get('result') or {}).get('entries') if code == 0 else []
+    return ' / '.join(str(e.get('text') or e.get('name') or '') for e in entries or [] if isinstance(e, dict) and e.get('pending'))
 
 
 def cancel_question(cfg, sid):
@@ -1453,7 +1465,7 @@ def remote_chat_view(cfg, r, limit=120, runner=None):
     if rows is None:
         raise RuntimeError(f"{r['host']} の worktree ps が答えない")
     agent = _agent_of(rows, r) or {}
-    working = agent.get('state') in ('working', 'blocked')
+    working = agent.get('state') in ('working', 'blocked', 'waiting')
     code, out, _ = _run([cli(cfg), 'agent', 'list', '--environment', r['host'], '--json'], runner, REMOTE_PS_TIMEOUT_S)
     sess = None
     if code == 0:
@@ -1583,7 +1595,7 @@ def remote_type_command(cfg, r, command, runner=None):
     agent = _agent_of(rows, r)
     if not agent:
         return 1, f"{r['host']} に {r['child']} の端末 ({r['terminal']}) が無い"
-    if agent and agent.get('state') in ('working', 'blocked'):
+    if agent and agent.get('state') in ('working', 'blocked', 'waiting'):
         return 1, f"{r['child']} は作業中なので {command} を打たなかった。手が空いてから流し直す"
     chat = _chat_id(agent)
     if chat:  # チャットの形の担当: 会話の入力として入れる (Mac の担当へ chat-send でコマンドを入れるのと同じ)

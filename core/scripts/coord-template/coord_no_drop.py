@@ -7,8 +7,8 @@
 - decided:  ほかのチケットへの本人の答えで決まった。選択肢の答えか、やめるという発言だけ
 - unasked:  本人がまだ何も書いていない、おすすめが「今のまま」のチケット。残る困りごとを書けば、聞かずに決めてよい
 - returned: 一覧に出す前に、窓口が担当へ返事をした下書き
-- step:     担当が分けた作業をやめた。分け方を変えただけの物が多いので、止めずに 1 枚へ載せる
-- unclear:  済みの証拠に、作った物も渡した物も読めないタスク。確認しただけの済みも多いので、止めずに 1 枚へ載せる
+- step:     担当が分けた作業をやめた。分け方を変えただけの物が多いので、止めずに記録し、窓口が分ける
+- unclear:  済みの証拠に、作った物も渡した物も読めないタスク。確認しただけの済みも多いので、止めずに記録し、窓口が分ける
 どれも無ければ閉じない。owner と unasked は LOG に残し、1 日 1 回の 1 枚に並べる。
 原文の判定が外れたときは、閉じずに本人へ聞く側に倒れる"""
 import json
@@ -201,26 +201,176 @@ def source_errors(source, answers, words):
 
 
 HOW_LABEL = {'owner': 'あなたの言葉', 'decided': 'ほかのチケットへの答え', 'unasked': '聞かずに決めた', 'unclear': '渡した物が読めない済み', 'step': '分けた作業をやめた担当'}
+# 済んだ物も多く入る 2 種類。窓口が 1 件ずつ根拠を付けて分け、根拠の無い物と、時間までに分けなかった物は本人の 1 枚に載せる
+TRIAGE = ('unclear', 'step')
+TRIAGE_S = 12 * 3600
+VERDICTS = {'done': '済んでいる', 'continues': '続きを持つタスクがある', 'dropped': '作らずに終えた'}
+MARKS = 'not-built-marks.jsonl'  # 窓口の仕分けと、1 枚を作った記録
+READABLE = '渡した物が読めるのは、--verified に、入った PR (#番号)・ファイルの絶対パス・コミット・URL・本人の答え (answers[番号]) のどれかがあるとき'
 
 
-def rows_of(dash, day):
+def _jsonl(dash, name):
     try:
-        with open(os.path.join(dash, LOG), encoding='utf-8') as f:
-            rows = [json.loads(x) for x in f if x.strip()]
+        with open(os.path.join(dash, name), encoding='utf-8') as f:
+            return [json.loads(x) for x in f if x.strip()]
     except OSError:
         return []
-    return [r for r in rows if str(r.get('at'))[:10] == day]
 
 
-def daily_item(rows, day, now):
-    """作らずに終えた物を並べる 1 枚。並べる物が無ければ None。置き換えと、PR が先に入った物は数だけを書く"""
+def add_mark(dash, **row):
+    with open(os.path.join(dash, MARKS), 'a', encoding='utf-8') as f:
+        f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), **row}, ensure_ascii=False) + '\n')
+
+
+def _key(r):
+    return [str(r.get('at')), str(r.get('id'))]
+
+
+def marks_of(row, marks):
+    return [m for m in marks if m.get('row') == _key(row)]
+
+
+def taken_back(row, marks):
+    """窓口が外した後に、作らずに終えていたと分かった行か"""
+    seen = [m.get('verdict') for m in marks_of(row, marks)]
+    return bool(seen) and seen[-1] == 'dropped' and any(v != 'dropped' for v in seen)
+
+
+def deadline(row, hour):
+    """窓口が分ける期限。閉じた次の日の朝の通知 (hour 時) から TRIAGE_S"""
+    y, m, d = (int(x) for x in str(row.get('at'))[:10].split('-'))
+    return time.mktime((y, m, d + 1, hour, 0, 0, 0, 0, -1)) + TRIAGE_S
+
+
+def open_tasks(state, steps=()):
+    """開いているタスクと分けた作業 {id: 行}"""
+    rows = [r for rows in (state.get('ledger') or {}).values() if isinstance(rows, list) for r in rows if isinstance(r, dict)]
+    return {str(r.get('id')): r for r in rows + [x for x in steps if x.get('state') == 'open']}
+
+
+def parent_of(rid, state, steps=()):
+    """閉じた行の上のタスク。無ければ空"""
+    rows = [r for r in [*(state.get('ledger_done') or []), *steps] if isinstance(r, dict) and str(r.get('id')) == rid]
+    return str(rows[-1].get('parent') or '') if rows else ''
+
+
+def _named(rid, text):
+    return bool(re.search(rf'(?<![A-Za-z0-9_-]){re.escape(rid)}(?![A-Za-z0-9_-]|\.\d)', str(text or '')))
+
+
+def next_tasks(row, tasks, evidence, parent=''):
+    """根拠に id を書いた、続きを持つ開いたタスク。閉じた物と同じ作業だと読める物だけ:
+    閉じた理由に id がある・上のタスクが同じ・タスクの文に閉じた物の id がある、のどれか"""
+    rid, why = str(row.get('id')), f"{row.get('why') or ''} {row.get('by') or ''}"
+    return sorted(t for t, r in tasks.items() if t != rid and _named(t, evidence) and (
+        _named(t, why) or bool(parent) and str(r.get('parent') or '') == parent or _named(rid, f"{r.get('what') or ''} {r.get('needs') or ''}")))
+
+
+def written_ids(text):
+    """文の中の、タスクの id になりうる語"""
+    return sorted({x.rstrip('.-') for x in re.findall(r'[A-Za-z][A-Za-z0-9_.-]{3,}', str(text or ''))})
+
+
+def mark_errors(verdict, evidence, row, tasks, pr, parent=''):
+    """仕分けの根拠が足りない理由。空なら記録してよい"""
+    if len(_squash(evidence)) < 6:
+        return ['--evidence に、根拠を書く (作らずに終えた物は、残る困りごとを書く)']
+    if verdict == 'continues' and not next_tasks(row, tasks, evidence, parent):
+        return ['--evidence に、続きを持つ開いたタスクの id を書く。閉じた理由に id がある・上のタスクが同じ・タスクの文に閉じた物の id がある、のどれかが要る。'
+                '無ければ、本人の 1 枚に載る']
+    refs = REF.findall(evidence)
+    if verdict == 'done' and refs and not any((pr(x) or {}).get('state') == 'merged' for x in refs):
+        return [f"根拠の {'・'.join(refs)} は入っていない"]
+    return []
+
+
+def sort_rows(dash, day, state, now_s, hour, steps=None):
+    """day までに閉じて、まだ 1 枚に載せていない行を分ける。{shown: 本人の 1 枚に載せる, out: 窓口が外した, wait: 窓口がまだ分けていない, same: 置き換えなどの件数, back: 外した後に戻した}。
+    steps は、id の list から分けた作業を読む関数 (続きが分けた作業のときだけ呼ぶ)。1 枚を作らなかった日の分は、次の 1 枚に持ち越す。外した物が、本人に見えないまま消えないため"""
+    marks, tasks = _jsonl(dash, MARKS), open_tasks(state)
+    unknown = sorted({t for m in marks for t in m.get('next') or []} - set(tasks))
+    if unknown and steps:
+        tasks = open_tasks(state, steps(unknown))
+    sheets = [m for m in sheets_shown(marks, state) if str(m['sheet']) < day]
+    until, made_at = max((str(m['sheet']) for m in sheets), default=''), max((str(m['at']) for m in sheets), default='')
+    out = {'shown': [], 'out': [], 'wait': [], 'same': 0, 'back': 0}
+    for r in _jsonl(dash, LOG):
+        mine = marks_of(r, marks)
+        last, back = (mine[-1] if mine else {}), taken_back(r, marks)
+        if str(r.get('at'))[:10] > day or str(r.get('at'))[:10] <= until and not (back and str(last['at']) > made_at):
+            continue
+        out['back'] += back
+        if r.get('how') in ('replaced', 'merged'):
+            out['same'] += 1
+        elif r.get('how') not in HOW_LABEL:
+            continue
+        elif r['how'] not in TRIAGE:
+            out['shown'].append(r)
+        elif last.get('verdict') == 'done' or (last.get('verdict') == 'continues' and last.get('next') and set(last['next']) <= set(tasks)):
+            out['out'].append({**r, 'verdict': last['verdict'], 'evidence': last.get('evidence')})
+        elif last:
+            left = last.get('evidence') if last['verdict'] == 'dropped' else '続きを持つタスクが、もう閉じている: ' + '・'.join(t for t in last.get('next') or [] if t not in tasks)
+            out['shown'].append({**r, 'left': left})
+        elif now_s >= deadline(r, hour):
+            out['shown'].append({**r, 'left': '窓口が時間までに確認しなかった'})
+        else:
+            out['wait'].append(r)
+    return out
+
+
+def sheets_shown(marks, state):
+    """本人の一覧に出した 1 枚の記録。下書きのまま閉じた物は数えない (その日までの行を、次の 1 枚に載せる)"""
+    made = [m for m in marks if m.get('sheet')]
+    if not made:
+        return []
+    shown = {str(t.get('id')) for k in ('todo', coord_common.TODO_WAITING, 'questions', 'held') for t in state.get(k) or [] if isinstance(t, dict) and t.get('published_at')}
+    return [m for m in made if m.get('item') in shown]
+
+
+def sheet_made(dash, day, state):
+    """day までの 1 枚を本人に出したか、下書きがまだあるか"""
+    marks = _jsonl(dash, MARKS)
+    drafts = {str(t.get('id')) for t in state.get('todo_drafts') or [] if isinstance(t, dict)}
+    return any(str(m['sheet']) >= day for m in sheets_shown(marks, state) + [m for m in marks if m.get('sheet') and m.get('item') in drafts])
+
+
+def triage_lines(rows):
+    """窓口が分ける行と、分け方"""
+    cut = lambda x: ' '.join(str(x or '').split())[:160] or '-'  # noqa: E731
+    return [f"{r['id']} ({HOW_LABEL[r['how']]}) {cut(r.get('what'))} / 理由: {cut(r.get('why'))} / もとにした物: {cut(r.get('by'))}" for r in rows] + [
+        '1 件ずつ確認して、coord.py not-built --mark <id> --as <done|continues|dropped> --evidence "<根拠>" で分ける。'
+        'done は済んでいる (PR・確認した出力)、continues は続きを持つ開いたタスクがある (その id)、dropped は作らずに終えた (残る困りごと)']
+
+
+def sheet_html(got, day):
+    """1 枚から開くページ。外した物と根拠を、切らずに全部並べる"""
+    import html
+    def table(rows, head, cells):
+        body = ''.join('<tr>' + ''.join(f'<td>{html.escape(str(c or "-"))}</td>' for c in cells(r)) + '</tr>' for r in rows)
+        return '<table><tr>' + ''.join(f'<th>{h}</th>' for h in head) + f'</tr>{body}</table>' if rows else '<p>0 件</p>'
+    return ('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>作らずに終えた物と、外した物</title>'
+            '<style>body{font:15px/1.7 sans-serif;margin:24px;color:#222;background:#fff}table{border-collapse:collapse;width:100%}'
+            'th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#f3f3f3;white-space:nowrap}</style>'
+            f"<h1>{day[5:]} までの分</h1><h2>外した物 {len(got['out'])} 件</h2><p>閉じた記録だけでは済んだと読めず、窓口が確認して外した物です。</p>"
+            + table(got['out'], ('閉じた時刻', '件', '閉じた理由', '外した理由', '根拠'),
+                    lambda r: (str(r.get('at'))[:16], r.get('what') or r.get('id'), r.get('why'), VERDICTS[r['verdict']], r.get('evidence')))
+            + f"<h2>作らずに終えた物 {len(got['shown'])} 件</h2>"
+            + table(got['shown'], ('閉じた時刻', '件', '閉じた理由', '残る困りごと', 'もとにした物'),
+                    lambda r: (str(r.get('at'))[:16], r.get('what') or r.get('id'), r.get('why'), r.get('left'), f"{HOW_LABEL[r['how']]}: {r.get('by') or '-'}"))
+            + '</html>')
+
+
+def daily_item(got, day, now, page=''):
+    """作らずに終えた物を並べる 1 枚。並べる物が無ければ None。窓口が外した物は件数を書き、一覧と根拠は開くページに置く"""
     cell = lambda x: ' '.join(str(x or '').split()).replace('|', '/')[:80] or '-'  # noqa: E731
-    shown = [r for r in rows if r.get('how') in HOW_LABEL]
+    shown = got['shown']
     if not shown:
         return None
     table = ['| 件 | 閉じた理由 | 残る困りごと | もとにした物 |', '|---|---|---|---|']
     table += [f"| {cell(r.get('what') or r.get('id'))} | {cell(r.get('why'))} | {cell(r.get('left'))} | {HOW_LABEL[r['how']]}: {cell(r.get('by'))} |" for r in shown]
-    rest = sum(r.get('how') in ('replaced', 'merged') for r in rows)
-    return {'id': f'not-built-{day}', 'kind': 'question', 'child': '', 'title': f'{day[5:]} に作らずに終えた {len(shown)} 件', 'decide': 'このまま終えてよいか、戻す物があるか',
-            'why': '\n'.join(table) + (f'\n\nほかに、置き換えか、PR が先に入って閉じた物が {rest} 件' if rest else ''),
+    notes = [f"窓口が確認して外した物が {len(got['out'])} 件。一覧と根拠は「外した物と根拠」で開く"] if got['out'] else []
+    notes += [f"ほかに、置き換えか、PR が先に入って閉じた物が {got['same']} 件"] if got['same'] else []
+    word = 'に' if all(str(r.get('at'))[:10] == day for r in shown) else 'までに'
+    return {'id': f'not-built-{day}', 'kind': 'question', 'child': '', 'new_task': f'{day[5:]} {word}作らずに終えた物のうち、本人が戻すと答えた物をもう一度進める', 'title': f'{day[5:]} {word}作らずに終えた {len(shown)} 件', 'decide': 'このまま終えてよいか、戻す物があるか',
+            'why': '\n\n'.join(['\n'.join(table), *notes]), **({'open': [{'kind': 'file', 'path': page, 'label': '外した物と根拠'}]} if page else {}),
             'options': [{'label': 'このままでよい', 'description': '全部、終えたままにする'}, {'label': '戻す物がある', 'description': 'コメントに書いた件を、もう一度進める'}], 'created_at': now}

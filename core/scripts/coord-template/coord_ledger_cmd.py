@@ -457,6 +457,7 @@ def ledger_done(a):
                 return
             _coord.die(f'{a.row_id} を閉じなかった。閉じるには次のどれかが要る (一言で閉じると、済んでいないタスクが抜ける):\n'
                 f'  済んだのを確認した → ledger done {a.row_id} --note "<何が済んだか>" --verified "<何で確認したか (PR・画面・ログ・本人の答えなど)>"\n'
+                f'    {coord_no_drop.READABLE}\n'
                 f'  PR が入れば済む → ledger set {a.row_id} --pr <番号> (入ったら監視が閉じる)\n'
                 f'  やめる → ledger drop {a.row_id} --why "<理由>" --source "<本人の発言の出典: w-… / answers[n] / URL / 本人のチケットの id>"')
         else:
@@ -471,6 +472,7 @@ def ledger_done(a):
                     return
                 if empty:
                     coord_no_drop.log(_coord.DASH, id=str(r['id']), what=r.get('what'), child=(r.get('mover') or {}).get('name'), why=a.note, how='unclear', by=verified)
+                    print('注意: 閉じるが、渡した物を証拠から読めないので、次の朝に窓口が分ける。' + coord_no_drop.READABLE)
             close_row(led, s, sec, r, a.note, 'dropped' if closing else 'verified', f"{closing['how']}: {closing['by']}" if closing else verified)
             if closing:
                 coord_no_drop.log(_coord.DASH, id=str(r['id']), what=r.get('what'), child=(r.get('mover') or {}).get('name'), why=a.note, **closing)

@@ -1110,13 +1110,19 @@ def pending_answers():
     return [(i, x) for i, x in enumerate(read_json(ANSWERS, [])) if not x.get('processed_at')]
 
 
+def answer_note(idx, answer, state):
+    """答えに添えて窓口に見せる注意 (替わる前の内容への答え・コミットの記録が無かった答え)。無ければ空"""
+    return (coord_press.late_note(idx, answer, state) or coord_press.no_commit_note(answer)).replace('\n', '\n    ')
+
+
 def answers_pending(a):
     rows = pending_answers()
     if not rows:
         print('未処理の回答はない')
-    titles = {t['id']: t['title'] for t in read_json(STATE, {}).get('todo', []) + read_json(STATE, {}).get('questions', [])}
+    state = read_json(STATE, {})
+    titles = {t['id']: t['title'] for t in state.get('todo', []) + state.get('questions', [])}
     for i, x in rows:
-        note = coord_press.no_commit_note(x)
+        note = answer_note(i, x, state)
         title = titles.get(x['question_id']) or (f"依存の図のカード「{x['about'].get('card')}」への指摘" if isinstance(x.get('about'), dict) else '?')
         print(f"[{i}] {x['at']} {x['question_id']} ({title})\n    選択: {' / '.join(x.get('choices', [])) or '-'}\n    記述: {x.get('note') or '-'}" + (f'\n    {note}' if note else ''))
 
@@ -1142,9 +1148,23 @@ def answers_show(a):
         if not 0 <= idx < len(answers):
             die(f'answers[{idx}] がない (0〜{len(answers) - 1})')
         x = answers[idx]
-        note = coord_press.no_commit_note(x)
+        note = answer_note(idx, x, read_json(STATE, {}))
         print(f"[{idx}] {x.get('at')} {x.get('question_id')}\n    選択: {' / '.join(x.get('choices') or []) or '-'}\n    記述: {x.get('note') or '-'}"
               f"\n    処理: {x.get('processed_at') or '未処理'} / 渡し: {x.get('relayed_at') or '-'} {x.get('relayed_to') or ''}" + (f'\n    {note}' if note else ''))
+
+
+def answers_adopt(a):
+    """替わる前の内容を見て選んだ物を、窓口が今の内容と比べて、本人の答えにする"""
+    with file_lock(ANSWERS):
+        ans, state = read_json(ANSWERS, []), read_json(STATE, {})
+        if not 0 <= a.idx < len(ans):
+            die(f'answers[{a.idx}] がない (0〜{len(ans) - 1})')
+        errors = coord_press.adopt_errors(ans[a.idx], coord_press.any_item(state, ans[a.idx].get('question_id')), ans, a.compared)
+        if errors:
+            die(f'answers[{a.idx}] を今の内容への答えにしなかった: ' + ' / '.join(errors) + '。何が替わったかを書いて、窓口が合わせる')
+        coord_press.adopt(ans[a.idx], a.compared)
+        write_json_atomic(ANSWERS, ans)
+    print(f"answers[{a.idx}] を今の内容への答えにした: {' / '.join(ans[a.idx]['choices'])}")
 
 
 def answers_done(a):
@@ -1910,8 +1930,8 @@ def resume(a):
     errs = {k: v['error'] for k, v in live.items() if v.get('error')}
     blocked = {k: v['blocked'] for k, v in live.items() if v.get('blocked') and k not in stuck}
     for k, b in blocked.items():
-        print(f"  {k}: {b.get('since')} から止まっている (許可の確認 {b.get('tool') or '?'}: {b.get('tool_input') or ''})")
-        problems.append(f'{k} が許可の確認で止まっている ({layers.parent_word()}の連絡が届かない。本人に担当の画面で答えてもらう)')
+        print(f"  {k}: {b.get('since')} から、画面が人の入力を待っている ({b.get('tool') or '画面の確認'}: {b.get('tool_input') or ''})")
+        problems.append(f'{k} の画面が人の入力を待っている ({layers.parent_word()}の連絡が届かない。通知 HUMAN-WAIT の片付け方のとおりにする)')
     print(f'画面で止まっている{layers.child_word()}: {len(stuck) + len(blocked)}')
     for k, v in stuck.items():
         print(f'  {k} ({cfg["children"].get(k)}): {" / ".join(v)}')
@@ -2091,8 +2111,12 @@ def main():
     x.add_argument('--returned', metavar='<返事の先>', help='一覧に出す前に、窓口が担当へ返事をした下書き')
     x.set_defaults(fn=todo_close)
 
-    x = sub.add_parser('not-built', help='前の日に作らずに終えた物を、本人が見る 1 枚の下書きにする')
-    x.add_argument('--day', help='YYYY-MM-DD。無ければ前の日'); x.set_defaults(fn=not_built)
+    x = sub.add_parser('not-built', help='作らずに終えた物を見る (見るだけ。下書きは --draft を付けたときだけ作る)')
+    x.add_argument('--day', help='YYYY-MM-DD までの分。無ければ前の日まで')
+    x.add_argument('--draft', action='store_true', help='本人が見る 1 枚の下書きを作る')
+    x.add_argument('--mark', metavar='<id>', help='済んだかを記録から読めない 1 件を分ける (--as と --evidence が要る)')
+    x.add_argument('--as', dest='verdict', choices=list(coord_no_drop.VERDICTS), help='done: 済んでいる / continues: 続きを持つ開いたタスクがある / dropped: 作らずに終えた')
+    x.add_argument('--evidence', help='根拠 (PR・続きのタスクの id・確認した出力)。dropped は残る困りごと'); x.set_defaults(fn=not_built)
 
     child = sub.add_parser('child').add_subparsers(dest='sub', required=True)
     x = child.add_parser('add'); x.add_argument('key'); x.add_argument('--title', required=True)
@@ -2190,7 +2214,7 @@ def main():
     x.add_argument('--pr', help='このタスクが待つ PR (番号 123 か、別のリポジトリなら <別名>#40。別名はレイヤーの値 repos)。入ったら監視がタスクを閉じる')
     x.add_argument('--to', help='動かす人: child:<担当> / owner:<一覧のチケット> / coord / event:<出来事> / person:<人>'); x.add_argument('--request', help='元の本人の要求 (r-…)'); x.add_argument('--no-request', help='本人の言葉が元でない理由'); x.set_defaults(fn=ledger_add)
     x = led.add_parser('done'); x.add_argument('row_id'); x.add_argument('--note', required=True)
-    x.add_argument('--verified', help='何で確認したか (PR・画面・ログ・本人の答えなど)。無いと閉じない (修正のタスクは確認待ちにする)')
+    x.add_argument('--verified', help='何で確認したか (PR・画面・ログ・本人の答えなど)。無いと閉じない (修正のタスクは確認待ちにする)。' + coord_no_drop.READABLE)
     x.add_argument('--owner-ok', action='store_true', help='直しのタスクを外すことを本人が「外してよい」と答えた (答え drop-<タスクの id> か --source が出典になる)')
     x.add_argument('--source', help='--owner-ok の出典 (w-… / answers[n] / URL / 本人のチケットの id)'); x.set_defaults(fn=ledger_done)
     x = led.add_parser('drop', help='タスクを取り下げる。本人の要求に結ばれていないタスクは --why (窓口の理由) で閉じる。結ばれたタスクは --source (本人の発言の出典) があれば閉じ、無ければ直しのタスクは本人に聞くチケットの下書きにする')
@@ -2302,6 +2326,8 @@ def main():
     x = ans.add_parser('latest', help='チケットの最新の答え。id を並べるか --text に文を渡すと、文に出てくるチケットを引く。無ければ最新の n 件')
     x.add_argument('ids', nargs='*'); x.add_argument('--text'); x.add_argument('-n', type=int, default=3); x.set_defaults(fn=answers_latest)
     x = ans.add_parser('show', help='答えの全文'); x.add_argument('idx', type=int, nargs='+'); x.set_defaults(fn=answers_show)
+    x = ans.add_parser('adopt', help='替わる前の内容を見て選んだ物を、今の内容と比べて本人の答えにする'); x.add_argument('idx', type=int)
+    x.add_argument('--compared', required=True, help='何を比べ、何が分かったか'); x.set_defaults(fn=answers_adopt)
     x = ans.add_parser('done'); x.add_argument('--track', action='store_true', help='コメントを本人の指摘の追跡に足してから処理する'); x.add_argument('idx', type=int, nargs='+')
     x.add_argument('--no-relay', help=f'{layers.child_word()}へ渡さずに処理済みにするときの一言 (記録に残る)'); x.set_defaults(fn=answers_done)
 

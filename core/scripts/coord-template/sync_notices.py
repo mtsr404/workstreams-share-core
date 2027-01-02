@@ -660,17 +660,33 @@ def request_daily_notification(notified, now_s, data=None, words=None):
             f"本人が進みや抜けを聞き直した回数 {c['asked_again']} 回")
 
 
-def not_built_notification(notified, now_s, dash=None):
-    """毎朝 request_daily_hour() 時に、前の日に作らずに終えた物があれば、1 枚にして出すよう窓口へ (件名, 本文)。1 日 1 回"""
+def not_built_notification(notified, now_s, dash=None, state=None):
+    """朝 request_daily_hour() 時に、前の日までに閉じた物のうち済んだかを読めない行を、窓口が分けるよう通知する。分ける行が無く、作らずに終えた物があれば、1 枚を出すよう通知する。
+    分ける期限を過ぎたら、もう 1 回通知する (分けなかった行は 1 枚に載る)。(件名, 本文)。どちらも 1 日 1 回"""
     import coord_no_drop
-    lt = time.localtime(now_s)
-    today = time.strftime('%Y-%m-%d', lt)
-    if lt.tm_hour < request_daily_hour() or notified.get('not_built') == today:
-        return None
-    notified['not_built'] = today
+    hour, today = request_daily_hour(), time.strftime('%Y-%m-%d', time.localtime(now_s))
     day = time.strftime('%Y-%m-%d', time.localtime(now_s - 86400))
-    n = sum(r.get('how') in coord_no_drop.HOW_LABEL for r in coord_no_drop.rows_of(dash or _sync_live.DASH, day))
-    return (f'NOT-BUILT 前の日に作らずに終えた {n} 件', f'coord.py not-built で 1 枚の下書きを作り、todo publish not-built-{day} で本人の一覧に出す') if n else None
+    late = now_s >= coord_no_drop.deadline({'at': day}, hour)
+    if time.localtime(now_s).tm_hour < hour or notified.get('not_built_late' if late else 'not_built') == today:
+        return None
+    notified['not_built_late' if late else 'not_built'] = today
+    dash = dash or _sync_live.DASH
+    state = _sync_live.read_json(_sync_live.STATE, {}) if state is None else state
+    if coord_no_drop.sheet_made(dash, day, state):
+        return None
+
+    def steps(ids):
+        import ledger_central
+        try:
+            return ledger_central.steps_list(dash, ids=ids)
+        except ledger_central.LedgerUnavailable:
+            return []  # 読めない続きは、本人の 1 枚に載せる側で数える
+    got = coord_no_drop.sort_rows(dash, day, state, now_s, hour, steps)
+    make = 'coord.py not-built --draft で 1 枚の下書きを作り、出力に出た todo publish <id> で本人の一覧に出す'
+    if got['wait']:
+        return (f"NOT-BUILT 済んだかを読めない {len(got['wait'])} 件を分ける", '\n'.join(coord_no_drop.triage_lines(got['wait']))
+                + f'\n12 時間のうちに分けなかった物は、本人の 1 枚に載る。分け終えたら {make} (作らずに終えた物が 0 件なら、1 枚は作られない)')
+    return (f"NOT-BUILT 作らずに終えた {len(got['shown'])} 件", make) if got['shown'] else None
 
 
 def chat_question_notification(notified, now_s, data=None):
@@ -1168,7 +1184,7 @@ def wake_children(config, state, live_children, asks, now_s, send=None, notify=N
 
     def idle(child):
         panes = (agents or {}).get(child) or []
-        return not (live_children or {}).get(child, {}).get('working') and not any(p['state'] in ('working', 'blocked') for p in panes)
+        return not (live_children or {}).get(child, {}).get('working') and not any(p['state'] in ('working', 'blocked', 'waiting') for p in panes)
     try:  # 本人の答え待ちに入った担当の会話を要約にする (起きた後の読み直しを減らす)
         compact_waiting_children(config, state, live_children, now_s, agents=agents, processes=processes)
     except Exception as e:  # noqa: BLE001  送れなくても再開させる・形の監視は止めない

@@ -123,30 +123,24 @@ class AnswerEndpoint(server_harness.LocalServer):
         self.assertNotIn('map-legend-2', [t['id'] for t in s['todo']])
         self.assertIn('other', [t['id'] for t in s['todo']])
 
-    def test_answer_to_a_replaced_ticket_is_refused(self):
-        """差し替えの前の内容を見て押した答えを受け取ると、本人が見ていない内容への答えになる"""
-        import urllib.error
+    def test_answer_to_a_replaced_ticket_is_taken_apart(self):
+        """差し替えの前の内容を見て押した答えも受け取る。選んだ物は、本人が見ていない内容への答えにならないよう分けて残す"""
         at = '2015-04-13 06:00:01'
 
         def send(replaced, **kw):
             with open(os.path.join(self.dash, 'state.json'), 'w') as f:
                 json.dump({'todo': [{**ticket('map-legend'), **({'replaced_at': replaced} if replaced else {})}], 'children': []}, f)
-            answers = os.path.join(self.dash, 'answers.json')
-            if os.path.exists(answers):
-                os.remove(answers)
-            code = 200
-            try:
-                self.post({'question_id': 'map-legend', 'choices': ['置く'], 'note': '', **kw})
-            except urllib.error.HTTPError as e:
-                code = e.code
-                self.assertIn('差し替えました', json.loads(e.read())['error'])
-            return code, os.path.exists(answers)
-        self.assertEqual(send(at, seen=''), (409, False))
-        self.assertEqual(send(at, seen=at), (200, True))
-        self.assertEqual(send('', seen=''), (200, True))
-        self.assertEqual(send('', question_id='gone', seen=at), (200, True))  # もう一覧に無いチケットへの答えは、差し替えのせいにして断らない
-        self.assertEqual(send(at), (409, False))  # 見ていた時刻を送らない画面 (前から開いたままの物) は、差し替えを知らずに押している
-        self.assertEqual(send(''), (200, True))
+            self.post({'question_id': 'map-legend', 'choices': ['置く'], 'note': '', **kw})
+            with open(os.path.join(self.dash, 'answers.json')) as f:
+                row = json.load(f)[-1]
+            return row['choices'], (row.get('late') or {}).get('choices')
+        taken, apart = (['置く'], None), (['コメント'], ['置く'])
+        self.assertEqual(send(at, seen=''), apart)
+        self.assertEqual(send(at, seen=at), taken)
+        self.assertEqual(send('', seen=''), taken)
+        self.assertEqual(send('', question_id='gone', seen=at), taken)
+        self.assertEqual(send(at), apart)  # 見ていた時刻を送らない画面 (前から開いたままの物) は、差し替えを知らずに押している
+        self.assertEqual(send(''), taken)
 
     def test_an_accepted_answer_survives_a_restart(self):
         """スクリプトを入れ替える間に押した答え。受け取ったと返した物は全部残り、返せなかった物は画面が送れなかったと出す"""
@@ -202,18 +196,19 @@ class Page(unittest.TestCase):
         load = head[:head.index('  window.__liveAge')] + '\n  renderTodo(state, answers, {});\n}\n'
         js = """
 const window = { addEventListener() {} }, prioLocal = {}; let lastStamp = null, shownIds = [];
-const el = () => ({ setAttribute() {}, querySelector: () => ({}), classList: { toggle() {} } }), els = {};
+const created = []; const el = () => { const e = ({ setAttribute() {}, querySelector: () => ({}), classList: { toggle() {} } }); created.push(e); return e; }, els = {};
 const document = { getElementById: id => els[id] = els[id] || el(), createElement: el, body: { appendChild() {} }, addEventListener() {}, querySelectorAll: () => [], querySelector: () => null };
-const alerts = [], alert = t => alerts.push(t), itemCard = () => '', emptyArt = () => '', bindItems = () => {}, fitOrigins = () => {};
+const alerts = [], alert = t => alerts.push(t), drawn = [], itemOpen = new Map(), ses = {}, sessionStorage = { getItem: k => ses[k] ?? null, setItem: (k, v) => { ses[k] = v; } }, location = { port: '' }, itemCard = t => { drawn.push(t); return ''; }, emptyArt = () => '', bindItems = () => {}, fitOrigins = () => {};
 const patchKeyed = (_, rows) => { shownIds = rows.map(r => r[0]); return true; };
 const server = { todo: [{ id: 'q1' }, { id: 'q2' }], answers: [] }, waiting = [];
-const reply = () => { const body = JSON.parse(JSON.stringify({ state: { todo: server.todo }, answers: server.answers, refused: server.refused })); return { json: async () => body }; };
+const reply = () => { const body = JSON.parse(JSON.stringify({ state: { todo: server.todo }, answers: server.answers, answered_at: server.answered_at })); return { json: async () => body }; };
 let post = null; const fetch = (u, o) => o && o.method === 'POST' ? post(u, o) : new Promise(res => { const r = reply(); waiting.push(() => res(r)); });
 const tick = () => new Promise(r => setImmediate(r));
 const settle = async i => { waiting.splice(i, 1)[0](); await tick(); await tick(); };
 const accept = at => { server.answers.push({ question_id: 'q1', at, choices: ['A'] }); return { ok: true }; };
 const drain = async () => { while (waiting.length) await settle(0); };
 """ + part + load + f"""
+if (!globalThis.readDrafts) globalThis.readDrafts = () => ({{}});
 (async () => {{ const out = {{}}; load(true); await drain(); {scenario}; out.alerts = alerts; console.log(JSON.stringify(out)); process.exit(0); }})();"""
         node = os.environ.get('COORD_TOOL_NODE') or layers.tool('node')
         r = subprocess.run([node, '-'], input=js, capture_output=True, text=True, timeout=30)
@@ -262,14 +257,14 @@ const drain = async () => { while (waiting.length) await settle(0); };
 
 
 class Unsent(Page):
-    """送れなかった答えを画面が控え、同じ番号で送り直す。開き直しても残り、取り消せる。受け取られなければ理由と一緒に一覧へ戻る"""
+    """送れなかった答えを画面が控え、同じ番号で送り直す。開き直しても残り、取り消せる"""
     PRE = """
           const store = {}; globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } }; globalThis.CSS = { escape: x => x };
           globalThis.DRAFT_KEY = 'drafts'; globalThis.readDrafts = () => JSON.parse(store.drafts || '{}'); globalThis.clearDraft = id => { const d = readDrafts(); delete d[id]; store.drafts = JSON.stringify(d); };
           globalThis.esc = x => String(x);
           let net = 'cut'; const sent = [];
           post = async (u, o) => { const b = JSON.parse(o.body); if (net === 'cut') throw new Error('net'); sent.push(b.press); if (net === 'lost') { net = 'ok'; throw new Error('reset'); }
-            if (net === 'changed') return { ok: false, status: 409, json: async () => ({ why: 'changed', error: '変わった' }) }; return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+            return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
           store.drafts = JSON.stringify({ q1: { note: '書いた文', checked: ['A'] } });
           const press = async () => { const p = deferAnswer('q1', answerPost('q1', { choices: ['A'], note: '書いた文' })); await drain(); pendingSend.get('q1').send(); const r = await p; clearDraft('q1'); load(true); await drain(); return r; };
     """
@@ -296,20 +291,41 @@ class Unsent(Page):
           await press(); outBack(readOut()[0]); load(true); await drain(); out.back = shownIds; out.draft = readDrafts().q1; net = 'ok'; await outFlush(true); out.sent = sent.length;""")
         self.assertEqual((out['back'], out['draft'], out['sent']), (['q1', 'q2'], {'note': '書いた文', 'checked': ['A']}, 0))
 
-    def test_refused_answer_comes_back_without_the_choice(self):
-        out = self.run_page("""
-          await press(); const no = readOut()[0].press; net = 'changed'; server.refused = { q1: { why: 'changed', item: 'q1', press: no, at: '2015-03-09 14:20:31', text: '変わった' } };
-          const f = outFlush(true); await tick(); await drain(); await f; load(true); await drain(); out.back = shownIds; out.draft = readDrafts().q1; out.left = readOut().length;""")
-        self.assertEqual((out['back'], out['draft'], out['left']), (['q1', 'q2'], {'note': '書いた文', 'checked': []}, 0))
+    def test_only_received_is_shown_after_sending(self):
+        out = self.run_page("""net = 'ok'; await press(); out.toast = els['got-toast'] ? els['got-toast'].textContent : created.map(e => e.textContent).filter(Boolean); out.left = readOut().length;""")
+        self.assertIn('受け取りました', out['toast'])
+        self.assertEqual((out['left'], out['alerts']), (0, []))
 
-    def test_refused_rows_share_one_box_that_does_not_follow_the_scroll(self):
-        with open(os.environ.get('INDEX_HTML') or INDEX, encoding='utf-8') as f:
-            css = re.search(r'<style>(.*?)</style>', f.read(), re.S).group(1)
-        self.assertEqual([r for r in re.findall(r'([^{}]*#refused[^{}]*)\{([^}]*)\}', css) if re.search(r'position:\s*(sticky|fixed|absolute)', r[1])], [])
-        out = self.run_page("""
-          globalThis.mdhm = at => at; out.none = refusedHtml([]); out.html = refusedHtml([1, 2].map(n => ({ title: '凡例 ' + n, said: '青が見づらい', text: '閉じました', at: '2015-03-09 14:20:31', press: 'p' + n })));""")
-        self.assertEqual((out['none'], out['html'].count('class="out"'), out['html'].count('data-refused-close')), ('', 1, 2))
-        self.assertIn('受け取れなかった答えが 2 件あります', out['html'])
+
+class Held(Unsent):
+    """書きかけか、開いているカードは、読んでいる途中で内容を差し替えない"""
+    test_kept_and_sent_again_with_the_same_number = test_cancel_puts_back_the_item_and_the_draft = test_only_received_is_shown_after_sending = None
+    LOOK = """
+          const look = () => drawn.map(t => [t.id, t.why, t.press_seen]); const draw = async () => { drawn.length = 0; load(true); await drain(); return look(); };
+          server.todo = [{ id: 'q1', why: '前', press_seen: 's1' }, { id: 'q2', why: '前' }]; store.drafts = '{}'; await draw();
+          const swap = () => { server.todo = [{ id: 'q1', why: '後', press_seen: 's2' }, { id: 'q2', why: '後' }]; };
+    """
+
+    def test_a_card_with_a_draft_keeps_what_was_read_until_the_draft_is_gone(self):
+        out = self.run_page(self.LOOK + """
+          store.drafts = JSON.stringify({ q1: { note: '書きかけ', checked: [] } }); swap(); out.held = await draw(); out.seen = pressSeen.q1;
+          server.todo = server.todo.slice(1); out.gone = await draw();
+          const kept = JSON.parse(ses['coord.held:']); out.kept = Object.keys(kept); drawnItems = kept; out.reloaded = await draw();
+          store.drafts = '{}'; out.cleared = await draw();""")
+        self.assertEqual(out['held'], [['q1', '前', 's1'], ['q2', '後', None]])
+        self.assertEqual(out['seen'], 's1')  # 答えには、見ていた内容の指紋が付く
+        self.assertEqual((out['gone'], out['kept'], out['reloaded']), (out['held'], ['q1'], out['held']))
+        self.assertEqual(out['cleared'], [['q2', '後', None]])
+
+    def test_an_opened_card_is_kept_until_it_is_closed(self):
+        out = self.run_page(self.LOOK + """
+          itemOpen.set('q1', true); swap(); out.open = await draw(); itemOpen.set('q1', false); out.closed = await draw();""")
+        self.assertEqual(([r[1] for r in out['open']], [r[1] for r in out['closed']]), (['前', '後'], ['後', '後']))
+
+    def test_answering_anywhere_lets_the_new_content_in(self):
+        out = self.run_page(self.LOOK + """
+          store.drafts = JSON.stringify({ q1: { note: '書きかけ', checked: [] } }); await draw(); server.todo = server.todo.slice(1); server.answered_at = { q1: '2015-03-09 14:20:31' }; out.phone = await draw();""")
+        self.assertEqual([r[0] for r in out['phone']], ['q2'])
 
 
 if __name__ == '__main__':

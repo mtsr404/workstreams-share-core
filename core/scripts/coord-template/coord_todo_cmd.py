@@ -1022,16 +1022,64 @@ def todo_unhold(a):
 
 
 def not_built(a):
-    """前の日に作らずに終えた物を、本人が見る 1 枚の下書きにする。0 件なら作らない"""
+    """作らずに終えた物を見る。書き換えるのは、分けた結果を残す --mark と、下書きを作る --draft だけ"""
+    import ledger_central
+    import sync_notices
+    state, hour = _coord.read_json(_coord.STATE, {}), sync_notices.request_daily_hour()
+    if a.mark:
+        return not_built_mark(a, state)
     day = a.day or time.strftime('%Y-%m-%d', time.localtime(time.time() - 86400))
-    item = coord_no_drop.daily_item(coord_no_drop.rows_of(_coord.DASH, day), day, _coord.NOW())
+    got = coord_no_drop.sort_rows(_coord.DASH, day, state, time.time(), hour, lambda ids: ledger_central.steps_list(_coord.DASH, ids=ids))
+    if a.draft:
+        return not_built_draft(day, got)
+    print(f"{day} までの分 (見るだけ): 本人の 1 枚に載せる {len(got['shown'])} 件・窓口が外した {len(got['out'])} 件・まだ分けていない {len(got['wait'])} 件・"
+          f"置き換えなど {got['same']} 件・外した後に作らずに終えていたと分かった {got['back']} 件")
+    for name, rows in (('載せる', got['shown']), ('外した', got['out'])):
+        for r in rows:
+            print(f"{name}: {r['id']} {r.get('what') or ''} / {r.get('evidence') or r.get('left') or r.get('why')}")
+    if got['wait']:
+        print('\n'.join(coord_no_drop.triage_lines(got['wait'])))
+
+
+def not_built_mark(a, state):
+    import coord_requests
+    import ledger_central
+    rows = [r for r in coord_no_drop._jsonl(_coord.DASH, coord_no_drop.LOG) if str(r.get('id')) == a.mark and r.get('how') in coord_no_drop.TRIAGE]
+    if not rows or not a.verdict:
+        _coord.die(f'{a.mark} は、分ける行に無い' if not rows else '--as done|continues|dropped のどれかが要る')
+    evidence = (a.evidence or '').strip()
+    steps = ledger_central.steps_list(_coord.DASH, ids=[a.mark, *coord_no_drop.written_ids(evidence)]) if a.verdict == 'continues' else ()
+    tasks, parent = coord_no_drop.open_tasks(state, steps), coord_no_drop.parent_of(a.mark, state, steps)
+    errors = coord_no_drop.mark_errors(a.verdict, evidence, rows[-1], tasks, coord_requests.pr_fact, parent)
+    if errors:
+        _coord.die(f'{a.mark} を分けなかった: ' + ' / '.join(errors))
+    more = {'next': coord_no_drop.next_tasks(rows[-1], tasks, evidence, parent)} if a.verdict == 'continues' else {}
+    coord_no_drop.add_mark(_coord.DASH, row=coord_no_drop._key(rows[-1]), verdict=a.verdict, evidence=evidence, **more)
+    print(f'{a.mark} を「{coord_no_drop.VERDICTS[a.verdict]}」と記録した' + (f" (続き: {' '.join(more['next'])})" if more else ''))
+
+
+def not_built_draft(day, got):
+    if day >= time.strftime('%Y-%m-%d'):
+        _coord.die(f'{day} はまだ終わっていない。途中の数で 1 枚を作らない')
+    if got['wait']:
+        _coord.die('まだ分けていない行がある:\n' + '\n'.join(coord_no_drop.triage_lines(got['wait'])))
+    page = os.path.join(os.path.dirname(_coord.DASH), 'kept', f'not-built-{day}.html')
+    item = coord_no_drop.daily_item(got, day, _coord.NOW(), page)
     if not item:
-        print(f'{day} に作らずに終えた物は 0 件。1 枚は作らない')
+        print(f"{day} までに作らずに終えた物は 0 件。1 枚は作らない" + (f"。外した {len(got['out'])} 件は、次に作る 1 枚から見られる" if got['out'] else ''))
         return
     with _coord.StateEdit() as s:
         if item['id'] in coord_no_drop.open_ids(s):
             _coord.die(f"{item['id']} はもうある")
+        closed = {str(t.get('id')) for t in s.get('questions') or [] if isinstance(t, dict)}
+        if item['id'] in closed:  # 閉じた 1 枚の記録を上書きしないよう、別の id にする
+            item['id'] = next(x for x in (f"{item['id']}-again{n}" for n in range(1, 99)) if x not in closed | set(coord_no_drop.open_ids(s)))
+        os.makedirs(os.path.dirname(page), exist_ok=True)
+        with open(page, 'w', encoding='utf-8') as f:
+            f.write(coord_no_drop.sheet_html(got, day))
+        resolve_item_task(item, s, create=True)  # タスクの無いチケットは一覧に出せない
         s.setdefault('todo_drafts', []).append(item)
+    coord_no_drop.add_mark(_coord.DASH, sheet=day, item=item['id'], shown=len(got['shown']), out=len(got['out']))
     print(f"下書き {item['id']} を作った。todo publish {item['id']} で出す")
 
 

@@ -89,7 +89,7 @@ def working_now(cfg, child, sid):
     if (_coord.read_json(LIVE, {}).get('children', {}).get(child) or {}).get('working'):
         return True
     try:
-        return (runtime.session_states(cfg).get(sid) or {}).get('state') in ('working', 'blocked')
+        return (runtime.session_states(cfg).get(sid) or {}).get('state') in ('working', 'blocked', 'waiting')
     except Exception as e:  # noqa: BLE001  聞けなければ記録のとおりに送る (答えは落とさない)
         print(f'担当の今の状態を読めなかった: {e!r}'[:200])
         return False
@@ -583,7 +583,7 @@ def relay(a):
         unknown = [c for c in targets if c not in _coord.load_config()['children']]
         if unknown:
             _coord.die(f'送り先の{layers.child_word()}が分からない ({", ".join(map(str, unknown))})。--child で指す')
-    owner_text = '\n'.join(x for x in (f"チケット: {item.get('title') or ''}", '選択: ' + ' / '.join(answer.get('choices') or []), str(answer.get('note') or '')) if x.strip())
+    owner_text = '\n'.join(x for x in (f"チケット: {item.get('title') or ''}", '選択: ' + ' / '.join(answer.get('choices') or []), coord_common.picked_late(answer), str(answer.get('note') or '')) if x.strip())
     _coord.check_note_or_die(owner_text + answered_item_context([a.idx]), a.note or '', getattr(a, 'added', None) or '', ','.join(map(str, targets)), 'relay', getattr(a, 'note_checked', None))
     code = max(carry(item, text, a.idx, child) for child in targets)
     if code == 0:
