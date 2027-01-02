@@ -48,7 +48,7 @@ class PublishAndEditRunTheList(ItemCommands, unittest.TestCase):
             self.assertEqual(self.publish()[0], 0)
             self.assertIn('q1', calls)
             calls.clear()
-            self.assertEqual(self.edit('why', '凡例の色を一つ減らすか')[0], 0)
+            self.assertEqual(self.edit('why', '3/27 のあなたの「凡例が欲しい」から。今出す理由: 凡例の色を一つ減らすか')[0], 0)
             self.assertIn('q1', calls)
 
 

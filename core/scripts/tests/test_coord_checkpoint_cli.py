@@ -243,6 +243,25 @@ class Cli(unittest.TestCase):
             rows = [r for r in map(json.loads, f) if r.get('kind') == 'draft']
         self.assertEqual([(r['name'], r['found']) for r in rows], [('scale', {'reads': ['読めない所: 「縮尺の帯」']})])
 
+    def test_title_written_from_the_body_stays_in_the_draft(self):
+        """本文を読んだ AI の題が下書きに残り、担当が題を書き直しても、本文が同じなら同じ題に戻る (もう一度は読ませない)"""
+        path = os.path.join(self.root, '.scratch', 'coord-points', 'scale.json')
+        seen = []
+
+        def reads(item, enabled=False):
+            if enabled:
+                seen.append(1)
+                item['title'] = f'地図の画面: 距離が読めない {len(seen)}'
+            return []
+        args = list(self.list_args('--image', f'{self.image}|帯の無い地図'))
+        for title in ('担当の題', '担当が直した題'):
+            args[args.index('--title') + 1] = title
+            self.assertEqual(self.run_cli(*args)[0], 0)
+            self.assertEqual(self.check_with_readings(reads)[0], 0)
+            with open(path, encoding='utf-8') as f:
+                self.assertEqual(json.load(f)['item']['title'], '地図の画面: 距離が読めない 1')
+        self.assertEqual(len(seen), 1)
+
     def test_draft_reading_is_off_or_broken_without_stopping(self):
         self.assertEqual(self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図'))[0], 0)
 

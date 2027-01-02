@@ -34,7 +34,7 @@ def answer(note, at='2015-04-07 10:00:00', qid='shelf-label', choices=()):
 
 class Words(unittest.TestCase):
     def test_stop_words(self):
-        for x in ('もうやめて', 'これはいらない', 'それでいいよ', 'やらなくていい', '不要。', 'スルーで', 'もうやめる'):
+        for x in ('もうやめて', 'これはいらない', 'それでいいよ', 'やらなくていい', '不要。', 'スルーで', 'もうやめる', '要らねー', '要らねー', 'いらねえ', '要らねえわ', 'いらん'):
             self.assertTrue(nd.says_stop(x), x)
 
     def test_questions_and_redo_are_not_stop(self):

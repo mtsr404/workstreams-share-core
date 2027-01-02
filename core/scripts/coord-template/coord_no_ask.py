@@ -67,6 +67,7 @@ def refusal(rule, answer, item, dash=None, answers=None):
 def view(dash=None):
     """画面 (/api/no-ask) に返す物"""
     import coord_ask_gates
+    import coord_checkpoints
     import coord_closed
     import coord_requests
     dash = dash or DASH
@@ -76,6 +77,8 @@ def view(dash=None):
     items = {t.get('id'): t for t in [*(coord_closed.load(state).get('questions') or []), *(read_json(state, {}).get(coord_common.TODO_WAITING) or [])] if isinstance(t, dict)} if rules else {}
     facts, rows = read_json(coord_requests.PR_FILE, {}), coord_ask_gates.order_rows(dash)
     titles = {coord_ask_gates.pr_number(p.get('ref')): p for p in read_json(os.path.join(dash, 'pr-recent-cache.json'), {}).get('prs') or []}
+    # 最近の PR の一覧から外れた物は、その PR を書いたチケットの題で出す (入れるかを聞いたチケットがあれば、その題)
+    asked = {coord_ask_gates.pr_number(p): t.get('title') for t in sorted(items.values(), key=lambda t: bool(coord_checkpoints.moments_of(t))) for p in coord_common.pr_field_refs(t.get('pr'))}
     out = []
     for r in rules:
         n = r.get('answer')
@@ -85,7 +88,7 @@ def view(dash=None):
         went = []
         for pr in [*used, *[p for p in map(coord_ask_gates.pr_number, r.get('prs') or []) if p not in used]]:
             known, fact = titles.get(pr) or {}, facts.get(codehost.pr_mark() + pr) or {}
-            went.append({'pr': codehost.pr_mark() + pr, 'url': codehost.pr_url(coord_common.pr_repos().get(''), pr), 'title': known.get('title') or (used.get(pr) or {}).get('title') or '',
+            went.append({'pr': codehost.pr_mark() + pr, 'url': codehost.pr_url(coord_common.pr_repos().get(''), pr), 'title': known.get('title') or (used.get(pr) or {}).get('title') or asked.get(pr) or '',
                          'at': known.get('merged') or (time.strftime('%Y-%m-%d', time.localtime(fact['merged_s'])) if fact.get('merged_s') else '')})
         out.append({**{k: r.get(k) for k in (*NEEDED, 'revoked', 'error')}, 'reverted': r.get('reverted') or [], 'went': sorted(went, key=lambda x: x['at'], reverse=True),
                     'allowed': {'at': a.get('at'), 'n': n, 'choices': a.get('choices') or [], 'note': a.get('note') or '', **{k: t.get(k) or '' for k in ('id', 'title', 'why')}}})

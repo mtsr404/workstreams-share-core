@@ -308,16 +308,18 @@ def draft_readings(path, item, config, dash=None, child=None, name=None):
             return []
         kept = path[:-5] + '.readings.json'
         texts = [read_text(x.get('path')) for x in item.get('acts') or [] if isinstance(x, dict) and x.get('kind') == 'copy']
-        digest = hashlib.sha256(json.dumps([{k: v for k, v in item.items() if k != 'models'}, texts], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        digest = hashlib.sha256(json.dumps([{k: v for k, v in item.items() if k not in ('models', 'title')}, texts], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         old = read_file(kept) if os.path.isfile(kept) else None
         if (old or {}).get('digest') == digest:
+            set_title(path, item, old.get('title'))
             return old.get('found') or []
         import concurrent.futures
         with concurrent.futures.ThreadPoolExecutor(len(checks)) as pool:
             rows = list(zip([n for n, _ in checks], pool.map(lambda c: [str(e) for e in c[1](item, enabled=True) or []], checks)))
         found = [e for _, errors in rows for e in errors]
         with open(kept, 'w', encoding='utf-8') as f:
-            json.dump({'digest': digest, 'found': found}, f, ensure_ascii=False)
+            json.dump({'digest': digest, 'found': found, 'title': item.get('title')}, f, ensure_ascii=False)
+        set_title(path, item, item.get('title'))
         if dash:
             with open(os.path.join(dash, READER_LOG), 'a', encoding='utf-8') as f:
                 f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'child': child, 'name': name, 'title': item.get('title'), 'kind': 'draft',
@@ -326,6 +328,15 @@ def draft_readings(path, item, config, dash=None, child=None, name=None):
     except Exception as e:  # noqa: BLE001  読ませられなくても、下書きのチェックは止めない
         print(f'下書きを読ませられなかった ({type(e).__name__}: {str(e)[:120]})', file=sys.stderr)
         return []
+
+
+def set_title(path, item, title):
+    """本文を読んだ AI が書いた題を、下書きのファイルにも残す。同じ本文なら、前に書いた題のまま (流すたびに題が変わらない)"""
+    data = read_file(path)
+    if title and isinstance(data.get('item'), dict) and data['item'].get('title') != title:
+        item['title'] = data['item']['title'] = title
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
 
 
 def read_text(path):

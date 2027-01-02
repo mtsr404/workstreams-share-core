@@ -278,7 +278,7 @@ class Helpers(unittest.TestCase):
 
     def test_shown_text_drops_quoted_owner_words(self):
         import coord_turn_rules
-        self.assertEqual(coord_turn_rules.shown({'r': ['直す (1/2 本人「進めて」)。']}), {'r': ['直す。']})
+        self.assertEqual(coord_turn_rules.shown({'r': ['直す (2/17 本人「進めて」)。']}), {'r': ['直す。']})
 
 
 if __name__ == '__main__':

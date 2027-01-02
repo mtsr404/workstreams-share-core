@@ -801,7 +801,6 @@ def todo_edit(a):
             coord_common.print_gate_warnings(coord_common.noted(coord_common.item_warnings(t), item=t))
         if hit('why'):
             coord_common.print_gate_warnings(coord_common.appended_rewrite_warnings(before.get('why'), t.get('why')))  # 止めない
-        coord_common.print_gate_warnings(coord_common.title_only_edit_warnings(fields, before.get('title'), t))  # 止めない
         if hit('reply'):
             t['reply_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
         if lst is s.get('todo'):

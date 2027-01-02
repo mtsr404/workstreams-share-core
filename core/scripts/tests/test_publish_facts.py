@@ -25,7 +25,7 @@ class PublishShowsFacts(ItemCommands, unittest.TestCase):
         return facts, out.getvalue(), err.getvalue()
 
     def test_publish_calls_current_facts(self):
-        self.assertEqual(self.add(why='#7 はマージした。棚の段階を 4 つにするかの説明')[0], 0)
+        self.assertEqual(self.add(why='3/27 のあなたの「凡例が欲しい」から。今出す理由: #7 はマージした。棚の段階を 4 つにするかの説明')[0], 0)
         facts, _, _ = self.publish_apart()
         self.assertIn('#7', facts.call_args.args[0])  # チケットの文を渡す
 

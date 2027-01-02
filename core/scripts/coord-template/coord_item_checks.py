@@ -18,7 +18,7 @@
 - CHILD_DRAFT_ERRORS: child_draft_errors が流す、担当の下書きだけに掛けるチェック (窓口が書く行を担当が書いていないか)。引数はチケットだけ
 レイヤーのチェックと定数は、コアからは名前で引かず、上の一覧を通してだけ流す
 """
-import inspect, json, os, re, shutil, subprocess, time
+import inspect, json, os, re, shutil, subprocess, sys, time
 import agent
 import codehost
 import coord_lang
@@ -602,6 +602,22 @@ def origin_missing_errors(item):
             '続いている話で当たらないなら、確認したこと (checked) に「出どころは当たらない: <理由>」と 1 行書けば通る (reader_reply の欄へ移り本人には出ない)']
 
 
+def origin_unknown_errors(item, state):
+    """カードの頭の「どこから来たか」が「記録が無い」になるチケットを挙げる。元の言葉か見つけた経緯が、本文の頭か作業の記録にあれば通る。
+    書き方の形は日本語だけなので、止めるかはレイヤーの CHECK_LEVELS で決める (コアでは注意)"""
+    import coord_origin as o
+    try:
+        rec = o.Records(state, o.read_words(), _coord_common.read_json(o.DECISIONS, []), _coord_common.read_json(o.REQUESTS, {}), o.window_key())
+        if rec.origin(item):
+            return []
+    except Exception as e:  # noqa: BLE001  記録が読めない時は止めない
+        print(f'出所を引けなかった ({type(e).__name__}: {str(e)[:120]})', file=sys.stderr)
+        return []
+    return [f'カードの頭に「{o.NONE}」と出る。本文の頭に、元の言葉か見つけた経緯を {ORIGIN_HEAD} の形で書く '
+            '(本人の言葉なら「あなたの M/D HH:MM の「<原文>」から。今出す理由: …」、AI が見つけた物なら「M/D の担当の調査で見つけた <何> から。今出す理由: …」。'
+            '「から。今出す理由」までをこの字のまま続ける)']
+
+
 # 挙動を決めさせる質問には動画を付ける (ほかの選択肢も含めて)。動画が無いと、読む人はどう動くかが分からず選べない
 BEHAVIOR_CHOICE = re.compile(r'挙動|動き|動かし|押したとき|押すと|アニメ|跳ね|操作の流れ|遷移')
 
@@ -779,16 +795,37 @@ READING_PROBLEMS = """次の 5 種類だけを探し、はっきり当たるも�
 """
 
 
+# 題は、書いた担当・窓口の題を使わず、題を見せずに本文を読ませた AI に 3 つの欄で書かせ、つなぐ (中身を知っている人には、題に抜けている物が見えない)
+TITLE_MAX = 70
+TITLE_RULES = """はじめに、このチケットの題になる 3 つの欄を書き、"title" に入れる。題は「<place>: <now>。<ask>」の形につなぐ。
+題を見る人は、この件の経緯も、担当が何をしていたかも知らない。スマホの一覧で題だけを見る。本文には担当しか知らない言い方が混ざっているので、そのまま運ばない。
+- place: その話が起きている画面・機能・資料・場所の名前。見る人が自分で開ける物の名前で、15 字まで。下に「場所の名前」の並びがあれば、その中から 1 つをそのまま選ぶ (括弧の中は当たる話の例で、題には括弧の前だけを書く)。どれにも当たらない時だけ、新しい名前を書く
+- now: 今、だれが何をすると、何が起きて困るか (作る話なら、何ができるようになるか)。この件を知らない人に口で話すように、ふだんの言葉で 1 文、35 字まで。入り切らなければ、仕組み・直し方・条件・数を捨てて、起きることを残す。助詞を省いて詰め込まない
+- ask: 何を決めてほしいか・してほしいか。「決めること」と同じ向きで、20 字まで。「〜してよいか」「〜するか」「〜してほしい」のどれかで終える。「直し」は「修正」と書く
+書いた後、初めて見る人として読み直す。「それは何?」「どれのこと?」「だれが?」と聞かれる語句 (「この」「今までどおり」「残り」、担当が付けた呼び名、内部の処理・スクリプト・クラスの名前、PR の番号、何の数か無い数) があれば、起きることか、画面に出ている名前に書き直す。
+本人 (題を見る人) の言葉が本文に引いてあれば、その語を変えずに使う。似た語にも替えない。本文に無いことを足さない。
+次に、本文の読めない所を "problems" に入れる。題は見なくてよい。
+
+"""
+READING_SHAPE = """
+
+返す形 (JSON だけ): {"title": {"place": "", "now": "", "ask": ""}, "problems": [{"quote": "", "why": ""}]}"""
+# 題の外を指す言葉。名前の前の「この」は外せば読めるので外す (「その日の」の「その」は題の中を指すので残す)。ほかが残る題は使わない
+TITLE_THIS = re.compile(r'(?<![ぁ-ん])この(?=[一-龠ァ-ヶA-Za-z「])')
+TITLE_POINTS = re.compile(r'このまま|今まで(?:どおり|通り)')
+
+
 # 本人が誰か (値 reading_owner_role)・本人が知っている語 (値 owner_context_and_words)・
 # 識別子の例 (値 reading_identifier_examples) はレイヤーの値で替えられる
 def reading_prompt():
     return (f"""次は、{layers.value('reading_owner_role') or '本人 (仕事の持ち主)'} に判断を頼むチケットの文。""" + layers.value_texts('owner_context_and_words')
-            + f"""テーブル・カラム・ファイル・関数・環境変数の名前 ({layers.value('reading_identifier_examples') or 'users・created_at'} など)、開発の一般の用語 (スキーマ・migration・ミドルウェア・ロック・ログなど)。\n"""
+            + f"""テーブル・カラム・ファイル・関数・環境変数の名前 ({layers.value('reading_identifier_examples') or 'users・created_at'} など)、開発の一般の用語 (スキーマ・migration・ミドルウェア・ロック・ログなど)。\n""" + TITLE_RULES
+            + ''.join(f"場所の名前: {'・'.join(x)}\n\n" for x in [layers.value('title_places')] if x)
             + (layers.value('reading_problems') or READING_PROBLEMS))
 
 
 def item_reading_text(item):
-    parts = [f"題: {item.get('title') or ''}", f"決めること: {item.get('decide') or ''}", f"説明: {item.get('why') or ''}"]
+    parts = [f"決めること: {item.get('decide') or ''}", f"説明: {item.get('why') or ''}"]
     for o in item.get('options') or []:
         if isinstance(o, dict):
             parts.append(f"選択肢: {o.get('label') or ''} — {o.get('description') or ''}")
@@ -800,17 +837,55 @@ def run_reading(prompt, model=None, timeout=None):
     return agent.ask(prompt, model or READING_MODEL, timeout or READING_TIMEOUT_S)
 
 
+def owner_title(item):
+    """本人が言葉を指定した題か。欄 title_said の「answers[<番号>]: <原文>」か「w-<id>: <原文>」が本人の記録にあり、その言葉が題に入っていれば真"""
+    m = re.match(r'(answers\[(\d+)\]|w-\w+)\s*[:：]\s*(\S.{3,})$', str(item.get('title_said') or '').strip())
+    if not m:
+        return False
+    if m.group(2):
+        rows = _coord_common.read_json(_coord_common.ANSWERS, [])
+        said = rows[int(m.group(2))].get('note') if int(m.group(2)) < len(rows) else ''
+    else:
+        words = _coord_common.read_jsonl(os.path.join(_coord_common.DASH, 'owner-words.jsonl'))
+        said = next((w.get('text') for w in words if w.get('id') == m.group(1)), '')
+    return m.group(3) in str(said or '') and m.group(3) in str(item.get('title') or '')
+
+
+def put_title(item, parts):
+    """本文を読んだ AI の 3 つの欄 (place・now・ask) をつないで題にする。欄が欠けた題・形が崩れた題は使わず、前の題を残す。
+    本人が言葉を指定した題 (owner_title) は替えない"""
+    if owner_title(item):
+        return
+    if item.get('title_said'):
+        print('注意: title_said の言葉が、本人の記録か今の題に見つからない。題は本文から書く (形: answers[<番号>]: <原文>)', file=sys.stderr)
+    place, now, ask = (re.sub(r'\s+', ' ', str(parts.get(k) or '')).strip(' 。:：') for k in ('place', 'now', 'ask')) if isinstance(parts, dict) else ('',) * 3
+    title = TITLE_THIS.sub('', f'{place}: {now}。{ask}')
+    if not (place and now and ask) or title == item.get('title'):
+        return
+    bad = [f'{len(title)} 字ある'] if len(title) > TITLE_MAX else []
+    bad += [f'「{m.group(0)}」がある' for m in [TITLE_POINTS.search(title)] if m] + _coord_common.written_text_errors(title)
+    if bad:
+        print(f"注意: 本文から書いた題「{title}」は使わなかった ({bad[0][:80]})。前の題のまま: 「{item.get('title')}」", file=sys.stderr)
+        return
+    print(f"題を、本文だけから書いた物に替えた: 「{title}」 (前: 「{item.get('title')}」)。違うなら、題でなく本文を直す", file=sys.stderr)
+    item['title'] = title
+
+
 def reading_errors(item, enabled=False, run=None):
-    """チケットの文の読めない所を返す。注意の文のリスト (止めるかはチェックの名前で coord_findings が決める)。読ませられなかったときは何も返さない。
+    """チケットの文を 1 回読ませ、題を本文から書いた物に替え (put_title)、読めない所を返す。注意の文のリスト (止めるかはチェックの名前で coord_findings が決める)。読ませられなかったときは何も返さない。
     run は呼ぶ時点で引く (既定の引数に関数を置くと、テストで run_reading を差し替えても本物のモデルを呼ぶ)"""
-    if not enabled or READING_OVERRIDE.search(_coord_common.override_text(item)):
+    if not enabled:
         return []
     run = run or _coord_common.run_reading
     text = item_reading_text(item)
     try:
-        raw = re.sub(r'^```(?:json)?|```$', '', str(run(reading_prompt() + text)).strip()).strip()
-        problems = json.loads(raw).get('problems') or []
+        raw = re.sub(r'^```(?:json)?|```$', '', str(run(reading_prompt() + text + READING_SHAPE)).strip()).strip()
+        got = json.loads(raw)
+        problems = got.get('problems') or []
     except Exception:  # noqa: BLE001  読ませられなくても一覧に出すのは止めない
+        return []
+    put_title(item, got.get('title'))
+    if READING_OVERRIDE.search(_coord_common.override_text(item)):
         return []
     hits = [p for p in problems if isinstance(p, dict) and str(p.get('quote') or '').strip() and str(p.get('quote')).strip() in text][:3]
     if not hits:
@@ -1188,7 +1263,7 @@ ITEM_ERRORS = ('how_overload_errors',)
 
 # 一覧に出す・出し直すときに流すチェック (item_errors・same_checked_errors・off_area_stage_errors・written_text_errors は呼ぶ側が別に呼ぶ)。
 # 返した文を止めるか注意にするかは、チェックの名前で決まる (coord_findings)
-PUBLISH_ERRORS = ('missing_file_errors', 'mechanism_how_errors', 'speculation_errors', 'origin_missing_errors', 'behavior_without_video_errors',
+PUBLISH_ERRORS = ('missing_file_errors', 'mechanism_how_errors', 'speculation_errors', 'origin_missing_errors', 'origin_unknown_errors', 'behavior_without_video_errors',
                   'missing_basis_errors', 'unchanged_scope_errors', 'wide_images_unchecked_errors', 'local_url_unchecked_errors', 'outgoing_text_errors',
                   'stalled_decider_errors', 'scenario_list_errors', 'video_playable_errors', 'owner_endorsement_errors', 'reading_errors',
                   'open_target_missing_errors', 'option_field_errors')
@@ -1209,6 +1284,7 @@ CHECK_MARKS = (('SPECULATION_MARK', 'speculation'), ('NO_VIDEO_MARK', 'no-video'
 READING_FIELDS = ('title', 'decide', 'why', 'options')
 EDIT_RULES = {
     'reading_errors': (READING_FIELDS, READING_FIELDS),
+    'origin_unknown_errors': (('why',), ()),  # 前から出所の無いチケットは、ほかの文を直すだけなら止めない
     'wide_images_unchecked_errors': (('images',), ('images',)),
     # 前から URL を載せたチケットは、ほかの文を直すだけなら止めない
     'local_url_unchecked_errors': (('why', 'how', 'options', 'open', 'steps'), ()),
@@ -1826,12 +1902,3 @@ def stale_run_evidence_warnings(item, run=subprocess.run):
             out.append(f"確認したことの回 {rid} ({r.get('workflow')}) は {codehost.pr_mark()}{n} の前のコミット {r['head_sha'][:9]} で流れた。"
                        f"今の先頭 {head[:9]} で流し直して確認するか、その後に足した変更を本文に書く")
     return out
-
-
-def title_only_edit_warnings(fields, before_title, item):
-    """todo edit で題だけを書き換え、決めること・本文を書き換えなかったとき、今の決めることの頭を添えて注意を出す (止めない)。
-    題だけを変えると、決めることと本文が前の題の内容のまま一覧に出る"""
-    if 'title' not in fields or {'decide', 'why'} & set(fields) or before_title == item.get('title'):
-        return []
-    head = str(item.get('decide') or item.get('why') or '').replace('\n', ' ')[:60]
-    return [f'題だけを書き換えた。決めること・本文が新しい題と合っているかを見て、合わなければ todo edit で直す (今の決めること: 「{head}」)']

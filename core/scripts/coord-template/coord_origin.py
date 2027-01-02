@@ -6,6 +6,7 @@
 3. 要求の記録 (requests.json) が結ぶ本人の発言のうち、いちばん古いもの
 4. 作業の記録の行の弱い手がかり: 「本人 M/D」・AI が見つけた行
 5. 担当の元の行 (F-/W-/H-<担当>、なければ担当の名前が出る F-/H- の行)
+6. 本文の頭に書いた、本人でない人・場所 (1 の形で書いてあり、本人の発言の記録に当たらない物)
 場所は「窓口のチャット」「ワーカー (担当の AI) のチャット」「チケットへのコメント・答え」「議事録」の種類で言い、時刻は出さない。
 """
 import json
@@ -196,6 +197,15 @@ class Records:
                 return r
         return None
 
+    def written(self, t):
+        """本文の頭の「M/D <誰・どこ>「…」から。今出す理由」を、記録に当たらなくてもそのまま 1 句にする (お客さま・社員の言葉など)"""
+        m = re.search(r'(\d{1,2})/(\d{1,2})(?:\s*\d{1,2}:\d\d)?([^。「]{2,60}?)(?:「[^」]*」[^。]{0,40}?)?から。\s*今出す理由', t.get('why') or '')
+        who = m[3].strip(' のにが、') if m else ''
+        if not who:
+            return None
+        self.src = {'quote': '', 'on': f'{int(m[1])}/{int(m[2])}', 'word': None}
+        return f'{int(m[1])}/{int(m[2])} {who[:30]}から'
+
     def origin(self, t, depth=0):
         """チケット 1 件の出所の 1 句。引けなければ None"""
         if depth == 0:
@@ -216,9 +226,8 @@ class Records:
             return o
         child = t.get('child') or (task if task in self.kids else None)
         cr = self.child_row(child, t.get('id')) if child else None
-        if cr and depth < 3:
-            return self.from_row(cr, t, depth + 1) or self.weak_row(cr)
-        return None
+        o = (self.from_row(cr, t, depth + 1) or self.weak_row(cr)) if cr and depth < 3 else None
+        return o or (self.written(t) if depth == 0 else None)
 
 
     def origin_ref(self, t):

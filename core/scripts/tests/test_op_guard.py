@@ -284,11 +284,11 @@ class Entry(unittest.TestCase):
 
     def test_done_shows_the_answer_the_evidence_points_to_by_time(self):
         """済みにする根拠が時刻だけで本人の答えを指していても、その答えを引いて、最後の答えとして渡す"""
-        self.write_request([{'id': 'w-1', 'at': '2030-01-02 03:17:41', 'text': '甲は本番でも見たい'}])
+        self.write_request([{'id': 'w-1', 'at': '2030-02-17 03:17:41', 'text': '甲は本番でも見たい'}])
         with open(os.path.join(self.coord_dir, 'dashboard', 'owner-words.jsonl'), 'a') as f:
-            f.write(json.dumps({'id': 'w-9', 'at': '2030-01-02 05:17:41', 'item': 'shelf-a', 'text': '赤い棚を左に寄せる'}, ensure_ascii=False) + '\n')
-        now_s = time.mktime(time.strptime('2030-01-03 03:17:41', '%Y-%m-%d %H:%M:%S'))
-        text = coord_op_guard.done_prompt(coord_op_guard.done_material(self.coord_dir, 'r-1', '1/2 05:17 に本人が決めた', now_s))
+            f.write(json.dumps({'id': 'w-9', 'at': '2030-02-17 05:17:41', 'item': 'shelf-a', 'text': '赤い棚を左に寄せる'}, ensure_ascii=False) + '\n')
+        now_s = time.mktime(time.strptime('2030-02-18 03:17:41', '%Y-%m-%d %H:%M:%S'))
+        text = coord_op_guard.done_prompt(coord_op_guard.done_material(self.coord_dir, 'r-1', '2/17 05:17 に本人が決めた', now_s))
         self.assertIn(f'({coord_op_guard.LATEST}) 本人: 赤い棚を左に寄せる', text)
 
     def test_the_line_for_chat_matches_is_worked_out_once_however_long_the_chat_is(self):

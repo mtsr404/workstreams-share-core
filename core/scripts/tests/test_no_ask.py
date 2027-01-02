@@ -67,8 +67,10 @@ class NoAsk(Base):
         self.assertEqual(na.view(self.dir)['rules'][0]['went'], [])  # まだ入っていない
         g.set_order(pr='11', state='done')
         self.rules({**LABELS, 'prs': ['10', '11'], 'reverted': [{'pr': '10', 'at': '2015-04-12', 'why': '字が違った'}]})
-        r = na.view(self.dir)['rules'][0]
-        self.assertEqual(sorted((x['pr'], x['title']) for x in r['went']), [('#10', ''), ('#11', '札の字を直す')])
+        self.put('state.json', {'todo_waiting': [TICKET, {'id': 'shelf', 'title': '棚の札を貼り替えるか', 'pr': '#10'}, {'id': 'noise', 'title': '札の糊が遅い', 'pr': '#10'}]})
+        with mock.patch('coord_checkpoints.moments_of', lambda t: t['id'] == 'shelf'):
+            r = na.view(self.dir)['rules'][0]
+        self.assertEqual(sorted((x['pr'], x['title']) for x in r['went']), [('#10', '棚の札を貼り替えるか'), ('#11', '札の字を直す')])
         self.assertEqual((len(r['reverted']), r['allowed']['note'], r['allowed']['why']), (1, '一覧で見たい', '札の話'))
         g.set_order(pr='11', sha='b' * 40, compared='札の字を直した後のコミット')
         self.assertNotIn('rule', g.order_rows()[0])  # 新しいコミットに、前の許可を残さない

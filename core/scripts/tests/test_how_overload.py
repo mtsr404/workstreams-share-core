@@ -129,7 +129,7 @@ class OnItemCommands(ItemCommands, unittest.TestCase):
         with open(self.state, 'w') as f:
             import json
             json.dump(s, f)
-        code, out = self.edit('why', '説明を直した')
+        code, out = self.edit('why', '3/27 のあなたの「凡例が欲しい」から。今出す理由: 説明を直した')
         self.assertEqual(code, 0, out)
         code, out = self.edit('how', LONG_HOW + 'さらに足す')
         self.assertNotEqual(code, 0)

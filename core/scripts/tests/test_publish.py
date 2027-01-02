@@ -25,7 +25,7 @@ import coord_common  # noqa: E402
 import coord_item_checks  # noqa: E402
 import layers  # noqa: E402
 
-ITEM = {'id': 'q1', 'kind': 'question', 'task': 'kid', 'title': '配達の地図に凡例を付けるか', 'decide': '凡例を付けるか', 'why': '3/27 のあなたの「凡例が欲しい」から。説明',
+ITEM = {'id': 'q1', 'kind': 'question', 'task': 'kid', 'title': '配達の地図に凡例を付けるか', 'decide': '凡例を付けるか', 'why': '3/27 のあなたの「凡例が欲しい」から。今出す理由: 説明',
         'options': [{'label': 'A', 'description': 'x'}, {'label': 'B', 'description': 'y'}]}
 
 
@@ -156,7 +156,7 @@ class ItemCommands:
             self.addCleanup(p.stop)
 
     def add(self, **kw):
-        args = dict(id='q1', kind='question', task='kid', title='配達の地図に凡例を付けるか', decide='凡例を付けるか', why_owner='凡例の要否は配達係の使い方で決まる', checked='縮尺を 3 つ変えて地図を見た', why='3/27 のあなたの「凡例が欲しい」から。説明',
+        args = dict(id='q1', kind='question', task='kid', title='配達の地図に凡例を付けるか', decide='凡例を付けるか', why_owner='凡例の要否は配達係の使い方で決まる', checked='縮尺を 3 つ変えて地図を見た', why='3/27 のあなたの「凡例が欲しい」から。今出す理由: 説明',
                     how=None, work_stage=None, option=['A|x', 'B|y'], step=None, multi=False, reply_to=None, reply_choice=None, at=None, from_child=None)
         args.update(kw)
         out = io.StringIO()
@@ -606,14 +606,72 @@ class EditRunsReadingAndWideChecks(ItemCommands, unittest.TestCase):
 
     def test_broken_text_in_an_edit_is_refused_and_not_saved(self):
         self.answer = '{"problems": [{"quote": "コピーとる", "why": "誤字"}]}'
-        code, out = self.edit('why', '月末の数を表にコピーとる')
+        code, out = self.edit('why', '3/27 のあなたの「凡例が欲しい」から。今出す理由: 月末の数を表にコピーとる')
         self.assertEqual(code, 0)  # 読みの指摘は注意として出し、書き換えは通す
         self.assertIn(coord_common.READING_MARK, out)
 
     def test_fine_text_and_other_fields_pass(self):
-        self.assertEqual(self.edit('why', '凡例の置き場所を決める')[0], 0)
+        self.assertEqual(self.edit('why', '3/27 のあなたの「凡例が欲しい」から。今出す理由: 凡例の置き場所を決める')[0], 0)
         self.answer = '{"problems": [{"quote": "説明", "why": "x"}]}'
         self.assertEqual(self.edit('how', '表で返す')[0], 0)  # how は読ませる欄に入らない
+
+
+class TitleFromTheBody(EditRunsReadingAndWideChecks):
+    """題は、題を見せずに本文を読ませた AI が書いた物に替える。窓口が題だけを書き換えた時も同じ"""
+    PARTS = {'place': '配達の地図', 'now': '線の色の意味が分からず、配達先で迷う', 'ask': '凡例を付けるか'}
+    NEW = '配達の地図: 線の色の意味が分からず、配達先で迷う。凡例を付けるか'
+
+    def title(self):
+        s = self.read()
+        return (s['todo'] + s['todo_drafts'])[0]['title']
+
+    def test_the_written_title_is_replaced_when_shown_and_when_edited(self):
+        self.answer = json.dumps({'title': self.PARTS, 'problems': []}, ensure_ascii=False)
+        self.assertEqual(self.publish()[0], 0)
+        self.assertEqual(self.title(), self.NEW)
+        code, out = self.edit('title', '地図の色を変える')
+        self.assertEqual((code, self.title()), (0, self.NEW), out)
+        self.assertIn('題でなく本文を直す', out)
+
+    def test_the_writer_never_sees_the_title(self):
+        self.assertNotIn('配達の地図に凡例を付けるか', coord_common.item_reading_text(self.read()['todo_drafts'][0]))
+
+    def test_a_broken_title_keeps_the_old_one(self):
+        for bad in (None, '欄の無い題', {**self.PARTS, 'now': ''}, {**self.PARTS, 'now': '地' * 71}, {**self.PARTS, 'ask': 'このまま出すか'}, {**self.PARTS, 'ask': '今までどおり消すか'}):
+            item = {'title': '前の題', 'why': '説明'}
+            with contextlib.redirect_stderr(io.StringIO()):
+                coord_common.reading_errors(item, enabled=True, run=lambda _, bad=bad: json.dumps({'title': bad, 'problems': []}))
+            self.assertEqual(item['title'], '前の題', bad)
+
+    def test_this_before_a_name_is_dropped(self):
+        item = {'title': '前の題', 'why': '説明'}
+        with contextlib.redirect_stderr(io.StringIO()):
+            coord_common.reading_errors(item, enabled=True, run=lambda _: json.dumps({'title': {**self.PARTS, 'ask': 'この凡例を付けるか'}}))
+        self.assertEqual(item['title'], self.NEW)
+        with contextlib.redirect_stderr(io.StringIO()):
+            coord_common.reading_errors(item, enabled=True, run=lambda _: json.dumps({'title': {**self.PARTS, 'now': '雨の日は、その日の配達が遅れる'}}))
+        self.assertIn('その日の配達', item['title'])
+
+    def test_words_the_owner_gave_stay_in_the_title(self):
+        answers = os.path.join(os.path.dirname(self.state), 'answers.json')
+        with open(answers, 'w', encoding='utf-8') as f:
+            json.dump([{'note': '題は「凡例の色あせ」にして'}], f, ensure_ascii=False)
+        for said, title, kept in (('answers[0]: 凡例の色あせ', '地図: 凡例の色あせ', True), ('answers[0]: 凡例の色あせ', '地図: 色', False),
+                                  ('answers[0]: 凡例の並び順', '地図: 凡例の並び順', False), ('answers[7]: 凡例の色あせ', '地図: 凡例の色あせ', False), ('凡例の色あせ', '地図: 凡例の色あせ', False)):
+            item = {'title': title, 'why': '説明', 'title_said': said}
+            with contextlib.redirect_stderr(io.StringIO()), mock.patch.object(coord_common, 'ANSWERS', answers):
+                coord_common.reading_errors(item, enabled=True, run=lambda _: json.dumps({'title': self.PARTS}))
+            self.assertEqual(item['title'], title if kept else self.NEW, said)
+
+    def test_place_names_are_offered(self):
+        with FakeLayers(personal={'layer.json': {'title_places': ['棚', '配達の地図']}}):
+            self.assertIn('場所の名前: 棚・配達の地図', coord_common.reading_prompt())
+
+    def test_override_skips_the_remarks_but_not_the_title(self):
+        item = {'title': '前の題', 'why': '月末の数を表にコピーとる', 'checked': '読みの指摘は当たらない: 引用'}
+        with contextlib.redirect_stderr(io.StringIO()):
+            got = coord_common.reading_errors(item, enabled=True, run=lambda _: json.dumps({'title': self.PARTS, 'problems': [{'quote': 'コピーとる', 'why': '誤字'}]}))
+        self.assertEqual((got, item['title']), ([], self.NEW))
 
 
 class ReadOnce(unittest.TestCase):

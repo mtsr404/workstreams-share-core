@@ -80,7 +80,7 @@ class StoppedEverywhere(ItemCommands, unittest.TestCase):
         s['todo'][0]['options'] = WRONG
         with open(self.state, 'w') as f:
             json.dump(s, f)
-        self.assertEqual(self.edit('why', '3/27 のあなたの「凡例が欲しい」から。説明を直した')[0], 0)
+        self.assertEqual(self.edit('why', '3/27 のあなたの「凡例が欲しい」から。今出す理由: 説明を直した')[0], 0)
         self.assertNotEqual(self.edit('options', json.dumps(WRONG, ensure_ascii=False), as_json=True)[0], 0)
 
 
