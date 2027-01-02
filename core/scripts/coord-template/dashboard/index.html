@@ -188,19 +188,11 @@
   .todo .md, .todo .how, .todo h3 { overflow-wrap:anywhere; }
   .todo .md th, .todo .md td { border:1px solid #E5E7EB; padding:5px 8px; vertical-align:top; text-align:left; }
   .todo .md th { background:#F3F4F6; }
-  /* 表のセルは 1 文字ずつに縮めない。:is(.todo .md, #chat-list) の overflow-wrap:anywhere を継ぐと、セルの最小の幅が 1 文字になる */
-  :is(.todo .md, #chat-list) th, :is(.todo .md, #chat-list) td { overflow-wrap:break-word; }
-  :is(.todo .md, #chat-list) th::after { content:""; display:block; width:4em; }  /* 列の幅の下限。短い列が 1 文字ずつ改行されないようにする */
-  @media (max-width:700px) {
-    :is(.todo .md, #chat-list) table.wide { overflow-x:visible; }
-    :is(.todo .md, #chat-list) table.wide tbody, :is(.todo .md, #chat-list) table.wide tr, :is(.todo .md, #chat-list) table.wide td { display:block; }
-    :is(.todo .md, #chat-list) table.wide tr:first-child { display:none; }
-    :is(.todo .md, #chat-list) table.wide tr { border:1px solid #E5E7EB; border-radius:6px; margin:0 0 8px; overflow:hidden; }
-    :is(.todo .md, #chat-list) table.wide td { border:0; border-top:1px solid #F3F4F6; overflow-wrap:anywhere; }
-    :is(.todo .md, #chat-list) table.wide td:first-child { border-top:0; background:#F9FAFB; font-weight:600; }
-    :is(.todo .md, #chat-list) table.wide td::before { content:attr(data-h); display:block; font-size:11px; font-weight:400; color:var(--sub); }
-    :is(.todo .md, #chat-list) table.wide td:empty { display:none; }
-  }
+  /* 表はどの幅でも表のまま出す。列の幅の下限 (--w) は mdLite が列の中身の長さから決め、入り切らなければ表の枠の中だけを横に動かす */
+  table.mdt th, table.mdt td { overflow-wrap:anywhere; white-space:normal; }
+  /* 右か左に続きの列があるときだけ、その端に影を出す (端まで動かすと、表と一緒に動く白が影を隠す) */
+  table.mdt { background:linear-gradient(to right, #fff 30%, transparent) left / 32px 100% no-repeat local, linear-gradient(to left, #fff 30%, transparent) right / 32px 100% no-repeat local, linear-gradient(to right, rgba(17,24,39,.22), transparent) left / 12px 100% no-repeat scroll, linear-gradient(to left, rgba(17,24,39,.22), transparent) right / 12px 100% no-repeat scroll, #fff; }
+  table.mdt th::after { content:""; display:block; width:var(--w); }
   .todo .md code { background:#F3F4F6; padding:1px 4px; border-radius:3px; font-size:12px; }
   .todo .how { margin:4px 0; color:var(--sub); white-space:pre-wrap; font-size:13px; }
   .todo .how a { color:var(--green); }
@@ -557,11 +549,8 @@ const mdLite = src => {
       const head = cells(line); const rows = []; i += 2;
       while (i < lines.length && isTableRow(lines[i])) rows.push(cells(lines[i++]));
       i--;
-      // 3 列以上の表は、スマホの幅で 1 行を 1 まとまりに縦へ並べる (wide)。各セルの上に出す列の見出しは data-h に持たせる
-      const names = head.map(c => c.replace(/\*\*|`/g, '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'));
-      const gapCls = cls() ? ' gap' : '';
-      const tcls = `${head.length > 2 ? ' wide' : ''}${gapCls}`.trim();
-      out.push(`<table${tcls ? ` class="${tcls}"` : ''}><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map((c, j) => `<td data-h="${names[j] || ''}">${inline(c)}</td>`).join('')}</tr>`).join('')}</table>`);
+      const w = colWidths(head, rows);
+      out.push(`<table class="mdt${cls() ? ' gap' : ''}"><tr>${head.map((c, j) => `<th style="--w:${w[j]}em">${inline(c)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</table>`);
       continue;
     }
     if (!line.trim()) { close(); gap = true; continue; }
@@ -582,6 +571,13 @@ const mdLite = src => {
   close();
   return out.join('');
 };
+// 表の列ごとの幅の下限 (em)。短い列は折り返さない幅。長い列は 9 字、3 列の表は 6.8 字 (3 列ともスマホの幅に入る)。
+// 4 列以上の表で 30 字を超える列は 10 字 (細い列に長い文が縦に伸びないように)
+const colWidths = (head, rows) => head.map((h, j) => {
+  const em = t => [...String(t ?? '').replace(/\*\*|`/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')].reduce((n, c) => n + (c.charCodeAt(0) < 0x2000 ? 0.62 : 1), 0);
+  const n = Math.max(...[h, ...rows.map(r => r[j])].flatMap(c => String(c ?? '').split(/<br\s*\/?>/i)).map(em));
+  return Math.ceil(Math.min(Math.max(n, 2), head.length > 3 && n > 30 ? 10 : head.length === 3 ? 6.8 : 9) * 10) / 10;
+});
 // URL に * を含めない。「**https://… **」の太字の記号まで URL にすると、リンクの属性の中に <b> が入ってタグが崩れ、後ろのボタンが太字の中に入る
 // URL に使える英数字と記号だけを拾い、末尾の閉じ括弧・句読点は外す (日本語や「)」「。」まで URL に入れると、開けないリンクになる)
 // (説明の「(http://localhost/...)」の「)」まで入れない)

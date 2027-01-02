@@ -7,9 +7,12 @@
   main { max-width:920px; margin:0 auto; padding:24px 28px 64px; background:#fff; min-height:100vh; line-height:1.75; font-size:15px; }
   .path { color:#6B7280; font-size:12px; word-break:break-all; margin-bottom:12px; }
   h1 { font-size:22px; } h2 { font-size:18px; margin-top:28px; border-bottom:1px solid #E5E7EB; padding-bottom:4px; } h3 { font-size:16px; margin-top:20px; } h4 { font-size:15px; }
-  table { border-collapse:collapse; margin:10px 0; font-size:14px; display:block; overflow-x:auto; }
+  table { border-collapse:collapse; margin:10px 0; font-size:14px; display:block; max-width:100%; overflow-x:auto; }
   th, td { border:1px solid #E5E7EB; padding:6px 10px; vertical-align:top; text-align:left; }
   th { background:#F3F4F6; }
+  th, td { overflow-wrap:anywhere; }
+  table { background:linear-gradient(to right, #fff 30%, transparent) left / 32px 100% no-repeat local, linear-gradient(to left, #fff 30%, transparent) right / 32px 100% no-repeat local, linear-gradient(to right, rgba(17,24,39,.22), transparent) left / 12px 100% no-repeat scroll, linear-gradient(to left, rgba(17,24,39,.22), transparent) right / 12px 100% no-repeat scroll, #fff; }  /* 続きの列がある側の端に影を出す */
+  th::after { content:""; display:block; width:var(--w); }  /* 列の幅の下限。入り切らなければ表の枠の中だけを横に動かす */
   code { background:#F3F4F6; padding:1px 4px; border-radius:3px; font-size:13px; }
   pre { background:#F3F4F6; padding:10px 12px; border-radius:6px; overflow-x:auto; } pre code { background:none; padding:0; }
   blockquote { border-left:3px solid #D1D5DB; margin:8px 0; padding:2px 12px; color:#4B5563; }
@@ -26,6 +29,13 @@ const inline = t => esc(t)
   .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
   .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
 const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+// index.html と同じ。表の列ごとの幅の下限 (em)。短い列は折り返さない幅。長い列は 9 字、3 列の表は 6.8 字 (3 列ともスマホの幅に入る)。
+// 4 列以上の表で 30 字を超える列は 10 字 (細い列に長い文が縦に伸びないように)
+const colWidths = (head, rows) => head.map((h, j) => {
+  const em = t => [...String(t ?? '').replace(/\*\*|`/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')].reduce((n, c) => n + (c.charCodeAt(0) < 0x2000 ? 0.62 : 1), 0);
+  const n = Math.max(...[h, ...rows.map(r => r[j])].flatMap(c => String(c ?? '').split(/<br\s*\/?>/i)).map(em));
+  return Math.ceil(Math.min(Math.max(n, 2), head.length > 3 && n > 30 ? 10 : head.length === 3 ? 6.8 : 9) * 10) / 10;
+});
 function render(md) {
   const L = md.replace(/\r/g, '').split('\n'); const out = []; let i = 0;
   while (i < L.length) {
@@ -36,7 +46,8 @@ function render(md) {
     if (/^\s*\|/.test(l) && i + 1 < L.length && /^\s*\|?\s*:?-{2,}/.test(L[i + 1])) {
       const head = cells(l); i += 2; const rows = [];
       while (i < L.length && /^\s*\|/.test(L[i])) rows.push(cells(L[i++]));
-      out.push(`<table><thead><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${inline(c).replace(/&lt;br&gt;/g, '<br>')}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+      const w = colWidths(head, rows);
+      out.push(`<table><thead><tr>${head.map((c, j) => `<th style="--w:${w[j]}em">${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${inline(c).replace(/&lt;br&gt;/g, '<br>')}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
       continue;
     }
     if (/^\s*([-*・]|\d+\.)\s+/.test(l)) {
