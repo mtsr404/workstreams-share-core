@@ -191,6 +191,8 @@ def parse(answer, idx):
 def record(agent_id, now_s=None):
     """分け役の会話の最初の依頼が頼んだまとめのどれかと同じで、最後の返事に全部の番号の行があれば残す。返り値は (残した件数, エラー)"""
     tr = coord_checkpoints.judge_transcript(agent_id) if agent_id else None
+    if tr:  # 担当が頼むときは、頭に「step: <id>」の行が付く (coord_turn_rules.subagent_step_reason)
+        tr = {**tr, 'first': re.sub(r'\A\s*step\s*[:：].*\n', '', str(tr.get('first') or ''), flags=re.I)}
     with file_lock(REJECTIONS):
         data = read()
         pending = data.get('pending') or []

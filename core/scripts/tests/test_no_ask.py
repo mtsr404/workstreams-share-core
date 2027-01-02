@@ -59,7 +59,9 @@ class NoAsk(Base):
         with open(self.path(na.RULES), 'w', encoding='utf-8') as f:
             f.write('{')
         self.assertIsNotNone(self.refuse(rule='札だけの変更', answer=0))
-        self.assertEqual(len(na.view(self.dir)['errors']), 1)
+        self.assertEqual((len(na.view(self.dir)['errors']), na.view(self.dir)['note']), (1, ''))
+        self.put(na.RULES, {'rules': [LABELS], 'note': '札は 3 枚貼り直した'})
+        self.assertEqual(na.view(self.dir)['note'], '札は 3 枚貼り直した')
 
     def test_the_table_keeps_the_name_and_the_page_lists_what_went_in(self):
         self.put(g.ORDER, {'rows': [{'pr': '11', 'state': 'wait'}, {'pr': '12', 'state': 'done'}]})

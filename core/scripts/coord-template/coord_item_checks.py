@@ -1288,7 +1288,7 @@ EDIT_RULES = {
     'wide_images_unchecked_errors': (('images',), ('images',)),
     # 前から URL を載せたチケットは、ほかの文を直すだけなら止めない
     'local_url_unchecked_errors': (('why', 'how', 'options', 'open', 'steps'), ()),
-    'open_target_missing_errors': (('title', 'decide', 'how', 'open', 'acts'), ('open', 'acts')),
+    'open_target_missing_errors': (('title', 'decide', 'why', 'how', 'steps', 'options', 'open', 'acts'), ('open', 'acts')),
     'option_field_errors': (('options',),) * 2,
     'scenario_list_errors': (('title', 'decide', 'why', 'open'),) * 2,
     'owner_endorsement_errors': (('title', 'decide', 'why', 'checked', 'owner_basis'),) * 2,
@@ -1426,11 +1426,55 @@ ANSWER_PRESS = re.compile(r'[「『]?(済んだ|送った|読んだ)[」』]?\s*
 ANY_URL = re.compile(r'https?://[^\s)」』"\']+')
 
 
+# 本人に、外のサイトでの操作を頼む言い方。作業のチケットは操作の語だけで、質問は頼む言い方まであるときに当てる
+SITE_STEP = re.compile(r'ログイン(?:する|して|だけ)|サインイン|本人確認|(?:投稿|承認|許可)(?:する|して)|貼(?:る|って|り付け)|画面で[^。\n]{0,12}押')
+SITE_ASK = re.compile(r'(?:ログイン|サインイン|本人確認|投稿|承認|許可)(?:を?[^。\n、]{0,6}して)(?:ほしい|ください)|画面で[^。\n]{0,10}押して(?:ほしい|ください)')
+# サイトの外での操作と、AI が代わりにする操作。エージェントの名前 (そのプログラムへの操作) は使う時に足す
+NOT_SITE = r'ターミナル|スマホ|仮想マシン|このチケットに|セッションに|AI があなたの|AI が[^。\n]{0,20}(?:押|開い|投稿し)て'
+# 先に開いておいた画面を、本人に探させる言い方 (%s はブラウザの呼び名)
+LEFT_OPEN = r'(?:タブ|ブラウザ|%s)(?:\s*[(（][^)）]*[)）])?\s*(?:に|で|を)[^。\n、]{0,8}(?:出て(?:いる|います)|出してあ|開いてあ|開いておい)|前面に出(?:ている|してあ)'
+
+
+def item_opens(item):
+    opens = (item or {}).get('open') or []
+    return [o for o in (opens if isinstance(opens, list) else [opens]) if isinstance(o, dict)]
+
+
+def opens_site(item):
+    """本人のログインしたブラウザで、外のページを直に開くボタンがあるか。実行環境の画面で読むと決めたページとログインの引き渡しのページ、
+    このマシンのページ (押すと承認の画面を出す物) も数える"""
+    for o in item_opens(item):
+        url = str(o.get('url') or o.get('path') or '')
+        if url.startswith(('http://', 'https://')) and (machine.kind_of(o) == 'browser' or _coord_common.needs_handoff(url) or _coord_common.opens_in_view(url)
+                                                        or re.match(r'https?://(?:localhost|127\.0\.0\.1)\b', url)):
+            return True
+    return False
+
+
+def site_button_errors(item):
+    """止める文。外のサイトでの操作を頼むのに押して開く先が無い物と、先に開いておいたタブを探させる物"""
+    words = {k: json.dumps(item.get(k) or '', ensure_ascii=False) for k in ('title', 'decide', 'why', 'how', 'steps', 'options')}
+    left = re.search(LEFT_OPEN % re.escape(machine.word('browser')), ' '.join(words.values()))
+    if left:
+        return [f'{OPEN_TARGET_MARK}: 「{left.group(0)}」は、本人がタブの中から探すことになる。先に開いておかず、押すとそのページが開くボタンを置く: '
+                'open に {"kind": "browser", "label": "<何を開くか>", "url": "<URL>"}']
+    text = ANSWER_PRESS.sub('', ' '.join(words[k] for k in ('title', 'decide', 'how', 'steps', 'options')))
+    hit = (SITE_STEP if item.get('kind') == 'action' else SITE_ASK).search(text)
+    if not hit or re.search(f'{NOT_SITE}|{re.escape(agent.name())}', text) or opens_site(item):
+        return []
+    return [f'{OPEN_TARGET_MARK}: 本人にサイトでの操作 (「{hit.group(0)}」) を頼むのに、そのページを本人の {machine.word("browser")} で開くボタンが無い。'
+            'open に {"kind": "browser", "label": "<何を開くか>", "url": "<URL>"} を足す']
+
+
 def open_target_missing_errors(item):
     """本人が手を動かすチケット (action か、承認の種類がレイヤーの値 open_target_approvals) で、開く PR・ページが文に出てくるのに、
     本人の画面の開くボタン (open・acts) に URL が 1 つも無ければ止める文。evidence は本人の画面に出ないので数えない。
-    開く物の出てこない作業 (人に伝える・会って話すなど) と、人に貼る文を渡すチケット (文の中の URL は相手が開く) は止めない"""
+    開く物の出てこない作業 (人に伝える・会って話すなど) と、人に貼る文を渡すチケット (文の中の URL は相手が開く) は止めない。
+    外のサイトでの操作を頼む物は、先に site_button_errors で見る"""
     import coord_checkpoints
+    found = site_button_errors(item)
+    if found:
+        return found
     if item.get('kind') != 'action' and not set(layers.value('open_target_approvals') or ()) & set(coord_checkpoints.approvals_of(item)):
         return []
     if ANY_URL.search(json.dumps([item.get('open'), item.get('acts')], ensure_ascii=False)) or _coord_common.is_outgoing(item):

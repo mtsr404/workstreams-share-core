@@ -12,7 +12,7 @@
   html { scroll-padding-top:64px; }
   header { background:#fff; border-bottom:1px solid var(--line); padding:12px 24px; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; position:sticky; top:0; z-index:1; }
   header h1 { font-size:16px; margin:0; white-space:nowrap; }
-  header .meta { color:var(--sub); font-size:12px; }
+  header .meta { color:var(--sub); font-size:12px; align-self:center; }
   header .stats-link { margin-left:auto; font-size:13px; color:var(--green); white-space:nowrap; }
   header .stats-link + .stats-link { margin-left:0; }  /* 2 つ目からのリンクは統計の隣に並べる。3 つで 1 行に収まる長さの名前にする */
   /* コンテナのメモリはヘッダーにいつも出す。高いときは色だけ変える (出したり引っ込めたりしない) */
@@ -1566,7 +1566,7 @@ async function load(force) {
   else if (page_version !== pageVersion) { location.reload(); return; }
   const stamp = JSON.stringify([state.updated_at, answers_total ?? answers.length, live && live.checked_at, live && live.containers && live.containers.ratio, window.__lowered, new Date().getHours() >= (window.__meta || {}).morning_hour, events && events.at, Math.floor(window.__liveAge / 300), window.__itemFlags, [...justSent.values()].filter(e => Date.now() > e.until).length]);
   if (stamp === lastStamp) return; lastStamp = stamp;
-  document.getElementById('meta').textContent = `窓口の更新 ${state.updated_at || '-'} ・ 担当の様子の自動取得 ${(live && live.checked_at) || '-'}${(window.__liveAge || 0) >= 300 ? ` (${Math.floor(window.__liveAge / 60)} 分止まっている。コメントは届いていない可能性がある)` : ''} ・ 窓口: ${(window.__meta && window.__meta.coordinator) || '-'}`;
+  document.getElementById('meta').textContent = `更新 ${((live && live.checked_at) || state.updated_at || '-').slice(-8, -3) || '-'}${(window.__liveAge || 0) >= 300 ? ` (${Math.floor(window.__liveAge / 60)} 分止まっている。コメントは届いていない可能性がある)` : ''}`;
   const L = (live && live.children) || {};
   // コンテナのメモリ (sync_live.py が live.containers に書く。この PC がコンテナを使わなければ無い)。高いときの対応は窓口が inbox の MEM-HIGH で受ける
   const D = live && live.containers, mem = document.getElementById('mem');
@@ -1862,7 +1862,7 @@ async function loadNoAsk() {
       ${line('入った変更', r.went.length ? `${r.went.length} 本<table class="went">${r.went.map(x => `<tr><td>${esc(x.at ? x.at.slice(5).replace('-', '/') : '')}</td><td>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.pr)}</a>` : esc(x.pr)}</td><td>${esc(x.title)}</td></tr>`).join('')}</table>` : 'まだ無い')}</article>`;
   };
   const on = d.rules.filter(r => !r.revoked), off = d.rules.filter(r => r.revoked);
-  box.innerHTML = `<p class="sub">あなたの確認なしで入り、そのままリリースされる変更です。ここに無い変更は、今までどおり 1 本ずつ聞きます。</p>`
+  box.innerHTML = `<p class="sub">あなたの確認なしで入り、そのままリリースされる変更です。ここに無い変更は、今までどおり 1 本ずつ聞きます。</p>${d.note ? `<div class="sub">${mdLite(d.note)}</div>` : ''}`
     + d.errors.filter(e => !d.rules.length || !d.rules.some(r => r.error && e.startsWith(r.name))).map(e => `<p class="bad">${esc(e)}</p>`).join('')
     + (on.map(card).join('') || '<p>今許可されているルールはありません。</p>') + (off.length ? `<h2>取り消した物</h2>${off.map(card).join('')}` : '');
 }

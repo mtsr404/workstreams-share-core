@@ -1,6 +1,6 @@
 """持ち主に聞かずに入れてよい変更のルール。表示の元は dashboard/no-ask-rules.json の 1 つだけで、画面 (/api/no-ask) と、順番の表のチェックが同じ物を読む。
 形: {"rules": [{"name": 呼び名, "what": 対象, "not": 対象にならない物, "answer": 許可した答えの番号, "stop_when": やめる目安,
-  "prs": [順番の表に名前を書く前に、このルールで入った PR], "reverted": [{"pr", "at", "why"}], "revoked": {"at", "why", "answer"} (取り消したときだけ)}]}
+  "prs": [順番の表に名前を書く前に、このルールで入った PR], "reverted": [{"pr", "at", "why"}], "revoked": {"at", "why", "answer"} (取り消したときだけ)}], "note": 画面の頭に出す文 (無くてもよい)}
 入った変更の一覧は、順番の表 (coord_ask_gates) の行の rule から作る。別に記録しない。
 ファイルが壊れているか、答えが許可でないルールは、無い物として扱う (聞かずに入る側に倒さない)"""
 import json
@@ -78,7 +78,9 @@ def view(dash=None):
     facts, rows = read_json(coord_requests.PR_FILE, {}), coord_ask_gates.order_rows(dash)
     titles = {coord_ask_gates.pr_number(p.get('ref')): p for p in read_json(os.path.join(dash, 'pr-recent-cache.json'), {}).get('prs') or []}
     # 最近の PR の一覧から外れた物は、その PR を書いたチケットの題で出す (入れるかを聞いたチケットがあれば、その題)
-    asked = {coord_ask_gates.pr_number(p): t.get('title') for t in sorted(items.values(), key=lambda t: bool(coord_checkpoints.moments_of(t))) for p in coord_common.pr_field_refs(t.get('pr'))}
+    lack = {p for r in rules for p in map(coord_ask_gates.pr_number, r.get('prs') or []) if not (titles.get(p) or {}).get('title')}
+    near = [t for t in items.values() if t.get('pr') and any(p in str(t['pr']) for p in lack)]  # 閉じたチケットは数千件あるので、先に絞る
+    asked = {coord_ask_gates.pr_number(p): t.get('title') for t in sorted(near, key=lambda t: bool(coord_checkpoints.moments_of(t))) for p in coord_common.pr_field_refs(t['pr'])}
     out = []
     for r in rules:
         n = r.get('answer')
@@ -92,4 +94,4 @@ def view(dash=None):
                          'at': known.get('merged') or (time.strftime('%Y-%m-%d', time.localtime(fact['merged_s'])) if fact.get('merged_s') else '')})
         out.append({**{k: r.get(k) for k in (*NEEDED, 'revoked', 'error')}, 'reverted': r.get('reverted') or [], 'went': sorted(went, key=lambda x: x['at'], reverse=True),
                     'allowed': {'at': a.get('at'), 'n': n, 'choices': a.get('choices') or [], 'note': a.get('note') or '', **{k: t.get(k) or '' for k in ('id', 'title', 'why')}}})
-    return {'rules': out, 'errors': wrong}
+    return {'rules': out, 'errors': wrong, 'note': str(read_json(os.path.join(dash, RULES), {}).get('note') or '') if rules else ''}

@@ -30,7 +30,6 @@ class Base(unittest.TestCase):
             p = mock.patch.object(m, name, value)
             p.start()
             self.addCleanup(p.stop)
-        g.write_json_atomic(self.path(ca.SINCE), {'at': '2015-04-10 00:00:00'})
 
     def path(self, name):
         return os.path.join(self.dir, name)
@@ -55,7 +54,9 @@ class Refusal(Base):
         self.assertIn(A[:9], said)
         self.assertIn('担当が書いたコミットは証拠にならない', said)
         self.assertIsNotNone(self.why(B, item, {'sha': B}))  # 比べた文の無い表のコミットは通さない
-        self.assertIsNone(self.why(B, item, {'sha': B, 'compared': '選んだ案の 4px と差分が同じ'}))
+        self.assertIn('差がある', self.why(B, item, {'sha': B, 'compared': '選んだ案の 4px と差分が同じ'}))  # 比べた文だけでは通さない
+        self.assertIsNone(self.why(B, item, {'sha': B, 'compared': '選んだ案の 4px と差分が同じ', 'carried': A}))
+        self.assertIsNotNone(self.why(B, item, {'sha': B, 'compared': '選んだ案の 4px と差分が同じ', 'carried': C}))  # 引き継いだ元が、見せたコミットでない
 
     def test_one_by_one_answer_lets_in_only_the_pr_of_the_picked_option(self):
         item = self.item(pr='#11、#12', multi=True, pick=['印刷に回す', '直す'], pr_head={'shown_at': '2015-04-12 09:00:00', 'heads': {'11': A, '12': B}},
@@ -68,7 +69,7 @@ class Refusal(Base):
         self.assertIsNone(ask('12', B, [{**mixed[0], 'choices': ['箱の札: 印刷に回す']}]))
         self.assertIsNotNone(ask('12', B, mixed, sha=B, compared='箱の札の差分は、見せた物と同じ', answer=0))  # 窓口が書いても、「直す」は通さない
         self.assertIsNotNone(ask('12', B, [{**mixed[0], 'choices': ['棚の札: 印刷に回す']}]))  # まだ決めていない
-        merged = {'sha': C, 'answer': 0}  # 入れる先を取り込んで進んだコミット
+        merged = {'sha': C, 'answer': 0, 'carried': A}  # 入れる先を取り込んで進んだコミット
         self.assertIsNone(ask('13', C, mixed, compared='棚の札のコミットに、入れる先を取り込んだだけ', **merged))
         self.assertIsNotNone(ask('13', C, mixed, compared='どれかのコミットに、入れる先を取り込んだだけ', **merged))
         self.assertEqual(g.asking_prs([{'pr': '11'}, {'pr': '12'}], {'questions': [item]}, mixed), {'12'})
@@ -88,6 +89,8 @@ class Refusal(Base):
         row = {'sha': A, 'compared': '承認した形と差分が同じ', 'answer': 0}
         self.assertIn('入れることまで', self.why(A, design, row, choices=('この形で作る',)))
         plan = self.item(approval='design', title='棚の札の形', how='作って印刷に回す', pr=None)
+        self.assertIn('記録が無い', self.why(A, plan, row, choices=('この形で作る',)))
+        plan['checked'] = f'聞くコミット: {A}'
         self.assertIsNone(self.why(A, plan, row, choices=('この形で作る',)))
         self.assertIsNotNone(self.why(A, plan, row, choices=('印刷に回さない',)))
 
@@ -100,13 +103,13 @@ class Refusal(Base):
     def test_a_plan_without_a_pr_number_needs_the_number_of_the_answer(self):
         plan = self.item(pr=None, how='作って印刷に回す')
         self.assertIn('--answer', self.why(A, plan, {'sha': A, 'compared': '承認した計画と同じ'}))
-        self.assertIn('--answer', self.why(A, plan, {'sha': A}))
+        self.assertIn('merge-order --sha', self.why(A, plan, {'sha': A}))
         self.assertIsNotNone(self.why(A, plan, {'sha': A, 'compared': '承認した計画と同じ', 'answer': 7}))
 
-    def test_tickets_from_before_the_record_pass_by_the_table(self):
+    def test_a_ticket_without_a_shown_commit_never_passes(self):
         old = self.item(published_at='2015-04-09 09:00:00')
-        self.assertIsNone(self.why(A, old, {'sha': A}))
-        self.assertIsNotNone(self.why(B, old, {'sha': A}))
+        self.assertIsNotNone(self.why(A, old, {'sha': A}))
+        self.assertIn('記録が無い', self.why(A, old, {'sha': A, 'compared': '承認した計画と同じ', 'answer': 0}))
         self.assertIsNotNone(self.why(A, self.item(), {'sha': A}))  # 記録を始めた後のチケットなのに頭が無い
 
     def test_nothing_is_seen_without_the_value(self):
@@ -148,6 +151,48 @@ class Table(Base):
         g.set_order(pr='11', sha=A, compared='選んだ案と同じ', answer=3)
         g.set_order(pr='11', state='ask')
         self.assertFalse({'sha', 'compared', 'answer'} & set(g.order_rows()[0]))
+
+    def write(self, sha, item, judge, answer=0):
+        return ca.table_commit('11', sha, answer, '選んだ案と同じ', {'questions': [item]}, [{'question_id': 'q', 'choices': ['印刷に回す'], 'at': '2015-04-12 10:00:00'}], judge)
+
+    def test_a_commit_the_owner_did_not_see_is_judged_when_it_is_written(self):
+        asked = []
+        judge = lambda ok: lambda *x: asked.append(x) or ok  # noqa: E731
+        item = self.item(**self.heads(A))
+        self.assertEqual(self.write(A, item, judge(False)), (A, None))
+        self.assertEqual(asked, [])  # 同じコミットは比べない
+        self.assertEqual(self.write(B, item, judge(True)), (A, None))
+        self.assertEqual(asked, [('11', A, B)])
+        self.assertIn('聞き直す', self.write(B, item, judge(False))[1])
+        self.assertIn('もう一度流す', self.write(B, item, judge(None))[1])
+        self.assertIn('聞き直す', self.write(B, item, None)[1])  # 判定の無いプロジェクトでは、同じコミットだけ
+        self.assertIn('記録が無い', self.write(B, self.item(), judge(True))[1])
+        self.assertIn('--answer', self.write(A, item, judge(True), answer=5)[1])
+
+    def test_the_shown_commit_is_read_from_the_ticket(self):
+        before = self.item(pr=None, how='作って印刷に回す')
+        for text in (f'聞くコミット: {A} (PR はまだ無い)', f'**承認するコミット:** {A[:9]}1'.replace('a1', 'a'), f'手元の {"a1" * 20} で確認した'):
+            sha = A if 'コミット' in text else 'a1' * 20
+            self.assertIsNone(self.write(sha, {**before, 'checked': text}, None)[1], text)
+        two = f'{"a1" * 20} と {"b2" * 20} を確認した'
+        self.assertIn('記録が無い', self.write('a1' * 20, {**before, 'checked': two}, None)[1])  # どれを見せたか分からない
+        late = {**before, 'checked': f'聞くコミット: {A}', 'replaced_at': '2015-04-13 06:00:01'}
+        self.assertIn('記録が無い', self.write(A, late, None)[1])  # 答えの後に書き替えた
+
+    def test_tests_and_docs_alone_pass_without_a_shown_commit(self):
+        plan, seen = self.item(pr=None, how='作って印刷に回す'), []
+        put = lambda item, ok: ca.table_commit('11', B, 0, '承認した文と同じ', {'questions': [item]}, [{'question_id': 'q', 'choices': ['印刷に回す'], 'at': '2015-04-12 10:00:00'}],  # noqa: E731
+                                               lambda *x: False, lambda pr, sha, item: seen.append(sha) or ok)
+        self.assertEqual(put(plan, True), (ca.DOCS, None))
+        for ok in (False, None):
+            self.assertIn('記録が無い', put(plan, ok)[1])
+        self.assertEqual(seen, [B] * 3)
+        for kept in ({**plan, 'checked': f'聞くコミット: {A}'}, {**plan, 'pr_commits': {'11': A}}, {**plan, 'replaced_at': '2015-04-13 06:00:01'}):
+            self.assertIsNone(put(kept, True)[0])  # コミットの記録があれば、それと比べる
+        self.assertEqual(seen, [B] * 3)
+        row = {'sha': B, 'compared': '承認した文と同じ', 'answer': 0}
+        self.assertIsNone(self.why(B, plan, {**row, 'carried': ca.DOCS}))
+        self.assertIsNotNone(self.why(B, plan, row))
 
     def test_the_command_needs_the_comparison(self):
         for text in (None, '', '同じ', '承認した計画の <文> と同じだった'):

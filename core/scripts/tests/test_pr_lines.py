@@ -48,13 +48,13 @@ class Lines(unittest.TestCase):
         self.git('commit', '-q', '-m', 'x')
         return self.git('rev-parse', 'HEAD')
 
-    def record(self, *items, head=lambda n: None):
+    def record(self, *items, head=lambda n: None, opened=dict):
         with open(self.state, 'w', encoding='utf-8') as f:
             json.dump({'todo': [{'published_at': '2015-04-12 09:00:00', **t} for t in items]}, f)
-        return self.again(head)
+        return self.again(head, opened)
 
-    def again(self, head=lambda n: None):
-        done = cl.record(self.state, head)
+    def again(self, head=lambda n: None, opened=dict):
+        done = cl.record(self.state, head, opened)
         with open(self.state, encoding='utf-8') as f:
             return done, {t['id']: t.get('pr_lines') for t in json.load(f)['todo']}
 
@@ -81,6 +81,26 @@ class Lines(unittest.TestCase):
         _, got = self.record({'id': 'q', 'pr': '11', 'pr_commits': {'11': one}, 'checked': checked}, {'id': 'r', 'checked': checked.split('\n')[1]})
         self.assertEqual({n: r['main'][0] for n, r in got['q']['rows'].items()}, {'#11。先に入れる': 1, '棚の印': 2})
         self.assertEqual(list(got['r']['rows']), ['棚の印'])
+
+    def test_lines_of_another_open_pr_in_the_history_are_left_out(self):
+        low = self.commit({'low.py': '1\n2\n3\n'}, 'low')
+        high = self.commit({'high.py': '1\n'}, 'high', 'low')
+        apart = self.commit({'apart.py': '1\n'}, 'apart', 'print')
+        item = {'id': 'q', 'pr': '12', 'pr_commits': {'12': high}}
+        _, got = self.record(item, opened=lambda: {low: '11', high: '12', apart: '13'})
+        self.assertEqual((got['q']['main'], got['q']['first'], list(got['q']['rows'])), ([1, 0], ['11'], ['#12']))
+        _, got = self.record({'id': 'q', 'pr': '11', 'pr_commits': {'11': low}}, opened=lambda: {low: '11', high: '12'})
+        self.assertEqual(got['q']['main'], [3, 0])  # 上に重ねた PR は、下の PR の行を減らさない
+        self.assertNotIn('main', self.record(item, opened=lambda: None)[1]['q'])
+        _, got = self.record(item, {'id': 'r', 'pr': '11', 'pr_commits': {'11': low}}, opened=dict)  # 下の PR が、まだ push していないコミットを聞いている
+        self.assertEqual((got['q']['main'], got['r']['main']), ([1, 0], [3, 0]))
+
+    def test_the_commit_asked_about_wins_over_the_pushed_one(self):
+        old = self.commit({'one.py': '1\n2\n'}, 'one')
+        new = self.commit({'one.py': '1\n'})
+        for line in (f'聞くコミット: {new} (PR #11。まだ push していない)', f'**聞くコミット:** {new}'):
+            _, got = self.record({'id': 'q', 'pr': '11', 'pr_head': {'heads': {'11': old}}, 'checked': line}, opened=lambda: {old: '11'})
+            self.assertEqual((got['q']['heads'], got['q']['main']), ({'11': new}, [1, 0]), line)
 
     def test_a_commit_of_an_option_is_counted_under_its_name_once(self):
         one = self.commit({'one.py': '1\n'}, 'one')

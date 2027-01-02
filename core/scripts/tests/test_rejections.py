@@ -72,6 +72,12 @@ class Rejections(unittest.TestCase):
                          [('item-g', '図・見本', ['言葉が分からない']), ('item-h', '作り方・設計', ['使う場面を考えていない', 'あなたの手間が増える'])])
         self.assertEqual(s['rows'][1]['child'], 'child-h')
 
+    def test_only_the_step_line_at_the_top_is_left_out_of_the_comparison(self):
+        text, reply = R.make_request(), '0: 差し戻しでない\n2: 差し戻しでない\n3: 差し戻しでない'
+        for asked in (f'急いで\n{text}', f'step: s-1\n急いで\n{text}', f'step: s-1\n{text}\nstep: s-2', f'step: s-1 {text}'):
+            self.assertEqual(R.record(jt.make_transcript(self.tmp, asked, reply))[0], 0, asked[:20])
+        self.assertEqual(R.record(jt.make_transcript(self.tmp, f'step: s-1\n\n{text}', reply)), (3, []))
+
     def test_unknown_labels_fall_back_and_missing_lines_refuse(self):
         text = R.make_request()
         n, errors = R.record(jt.make_transcript(self.tmp, text, '0: 差し戻し / 何: 謎 / 理由: 謎\n3: 差し戻しでない'))

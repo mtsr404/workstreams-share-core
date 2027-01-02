@@ -2339,7 +2339,7 @@ def main():
     x.add_argument('--drop', nargs='+', metavar='PR', help='--set-order のとき: 済んでいないが表から外してよい PR')
     x.add_argument('--restore', nargs='?', const='last', metavar='時刻', help='直前の書き換えの前の表に戻す。list で残っている表の時刻を出し、時刻を書くとその表に戻す (並べ替えと 1 行の書き換えを 20 回分ずつ残す)')
     x.add_argument('--sha', type=full_sha, help='--pr のとき: 本人が承認したコミット (40 桁)。書いた PR だけを、まとめて入れる組に入れる。--compared も要る')
-    x.add_argument('--compared', help='--sha のとき必須: そのコミットの差分を、何 (承認した計画・選んだ案の文) と比べたかを 1 文で。承認の範囲は広がらない。承認に無い変更があれば、書かずに聞き直す')
+    x.add_argument('--compared', help='--sha のとき必須: そのコミットの差分を、何 (承認した計画・選んだ案の文) と比べたかを 1 文で。この文だけでは通らない。本人の見たコミットと違えば、承認を引き継げる差だけかをスクリプトが判定し、ほかの差があれば断る')
     x.add_argument('--answer', type=int, help='--sha のとき: 承認の答えの番号 (answers の添字)。PR の番号で承認のチケットが引けない計画の承認で要る')
     x.add_argument('--rule', metavar='名前', help='--sha のとき: 本人に聞かずに入れるなら必須。dashboard/no-ask-rules.json にある、今許可されているルールの名前。承認の答えはルールの物を使う')
     x.add_argument('--after', help='--pr のとき: 先に入れる PR。入るまで組に入れない。--insert のとき: 置く場所の 1 つ前の PR (待つ PR には書かない)')

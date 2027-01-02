@@ -130,6 +130,23 @@ class Warnings(unittest.TestCase):
         with FakeLayers(project={'layer.json': {'open_target_approvals': ['print']}}):
             self.assertTrue(ic.open_target_missing_errors({**base, 'kind': 'question', 'approval': ['print']}))
 
+    def test_work_on_a_site_needs_a_button_to_that_page(self):
+        base = {'kind': 'action', 'title': '地図のサイトにログインする', 'decide': 'ログインしたか', 'how': '終わったら「済んだ」を押す'}
+        page = 'https://example.test/login'
+        self.assertIn('ログインする', ic.open_target_missing_errors(base)[0])
+        self.assertTrue(ic.open_target_missing_errors({**base, 'open': [{'kind': 'url', 'url': page}]}))  # ログインしていない画面で開く
+        for ok in ({'open': [{'kind': 'browser', 'url': page}]}, {'open': [{'kind': 'url', 'url': 'http://localhost:8123/start'}]},
+                   {'how': '下の 1 行をターミナルで流す'}, {'kind': 'question'}):
+            self.assertEqual(ic.open_target_missing_errors({**base, **ok}), [], ok)
+        self.assertTrue(ic.open_target_missing_errors({'kind': 'question', 'title': '地図のサイトで本人確認を 1 回してほしい'}))
+
+    def test_a_page_left_open_is_refused_even_with_a_button(self):
+        for why in ('ブラウザに出ている画面で押す', 'ブラウザ (仕事用) で開いてある画面で押す', 'ブラウザにタブを開いておいた'):
+            item = {'kind': 'question', 'title': '地図を見る', 'why': why, 'open': [{'kind': 'browser', 'url': 'https://example.test/'}]}
+            self.assertTrue(ic.open_target_missing_errors(item), why)
+        for why in ('ブラウザで開いているサイトの名前を記録する', '前面に出たことのあるアプリだけを並べる'):
+            self.assertEqual(ic.open_target_missing_errors({'kind': 'question', 'title': '記録の範囲', 'why': why}), [], why)
+
     def test_quick_redo(self):
         at = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(NOW - 120))
         self.assertTrue(ic.quick_redo_warning({'note': 'あ' * 300, 'at': at}, NOW))
