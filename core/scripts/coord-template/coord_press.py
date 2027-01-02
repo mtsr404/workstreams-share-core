@@ -26,7 +26,7 @@ SEEN_FIELDS = ('how', 'steps', 'pr', 'approval', 'reply', 'acts')  # 本文の�
 
 def seen(item):
     """チケットの、本人に見えている内容の指紋と PR のコミット。一覧に付けて画面へ渡し、押した物と一緒に戻ってくる"""
-    body = [coord_common.item_body_hash(item), {k: item.get(k) for k in SEEN_FIELDS}]
+    body = [coord_common.item_body_hash(item), {k: item.get(k) for k in SEEN_FIELDS + (('pick',) if item.get('pick') else ())}]
     return {'stamp': hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20],
             'heads': dict((item.get('pr_head') or {}).get('heads') or {})}
 
@@ -38,7 +38,7 @@ def _mark(value):
 def parts(item):
     """seen の指紋を欄ごとに分けた物 {欄: 指紋}。どの欄が違ったかを残すためだけに使い、同じ内容かの判定には使わない。
     図は、並びと説明 (images) と、ファイルの更新時刻 (image_times) に分ける"""
-    images = [im for im in item.get('images') or [] if isinstance(im, dict) and not im.get('judge_round')]
+    images = [im for im in coord_item_checks.with_option_images(item).get('images') or [] if isinstance(im, dict) and not im.get('judge_round')]
     times = [os.path.getmtime(im['path']) if im.get('path') and os.path.isfile(str(im['path'])) else None for im in images]
     values = {**{k: item.get(k) for k in (*coord_item_checks.BODY_FIELDS, *SEEN_FIELDS)}, 'images': images, 'image_times': times}
     return {k: _mark(v) for k, v in values.items()}
@@ -195,7 +195,8 @@ def adopt_errors(answer, item, answers, compared):
     if not item or not was:
         return ['チケットが見つからない' if not item else '本人が見ていた内容の記録が無いので、比べられない']
     out = [f'{k} が違う' for k in ADOPT_SAME if (was.get(k) or None) != (item.get(k) or None)]
-    picked = lambda t: {str(o.get('label')): o for o in t.get('options') or [] if isinstance(o, dict) and str(o.get('label')) in late['choices']}  # noqa: E731
+    # 1 件ずつ 2 つのボタンで決めるチケット (欄 pick) の選択は「<名前>: <ボタンの名前>」
+    picked = lambda t: {c: o for o in t.get('options') or [] if isinstance(o, dict) for c in [f"{o.get('label')}: {w}" for w in t.get('pick') or ()] or [str(o.get('label'))] if c in late['choices']}  # noqa: E731
     if picked(was) != picked(item) or set(picked(item)) != set(late['choices']):
         out.append('選んだ選択肢が違う')
     old, now = late['seen'].get('heads') or {}, seen(item)['heads']

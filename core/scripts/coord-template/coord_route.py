@@ -134,7 +134,7 @@ def absolute_paths(item, draft):
         return os.path.join(root, p) if p and not os.path.isabs(p) else p
     item = dict(item)
     item['images'] = [{**im, 'path': fix(im.get('path'))} if isinstance(im, dict) else im for im in item.get('images') or []]
-    item['options'] = [{**o, 'video': fix(o.get('video'))} if isinstance(o, dict) and o.get('video') else o for o in item.get('options') or []]
+    item['options'] = [{**o, **{k: fix(o[k]) for k in ('video', 'image') if o.get(k)}} if isinstance(o, dict) else o for o in item.get('options') or []]
     return item
 
 
@@ -394,6 +394,8 @@ def replace_item(target, item, row, run, reply, answered=lambda: None):
         try:  # 差し替えた直後に頭を残す。監視の 1 分を待つと、その間に担当が push した物を、見せた物として残す
             import coord_approved
             coord_approved.record_heads(STATE)
+            import coord_lines
+            coord_lines.record(STATE)
         except Exception as e:  # noqa: BLE001  残せなくても差し替えは済んでいる (監視が 1 分以内に残す)
             print(f'注意: PR の頭を残せなかった ({e!r})'[:200], file=sys.stderr)
     if waiting:

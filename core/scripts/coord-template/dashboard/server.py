@@ -16,6 +16,7 @@ import layers  # noqa: E402
 import machine  # noqa: E402
 import runtime  # noqa: E402
 import coord_flow  # noqa: E402
+import coord_no_ask  # noqa: E402
 import coord_busy  # noqa: E402
 import coord_topics  # noqa: E402
 import coord_rejections  # noqa: E402
@@ -561,6 +562,9 @@ class Handler(SimpleHTTPRequestHandler):
             # 試しの一覧のページ (trials.html)。スキルに足して効き目を測っているチェック・フック・判定と、その数と期限
             # 決める担当が閉じたかは、窓口の登録の今の担当 (load_config の children) で見る
             return self._json(200, replace_owner_names(coord_trials.page(live_children=set((load_config() or {}).get('children') or {}))))
+        if self.path.startswith('/api/no-ask'):
+            # 本人に聞かずに入れてよい変更のルールと、それで入った変更
+            return self._json(200, replace_owner_names(coord_no_ask.view(HERE)))
         if self.path.startswith('/api/checks'):
             # 今入っているチェックの一覧のページ (checks.html)。1 日 1 回、別のプロセスが作った物を読むだけ
             return self._json(200, replace_owner_names(coord_checks.page()))
@@ -597,6 +601,7 @@ class Handler(SimpleHTTPRequestHandler):
             path = parse_qs(urlparse(self.path).query).get('path', [''])[0]
             items = listed_items()
             listed = {im.get('path') for t in items for im in (t.get('images') or []) if isinstance(im, dict)}
+            listed |= {o.get('image') for t in items for o in (t.get('options') or []) if isinstance(o, dict) and o.get('image')}
             # 操作の流れ (flows) のコマも、一覧に載っている図として返す
             listed |= {s.get('path') for t in items for f in (t.get('flows') or []) if isinstance(f, dict) for s in (f.get('steps') or []) if isinstance(s, dict)}
             # 開く先と選択肢の動画は GIF にして返す。動画を流せない埋め込み (画面のアダプターのインターフェース coordExtensions.videoAsImage) では画面が動画を /api/img に渡すので、ここで断ると動画が見えない

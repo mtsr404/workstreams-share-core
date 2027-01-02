@@ -404,6 +404,8 @@ def send(a):
     facts = current_facts(a.text, [a.child])
     if facts:
         a.text = a.text + '\n\n' + facts  # 受けた担当が食い違いに気づける (止めない)
+    if re_ids and not os.environ.get('COORD_ROUTE_SEND'):
+        coord_common.mark_replying(re_ids, 'send')
     code = _coord.deliver(a.child, None, a.text, interrupt=bool(interrupt), owner_answer=bool(indexes or a.owner_words), soon=soon)
     if facts:
         print(facts.replace('\n', ' / '))  # 結果の最後の行にも出す (tail -1 で切っても残る)
@@ -585,6 +587,8 @@ def relay(a):
             _coord.die(f'送り先の{layers.child_word()}が分からない ({", ".join(map(str, unknown))})。--child で指す')
     owner_text = '\n'.join(x for x in (f"チケット: {item.get('title') or ''}", '選択: ' + ' / '.join(answer.get('choices') or []), coord_common.picked_late(answer), str(answer.get('note') or '')) if x.strip())
     _coord.check_note_or_die(owner_text + answered_item_context([a.idx]), a.note or '', getattr(a, 'added', None) or '', ','.join(map(str, targets)), 'relay', getattr(a, 'note_checked', None))
+    if re_ids_of(a):
+        coord_common.mark_replying(re_ids_of(a), 'send')
     code = max(carry(item, text, a.idx, child) for child in targets)
     if code == 0:
         sent_to = [c for c in targets if c]

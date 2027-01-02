@@ -62,9 +62,10 @@ def archived(path):
 
 def keep_files(item):
     """チケットの図を保留のフォルダ (held-files) にコピーし、道を付け替える。ローカルに無くなった「開く」は外す"""
-    for box in [item.get('images') or []] + [f.get('steps') or [] for f in item.get('flows') or [] if isinstance(f, dict)]:
-        for im in box:
-            path = im.get('path') if isinstance(im, dict) else None
+    boxes = [('path', item.get('images')), ('image', item.get('options'))] + [('path', f.get('steps')) for f in item.get('flows') or [] if isinstance(f, dict)]
+    for key, box in boxes:
+        for im in box or []:
+            path = im.get(key) if isinstance(im, dict) else None
             src = path if path and os.path.isfile(path) else archived(path)
             if not src or src.startswith(HELD_FILES + os.sep):
                 continue
@@ -74,7 +75,7 @@ def keep_files(item):
             if os.path.exists(dest):
                 dest = os.path.join(folder, f'{len(os.listdir(folder))}-{os.path.basename(src)}')
             shutil.copy2(src, dest)
-            im['path'] = dest
+            im[key] = dest
     kept = []
     for o in item.get('open') or []:
         path = str(o.get('path') or '') if isinstance(o, dict) else ''

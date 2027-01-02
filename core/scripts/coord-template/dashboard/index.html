@@ -35,6 +35,11 @@
   .neglect { margin:0 0 12px; padding:6px 12px; border-radius:6px; font-size:14px; background:#fff; border:1px solid var(--line); color:var(--ink); }
   #neglect-band .band-sub { font-size: .85em; color: var(--sub); margin: 4px 0; }
   .neglect > details > summary { font-size:14px; }
+  header .views .narrow-only { display:none; }
+  #noask .rule { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin:12px 0; } #noask .rule.off { color:var(--sub); } #noask h3 { margin:0 0 8px; font-size:17px; }
+  #noask .line { display:grid; grid-template-columns:9em minmax(0,1fr); gap:2px 16px; padding:8px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; } #noask .line > b { color:var(--sub); font-size:13px; } #noask .line p, #noask .line ul { margin-top:0; }
+  #noask .sub { color:var(--sub); margin:4px 0 8px; } #noask .bad { color:var(--red); } #noask summary { cursor:pointer; color:var(--green); } #noask .then { border-left:3px solid var(--line); padding:4px 0 4px 12px; margin-top:6px; }
+  #noask .went { width:100%; border-collapse:collapse; margin-top:4px; } #noask .went td { padding:5px 10px 5px 0; border-top:1px solid var(--line); vertical-align:top; } #noask .went td:first-child, #noask .went td:nth-child(2) { white-space:nowrap; }
   .neglect b.ok { color:var(--green); } .neglect b.bad { color:var(--red); }
   .neglect .ng .who { color:var(--sub); }
   .neglect b { font-variant-numeric:tabular-nums; }
@@ -88,10 +93,21 @@
   ol.todo > li::before { content:counter(t); position:absolute; left:-22px; top:18px; width:18px; text-align:right; color:#9AA3AB; font-size:12px; font-weight:500; font-variant-numeric:tabular-nums; }
   @media (max-width:700px) { ol.todo > li::before { position:static; float:left; width:auto; margin:0 8px 0 0; line-height:24px; } }  /* main の余白が 16px 以下で外に置けないので、頭の行の先頭に入れる (余白は足さない) */
   .todo .task-id { display:inline-block; white-space:nowrap; font-size:12px; font-weight:700; color:var(--green); background:var(--green-weak); border-radius:6px; padding:1px 8px; margin:0 8px 4px 0; vertical-align:middle; line-height:20px; font-variant-numeric:tabular-nums; }  /* チケットが結ぶタスクの id (作り直しても変わらない) */
+  /* レイヤーが付ける、題のすぐ下の枠 (欄 callout)。説明の途中に埋もれると困る物だけを出す。畳む本文の外に置く */
+  .todo .callout { background:var(--red-weak); border:2px solid var(--red); border-radius:8px; padding:10px 14px; margin:8px 0; font-size:15px; line-height:1.65; }
+  .todo .callout b { display:block; color:var(--red); }
+  .todo .callout ul { margin:4px 0 0; padding-left:20px; }
   .todo .reply { background:#eef6f1; border-left:3px solid #0b7a55; border-radius:4px; padding:10px 12px; margin:8px 0; }
   .todo .reply .asked { color:var(--sub); font-size:13px; margin-bottom:6px; white-space:pre-wrap; }
   /* 答え直しを求めた後: 元の質問・答え直しを求めた文・返事を、名前と時刻を付けて上から順に並べる (返事が、最後の文でなく元の質問への答えだと読めるように) */
   .todo .reply .asked.step { margin-bottom:10px; padding-bottom:10px; border-bottom:1px solid #d3e4da; }
+  .todo .lines { display:grid; grid-template-columns:minmax(0, 1fr) auto auto auto; column-gap:20px; border:1px solid var(--line); border-radius:8px; margin:10px 0; font-size:14px; font-variant-numeric:tabular-nums; }
+  .todo .lines .change { display:grid; grid-template-columns:subgrid; grid-column:1 / -1; align-items:center; padding:8px 12px; } .todo .lines .change + .change { border-top:1px solid var(--line); }
+  .todo .lines .of { overflow-wrap:anywhere; } .todo .lines .part { display:flex; gap:6px; white-space:nowrap; } .todo .lines .part > span:first-child { color:var(--sub); }
+  @media (max-width:700px) { .todo .lines, .todo .lines .change { grid-template-columns:minmax(0, 1fr); } .todo .lines .part > span:first-child { width:5em; } .todo .lines .none { display:none; } }
+  .todo .lines b.add { color:#1A7F37; } .todo .lines b.gone { color:#CF222E; }
+  .todo .lines .boxes { display:inline-flex; gap:1px; align-items:center; } .todo .lines i { width:8px; height:8px; background:#D1D9E0; border-radius:1px; }
+  .todo .lines i.add { background:#1F883D; } .todo .lines i.gone { background:#CF222E; }
   .todo .reply .step-name { display:block; font-size:12px; font-weight:700; color:var(--green); margin-bottom:2px; }
   ol.todo > li.sent::before { color:#B7BDC3; }
   /* 空のときの「いまはありません。」には番号も枠も付けない (空なのに 1 と出さない) */
@@ -258,7 +274,9 @@
   .opt { display:flex; gap:8px; align-items:flex-start; padding:6px 8px; border-radius:6px; cursor:pointer; }
   .opt:hover { background:var(--green-weak); }
   .opt input { margin-top:4px; }
-  .opt .d { color:var(--sub); font-size:13px; }
+  .opt .d { color:var(--sub); font-size:13px; } .opt > span { min-width:0; flex:1; }
+  .opt .d.md, .vcar .d.md { color:var(--ink); font-size:14px; margin-top:4px; }
+  .opt.rich { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:0 0 8px; } .opt.rich:has(input:checked) { border-color:var(--green); background:var(--green-weak); }
   textarea { width:100%; min-height:56px; border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; margin-top:6px; }
   button { background:var(--green); color:#fff; border:0; border-radius:6px; padding:6px 16px; font:inherit; font-weight:600; cursor:pointer; margin-top:8px; }
   button:disabled { background:var(--line); color:var(--sub); cursor:default; }
@@ -386,10 +404,17 @@
   #th-open .ctx-miss { display:inline-block; margin-left:6px; font-size:12px; color:var(--red); border:1px solid var(--red); border-radius:4px; padding:0 6px; }
   /* 動画の付いた選択肢: ほかの選択肢と同じ行の下に、カードの幅いっぱいで置く。大きさが分かるまでは 16:9 の場所を取る */
   .optv { margin:0 0 14px; }
+  .optv .vimg { display:block; width:auto; max-width:100%; height:auto; max-height:60vh; margin-top:4px; border:1px solid var(--line); cursor:zoom-in; }
   .optv video { display:block; width:100%; height:auto; max-height:80vh; aspect-ratio:auto 16 / 9; background:#111; border-radius:4px; margin-top:4px; }
   /* 選択肢ごとの動画 (案が多い質問だけ): 1 本ずつカードの幅いっぱい (狭い幅でも見えるように)。2 列・3 列にしない */
   .vcar { margin:8px 0; border:1px solid var(--line); border-radius:8px; padding:8px; background:#fff; }
   .vcar .vstage video { display:block; width:100%; height:auto; background:#111; border-radius:4px; }
+  .vcar .vimg { display:block; width:auto; max-width:100%; height:auto; margin:0 auto; cursor:zoom-in; }
+  /* 画像は縦に長いので、案の名前と押すボタンを画面の下に残す */
+  .vcar { scroll-margin-top:96px; } .vcar .vbar { position:sticky; bottom:0; z-index:2; background:#fff; border-top:1px solid var(--line); margin:0 -8px -8px; padding:2px 8px 8px; border-radius:0 0 8px 8px; }
+  .vcar .vimg.tall { max-width:min(100%, 520px); }  /* スマホの画面を撮った縦に長い画像 */
+  .vcar .vhead { margin:2px 4px 6px; font-size:16px; } .vcar .vdesc { margin:2px 4px 10px; } .vcar .vdesc .d { font-size:15px; color:var(--ink); } .vcar .vnote { min-height:42px; }
+  .vcar .vpick[hidden] { display:none; }
   .vcar .vcap { margin-top:6px; font-size:15px; } .vcar .d { font-size:13px; color:var(--sub); margin-top:2px; }
   .vcar .vstate { margin-left:8px; font-size:12px; border-radius:4px; padding:0 6px; color:#fff; background:var(--sub); }
   .vcar.exclude .vstate.yes { background:var(--red); } .vcar:not(.exclude) .vstate.yes { background:var(--green); }
@@ -438,6 +463,7 @@
     body.compact-header header .meta { display:none; }
     header .views { flex-wrap:nowrap; overflow-x:auto; width:100%; gap:6px; scrollbar-width:none; }
     header .views::-webkit-scrollbar { display:none; }
+    header .views .narrow-only { display:inline-block; } #noask .line { grid-template-columns:minmax(0,1fr); } #noask .rule { padding:12px; }
     header .views button { padding:9px 14px; font-size:14px; flex:none; min-height:40px; }
     main { padding:8px 8px 150px; gap:12px; }
     section { padding:4px 0 0; border-radius:0; background:transparent; box-shadow:none; }  /* スマホでは板を外し、カードだけを板にする */
@@ -490,7 +516,7 @@
 </style>
 </head>
 <body>
-<header><h1 id="title">窓口</h1><nav class="views" id="views"><button data-view="todo" class="on">あなたがやること <span id="vcount"></span></button><button data-view="chat">窓口とのやりとり</button><button data-view="topics">議事録のトピック<span class="badge" id="topics-badge"></span></button><button data-view="hold">保留</button></nav><span class="meta" id="meta"></span><span class="mem" id="mem"></span><span class="cost" id="cost" hidden></span><a class="stats-link" href="stats.html" target="_blank" title="トークンと通知の数">統計</a><a class="stats-link trials-link" href="trials.html" target="_blank">効果検証中</a><a class="stats-link trials-link" href="checks.html" target="_blank">入っているチェック</a></header>
+<header><h1 id="title">窓口</h1><nav class="views" id="views"><button data-view="todo" class="on">あなたがやること <span id="vcount"></span></button><button data-view="chat">窓口とのやりとり</button><button data-view="topics">議事録のトピック<span class="badge" id="topics-badge"></span></button><button data-view="hold">保留</button><button data-view="noask" class="narrow-only">確認なしで入る変更</button></nav><span class="meta" id="meta"></span><span class="mem" id="mem"></span><span class="cost" id="cost" hidden></span><a class="stats-link" href="stats.html" target="_blank" title="トークンと通知の数">統計</a><a class="stats-link trials-link" href="trials.html" target="_blank">効果検証中</a><a class="stats-link trials-link" href="checks.html" target="_blank">入っているチェック</a><a class="stats-link trials-link" href="#noask" id="noask-link">確認なしで入る変更</a></header>
 <main id="main-chat" class="chat-main" hidden><div id="chat-list"><p class="empty">読み込んでいます…</p></div></main>
 <main id="main-threads" class="th-main" hidden><div id="th-list"><p class="empty">読み込んでいます…</p></div><section id="th-open" hidden></section></main>
 <main id="main-todo">
@@ -507,6 +533,7 @@
   <section><h2>ほかの保留 <span class="count zero" id="hold-upd"></span></h2>
     <ol id="holds"></ol></section>
 </main>
+<main id="main-noask" hidden><section><h2>確認なしで入る変更</h2><div id="noask"></div></section></main>
 <script>
 // ページの中で移ったとき (一覧のチケットへ移る など)、上に固定したバーの下に隠れないよう、バーの高さだけ上を空けて止める。バーは幅が狭いと折り返して高くなる
 // (空けないと、作業中のカードの 1 段階目がバーの下に隠れる)
@@ -584,8 +611,13 @@ const linkify = s => esc(s).replace(/https?:\/\/(?:(?!&(?:lt|gt|quot|#39);)[A-Za
   while (/[).,;:!?\]]$/.test(u) && !(u.endsWith(')') && (u.match(/\(/g) || []).length >= (u.match(/\)/g) || []).length)) { tail = u.slice(-1) + tail; u = u.slice(0, -1); }
   return `<a href="${u}" target="_blank" rel="noopener">${u}</a>${tail}`;
 });
-// 1 本ずつ送る画面 (.vcar) を使う、動画のある案の数。過去の質問では、残す・外すを決めた物は動画が 10〜30 本、案を見比べた物は 6 本までで、間の数は無かった
+// 1 本ずつ送る画面 (.vcar) を使う、動画か画像のある案の数。過去の質問では、残す・外すを決めた物は動画が 10〜30 本、案を見比べた物は 6 本までで、間の数は無かった
 const VCAR_MIN = 10;
+// 1 件ずつ送る画面の 2 つのボタンの名前
+const pickWords = (pick, exclude) => pick || (exclude ? ['外す', '残す'] : ['選ぶ', '選ばない']);
+// 選択肢の説明。改行・太字・表・箇条書きがあれば、本文と同じ形で出す
+const richDesc = d => /\n|\*\*|^\s*[-・|]/.test(String(d ?? '').trim());
+const descHtml = d => richDesc(d) ? `<div class="d md">${mdLite(String(d).trim())}</div>` : `<br><span class="d">${esc(d)}</span>`;
 function answerBox(item, done) {
   if (done) return '';
   // やること (kind action) でも選択肢があれば描く。種類だけを見て選択肢を捨てていたので、「送った / 直してから送る」や
@@ -595,20 +627,21 @@ function answerBox(item, done) {
     // 選択肢は、動画があっても無くても同じ見た目と押し方で上から順に並べ、動画はその案の下に置く (動画のある案だけ別の画面に分けると、
     // 全部の案を見渡せず、動画の無い案と押し方が変わる)。1 本ずつ送る画面は、案が多くて残す・外すを決める質問だけ (VCAR_MIN)
     const videoSrc = o => `/api/media?path=${encodeURIComponent(o.video)}`;
-    const oneByOne = !!item.multi && (item.options || []).filter(o => o.video).length >= VCAR_MIN;
-    const withVideo = oneByOne ? item.options.filter(o => o.video) : [];
+    const oneByOne = !!item.pick || !!item.multi && (item.options || []).filter(o => o.video || o.image).length >= VCAR_MIN;
+    const withVideo = oneByOne ? item.options.filter(o => item.pick || o.video || o.image) : [];
     const plain = (item.options || []).filter(o => !withVideo.includes(o));
     // 1 本ずつカードの幅いっぱいに流し、下のボタンで外す・残す (選ぶ・選ばない) を決めると次の案へ進む。最後に結果の一覧を出す。
     // (2 列・3 列にしない。横に並べると小さすぎて見えない)
     const hidden = withVideo.map(o => `<input type="${type}" name="${esc(item.id)}" value="${esc(o.label)}" hidden>`).join('');
-    const vdata = withVideo.map(o => ({ label: o.label, description: o.description || '', src: videoSrc(o) }));
-    const grid = withVideo.length ? `<div class="vcar${item.exclude ? ' exclude' : ''}" data-i="0" data-v="${esc(JSON.stringify(vdata))}">${hidden}`
-      + `<div class="vstage"></div><div class="vnav"><button type="button" class="vprev">← 前へ</button><span class="vcount"></span><button type="button" class="vnext">次へ →</button></div>`
-      + `<div class="vpick"><button type="button" class="vyes">${item.exclude ? '外す' : '選ぶ'}</button><button type="button" class="vno">${item.exclude ? '残す' : '選ばない'}</button></div>`
+    const vdata = withVideo.map(o => ({ label: o.label, description: o.description || '', src: o.video ? videoSrc(o) : o.image ? imgSrcOfPath(o.image) : '', image: !o.video && !!o.image, lines: linesBlock({ pr_lines: { rows: { '変更した行': ((item.pr_lines || {}).rows || {})[o.label] } } }) }));
+    const grid = withVideo.length ? `<div class="vcar${item.exclude ? ' exclude' : ''}" data-i="0" data-v="${esc(JSON.stringify(vdata))}" data-pick="${esc(JSON.stringify(item.pick || null))}">${hidden}`
+      + `<div class="vstage"></div><div class="vbar"><div class="vcap"></div>${item.pick ? '<textarea class="vnote" placeholder="この件へのコメント (任意)"></textarea>' : ''}<div class="vnav"><button type="button" class="vprev">← 前へ</button><span class="vcount"></span><button type="button" class="vnext">次へ →</button></div>`
+      + `<div class="vpick"><button type="button" class="vyes">${esc(pickWords(item.pick, item.exclude)[0])}</button><button type="button" class="vno">${esc(pickWords(item.pick, item.exclude)[1])}</button></div></div>`
       + `<div class="vsum"></div></div>` : '';
-    const row = o => `<label class="opt"><input type="${type}" name="${esc(item.id)}" value="${esc(o.label)}"><span><b>${esc(o.label)}</b><br><span class="d">${esc(o.description)}</span></span></label>`;
+    const row = o => `<label class="opt${richDesc(o.description) ? ' rich' : ''}"><input type="${type}" name="${esc(item.id)}" value="${esc(o.label)}"><span><b>${esc(o.label)}</b>${descHtml(o.description)}</span></label>`;
+    const media = o => o.image ? `<img class="vimg" src="${imgSrcOfPath(o.image)}" alt="${esc(o.label)}" loading="lazy">` : IN_APP ? appGif(videoSrc(o)).replace('<img ', '<img loading="lazy" ') : `<video src="${videoSrc(o)}#t=0.5" controls muted loop playsinline preload="metadata"></video>`;
     // 動画は label の外に置く (動画を押しても選んだことにしない)
-    const opts = grid + plain.map(o => o.video ? `<div class="optv">${row(o)}${IN_APP ? appGif(videoSrc(o)).replace('<img ', '<img loading="lazy" ') : `<video src="${videoSrc(o)}#t=0.5" controls muted loop playsinline preload="metadata"></video>`}</div>` : row(o)).join('');
+    const opts = grid + plain.map(o => o.video || o.image ? `<div class="optv">${row(o)}${media(o)}</div>` : row(o)).join('');
     // 選んだ選択肢は下書きに残るので、読み直しでは外れない。間違えたときに外す手段を置く
     const doneBtn = item.kind === 'question' ? '' : ` <button data-mode="done" class="secondary">済んだ</button>`;
     return `${opts}<button type="button" class="clear">選択を外す</button><textarea placeholder="補足や、選択肢以外の答え (任意)"></textarea><button data-mode="answer">回答する</button>${doneBtn}${rejectBox()}`;
@@ -632,7 +665,10 @@ const rejectNote = (reason, text) => '差し戻し: ' + reason + (text.trim() ? 
 // 長いチケットは畳んで「もっと見る」で開く。開いたチケットは描き直しても開いたまま (開閉の状態はカードの html に入れない。入れると、開閉した次の描き直しでカードを作り直す)
 // 図のあるチケットは、図を見て答えられるよう初めから開いて出す。図の無い長いチケットは畳んで出す。高さで決めると、図の届く順番や、
 // 見えていないタブの間の高さ 0 で変わってしまう。本人が押したら itemOpen の方を使う
-const itemOpen = new Map();  // チケットの id → 本人が押した後の状態 (開いた true・閉じた false)
+// チケットの id → 本人が押した後の状態 (開いた true・閉じた false)。読み直しても残るようブラウザに置き、書きかけの回答と同じ所 (clearDraft) で消す
+const OPEN_KEY = 'coord-item-open:' + location.port;
+const itemOpen = new Map((() => { try { return Object.entries(JSON.parse(localStorage.getItem(OPEN_KEY) || '{}')); } catch { return []; } })());
+const saveItemOpen = () => { try { localStorage.setItem(OPEN_KEY, JSON.stringify(Object.fromEntries(itemOpen))); } catch {} };
 const isOpen = body => { const id = body.nextElementSibling.dataset.id; return itemOpen.has(id) ? itemOpen.get(id) : !!body.querySelector('img'); };
 function markOverflow() {
   for (const body of document.querySelectorAll('.more-body')) {
@@ -677,7 +713,7 @@ function holdPlace(el, change) {
 function toggleMore(btn) {
   const id = btn.dataset.id, body = btn.previousElementSibling, open = !isOpen(body);
   const from = Math.round(body.getBoundingClientRect().height);
-  itemOpen.set(id, open);
+  itemOpen.set(id, open); saveItemOpen();
   document.documentElement.style.overflowAnchor = 'none';  // ブラウザの自動の位置合わせと二重に動かさない
   if (!window.matchMedia || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     holdPlace(open ? body : btn, () => showMore(body));
@@ -798,33 +834,56 @@ document.addEventListener('click', e => {
 const VDEC_KEY = 'coord-vdecided';
 const vDecided = (() => { try { return JSON.parse(localStorage.getItem(VDEC_KEY) || '{}'); } catch { return {}; } })();
 const saveVDecided = () => { try { localStorage.setItem(VDEC_KEY, JSON.stringify(vDecided)); } catch {} };
-const dropVDecided = id => { delete vPos[id]; if (vDecided[id]) { delete vDecided[id]; saveVDecided(); } };
+// 1 件ごとのコメント。書いた時にブラウザへ残す
+const VNOTE_KEY = 'coord-vnotes';
+const vNotes = (() => { try { return JSON.parse(localStorage.getItem(VNOTE_KEY) || '{}'); } catch { return {}; } })();
+const saveVNotes = () => { try { localStorage.setItem(VNOTE_KEY, JSON.stringify(vNotes)); } catch {} };
+// 1 件ずつ 2 つのボタンで決めたチケットの答え: 選択は「<名前>: <ボタンの名前>」、コメントは「【<名前>】」の下に、並びの順で 1 回に送る
+function pickAnswer(car, note) {
+  const { id, data, dec } = vcarOf(car), words = JSON.parse(car.dataset.pick), said = vNotes[id] || {};
+  return { choices: data.filter(o => dec[o.label] !== undefined).map(o => `${o.label}: ${words[dec[o.label] ? 0 : 1]}`),
+    note: [...data.filter(o => (said[o.label] || '').trim()).map(o => `【${o.label}】\n${said[o.label].trim()}`), note.trim()].filter(Boolean).join('\n\n') };
+}
+const dropVDecided = id => { delete vPos[id]; if (vNotes[id]) { delete vNotes[id]; saveVNotes(); } if (vDecided[id]) { delete vDecided[id]; saveVDecided(); } };
 const vcarOf = car => { const id = car.closest('li[data-id]')?.dataset.id || ''; return { id, data: JSON.parse(car.dataset.v || '[]'), dec: (vDecided[id] = vDecided[id] || {}) }; };
+document.addEventListener('input', e => {
+  const car = e.target.matches && e.target.matches('.vnote') && e.target.closest('.vcar'); if (!car) return;
+  const { id, data } = vcarOf(car);
+  (vNotes[id] = vNotes[id] || {})[data[+car.dataset.i || 0].label] = e.target.value; saveVNotes(); saveDraft(car.closest('li[data-id]'));
+});
 function vcarRender(car) {
-  const { data, dec } = vcarOf(car);
+  const { id, data, dec } = vcarOf(car), note = car.querySelector('.vnote');
+  if (note) note.hidden = (+car.dataset.i || 0) >= data.length;
   car.querySelectorAll('input').forEach(i => { if (i.checked && dec[i.value] === undefined) dec[i.value] = true; });
   const n = data.length, i = Math.min(Math.max(+car.dataset.i || 0, 0), n), excl = car.classList.contains('exclude');
-  const word = d => d ? (excl ? '外す' : '選ぶ') : (excl ? '残す' : '選ばない');
-  const stage = car.querySelector('.vstage'), sum = car.querySelector('.vsum');
+  const pick = JSON.parse(car.dataset.pick || 'null'), word = d => pickWords(pick, excl)[d ? 0 : 1];
+  const stage = car.querySelector('.vstage'), cap = car.querySelector('.vcap'), sum = car.querySelector('.vsum');
   car.querySelector('.vcount').textContent = i < n ? `${i + 1} / ${n}` : `全 ${n} 案の結果`;
   car.querySelector('.vprev').disabled = i === 0; car.querySelector('.vnext').disabled = i >= n;
   car.querySelector('.vpick').hidden = i >= n;
   if (i < n) {
     const o = data[i], d = dec[o.label];
-    if (stage.dataset.src !== o.src) { stage.dataset.src = o.src; stage.innerHTML = `${IN_APP ? appGif(o.src) : `<video src="${o.src}" autoplay muted loop playsinline controls></video>`}<div class="vcap"></div>`; }
-    stage.querySelector('.vcap').innerHTML = `<b>${esc(o.label)}</b>${d === undefined ? '' : `<span class="vstate ${d ? 'yes' : 'no'}">${word(d)}</span>`}${o.description ? `<div class="d">${esc(o.description)}</div>` : ''}`;
+    if (stage.dataset.at !== String(i)) {
+      stage.dataset.at = i;
+      stage.innerHTML = '<div class="vhead"></div>' + (o.description ? `<div class="vdesc">${descHtml(o.description).replace(/^<br>/, '')}</div>` : '') + (o.lines || '') + (!o.src ? '' : o.image ? `<img class="vimg" src="${o.src}" alt="${esc(o.label)}">` : IN_APP ? appGif(o.src) : `<video src="${o.src}" autoplay muted loop playsinline controls></video>`);
+      if (note) note.value = (vNotes[id] || {})[o.label] || '';
+      const img = stage.querySelector('.vimg'); if (img) img.onload = () => img.classList.toggle('tall', img.naturalHeight > 2 * img.naturalWidth);
+      if (data[i + 1] && data[i + 1].image) new Image().src = data[i + 1].src;  // 次の画像を先に読む
+    }
+    const head = `<b>${esc(o.label)}</b>${d === undefined ? '' : `<span class="vstate ${d ? 'yes' : 'no'}">${word(d)}</span>`}`;
+    stage.querySelector('.vhead').innerHTML = head; cap.innerHTML = o.image ? head : '';  // 縦に長い画像では、名前を押すボタンの所にも残す
     sum.innerHTML = '';
   } else {
-    stage.innerHTML = ''; delete stage.dataset.src;
-    const list = (h, xs) => xs.length ? `<div class="vgroup"><h4>${h} (${xs.length})</h4>${xs.map(o => `<button type="button" class="vjump" data-k="${data.indexOf(o)}">${esc(o.label)}</button>`).join('')}</div>` : '';
+    stage.innerHTML = ''; cap.innerHTML = ''; delete stage.dataset.at;
+    const list = (h, xs) => xs.length ? `<div class="vgroup"><h4>${esc(h)} (${xs.length})</h4>${xs.map(o => `<button type="button" class="vjump" data-k="${data.indexOf(o)}">${esc(o.label)}</button>`).join('')}</div>` : '';
     const yes = data.filter(o => dec[o.label] === true), no = data.filter(o => dec[o.label] === false), un = data.filter(o => dec[o.label] === undefined);
-    sum.innerHTML = (excl ? list('残ったもの', no) + list('外したもの', yes) : list('選んだもの', yes) + list('選ばなかったもの', no)) + list('まだ決めていないもの', un)
-      + '<p class="d">案を押すとその動画に戻る。決め終えたら下の「回答する」で送る</p>';
+    sum.innerHTML = (pick ? list(pick[0], yes) + list(pick[1], no) : excl ? list('残ったもの', no) + list('外したもの', yes) : list('選んだもの', yes) + list('選ばなかったもの', no)) + list('まだ決めていないもの', un)
+      + '<p class="d">案を押すとその案に戻る。決め終えたら下の「回答する」で送る</p>';
   }
   car.querySelectorAll('input').forEach(inp => { inp.checked = dec[inp.value] === true; });
 }
 const vPos = {};  // チケットごとに今見ている案の番号 (一覧の描き直しで 1 本目に戻らない)
-function watchOptionVideos() { document.querySelectorAll('.vcar').forEach(car => { const id = car.closest('li[data-id]')?.dataset.id; if (id && vPos[id] !== undefined) car.dataset.i = String(vPos[id]); vcarRender(car); }); }
+function watchOptionVideos() { document.querySelectorAll('.vcar').forEach(car => { const id = car.closest('li[data-id]')?.dataset.id; if (id && vPos[id] !== undefined) car.dataset.i = String(vPos[id]); else if (id && vDecided[id]) { const { data, dec } = vcarOf(car), k = data.findIndex(o => dec[o.label] === undefined); car.dataset.i = String(vPos[id] = k < 0 ? data.length : k); } vcarRender(car); }); }
 document.addEventListener('click', e => {
   const car = e.target.closest && e.target.closest('.vcar'); if (!car) return;
   const { data, dec } = vcarOf(car);
@@ -840,6 +899,7 @@ document.addEventListener('click', e => {
     saveVDecided();
   } else return;
   car.dataset.i = String(i); vcarRender(car);
+  if (car.getBoundingClientRect().top < 0) car.scrollIntoView();  // 縦に長い画像の途中で押しても、次の案は上から見せる
   const li = car.closest('li[data-id]'); if (li) { vPos[li.dataset.id] = +car.dataset.i; saveDraft(li); }
 });
 // コピーする文は内容をチケットの中にそのまま出し、コピーのボタンはその下 (貼るまで内容が分からない形にしない)
@@ -940,12 +1000,26 @@ function askedBlock(t, cs, held) {
       + (t.reply ? `<span class="step-name">窓口の返事${t.reply_at ? ` (${esc(commentAt({ at: t.reply_at }))})` : ''}</span>` : '');
   return (held ? cs : last ? [last] : []).map(c => `<div class="asked">あなたのコメント (${esc(commentAt(c))}): ${esc(c.note)}</div>`).join('');
 }
+// 本文の下に出す、変更 1 本ごとの足した行・消した行 (coord_lines が数えた pr_lines と、計画のチケットに担当が書いた見込み lines_plan)。四角 5 つは、足した行と消した行の割合
+function linesBlock(t) {
+  const boxes = (a, d) => { const n = a + d, of = x => n > 5 ? Math.floor(5 * x / n) : x; return Array.from({ length: 5 }, (_, i) => `<i class="${i < of(a) ? 'add' : i < of(a) + of(d) ? 'gone' : ''}"></i>`).join(''); };
+  const part = (name, v) => Array.isArray(v) && (+v[0] || +v[1]) ? `<span class="part"><span>${name}</span><b class="add">+${(+v[0]).toLocaleString()}</b><b class="gone">−${(+v[1]).toLocaleString()}</b><span class="boxes">${boxes(+v[0], +v[1])}</span></span>` : '<span class="none"></span>';
+  const row = (head, r) => `<div class="change"><span class="of">${esc(head)}</span>${part('本体', r.main)}${part('テスト', r.test)}${part('スクリプト', r.tool)}</div>`;
+  const got = t.pr_lines || {}, inOption = new Set((t.options || []).filter(o => o.commit).map(o => o.label)), rows = Object.entries(got.rows || {}).filter(([name]) => !inOption.has(name));
+  const html = (t.lines_plan ? row('見込み', t.lines_plan) : '') + rows.map(([name, r]) => r ? row(name, r) : '').join('') + (rows.length + inOption.size > 1 ? row('合計', got) : '');
+  return html ? `<div class="lines">${html}</div>` : '';
+}
+function calloutBlock(t) {
+  const c = t.callout || {}, rows = Array.isArray(c.rows) ? c.rows : [];
+  return rows.length ? `<div class="callout"><b>${esc(c.title || '')}</b><ul>${rows.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : '';
+}
 function itemCard(t, comments, lowered, held) {
     const cs = comments[t.id] || []; const lastC = cs[cs.length - 1];
     const low = lowered[t.id];
     return `<li data-id="${esc(t.id)}" data-kind="${esc(t.kind)}"${low ? ' class="lowered"' : ''}>
       <div>${held ? `<button class="lower" data-id="${esc(t.id)}" data-back="1">↑ 一覧に戻す</button><span class="lowered-mark">保留 ${esc(mdhm((t.held || {}).at))}</span>` : `<button class="lower${low ? '' : ' icon'}" data-id="${esc(t.id)}" data-lowered="${low ? '1' : ''}"${low ? '' : ' title="優先度を下げる" aria-label="優先度を下げる"'}>${low ? '↑ 上に戻す' : ICON_DOWN}</button>${low ? '' : `<button class="lower morning icon" data-id="${esc(t.id)}" data-until="morning" title="朝まで下げる" aria-label="朝まで下げる">${ICON_MOON}</button>`}`}${t.task_id ? `<span class="task-id" title="このチケットが結ぶ作業の記録のタスク">${esc(t.task_id)}</span>` : ''}${held ? '' : priorityBar(t)}${modelTag(t)}${t.origin ? `<button type="button" class="item-origin" data-origin="${esc(t.id)}" title="押すと、その時の話の流れを開く">${esc(t.origin)}</button>` : ''}${low ? `<span class="lowered-mark">下げた ${esc(mdhm(low.at))}${low.until ? ` ・ ${esc(mdhm(low.until))} に戻る` : ''}</span>` : ''}</div>
       <h3>${esc(t.title)}</h3>
+      ${calloutBlock(t)}
       ${(t.criteria || []).length ? `<details class="criteria"><summary>外す基準 (${t.criteria.length})</summary><table>${t.criteria.map(c => `<tr><th>${esc(c.label)}</th><td>${esc(c.detail)}</td></tr>`).join('')}</table></details>` : ''}
       ${(t.reply || lastC) ? `<div class="reply">${askedBlock(t, cs, held)}${t.reply ? `<div class="md">${mdLite(t.reply)}</div>${flagBar('item', t.id, true, (window.__itemFlags || {})[t.id])}` : ''}</div>` : ''}
       <div class="more-body folded">
@@ -954,6 +1028,7 @@ function itemCard(t, comments, lowered, held) {
       ${t.why ? `<div class="why md">${mdLite(t.why)}</div>` : ''}
       ${t.context ? `<p class="context">${esc(t.context)}</p>` : ''}
       </div><button class="more" data-id="${esc(t.id)}">もっと見る</button>
+      ${linesBlock(t)}
       ${filesBlock(t)}
       ${t.how ? `<p class="how">${linkify(t.how)}</p>` : ''}
       ${foldedFields(t)}
@@ -1323,7 +1398,7 @@ function bindItems(root, after) {
     box.hidden = !rejectOpen.has(id); b.setAttribute('aria-expanded', String(rejectOpen.has(id)));
   });
   document.querySelectorAll(`${root} button.rj-row`).forEach(b => b.onclick = async () => {
-    const li = b.closest('li[data-id]'), id = li.dataset.id, ta = li.querySelector('textarea');
+    const li = b.closest('li[data-id]'), id = li.dataset.id, ta = li.querySelector('textarea:not(.vnote)');
     const text = ta ? ta.value : '';
     // 「書いて差し戻す…」は上の欄に書いた文で差し戻す。まだ書いていなければ欄へ移る (もう一度押すと送る)
     if (b.dataset.write && !text.trim()) {
@@ -1340,7 +1415,9 @@ function bindItems(root, after) {
   document.querySelectorAll(`${root} button:not(.open):not(.more):not(.pdf-more):not(.act):not(.playall):not(.clear):not(.lower):not(.prio-btn):not(.item-origin):not(.vcar button):not(.rj-toggle):not(.rj-row)`).forEach(btn => btn.onclick = async () => {
     const li = btn.closest('li'), id = li.dataset.id;
     let choices = [...li.querySelectorAll('input:checked')].map(i => i.value);
-    const note = li.querySelector('textarea').value;
+    let note = li.querySelector('textarea:not(.vnote)').value;
+    const car = li.querySelector('.vcar');
+    if (btn.dataset.mode === 'answer' && car && car.dataset.pick !== 'null') ({ choices, note } = pickAnswer(car, note));
     if (btn.dataset.mode === 'done') choices = ['済んだ'];
     else if (btn.dataset.mode === 'comment') { if (!note.trim()) { alert('コメントを書いてください'); return; } choices = ['コメント']; }
     else if (!choices.length && !note.trim()) { alert('選択するか、補足を書いてください'); return; }
@@ -1443,13 +1520,13 @@ const DRAFT_KEY = 'coord-drafts:' + location.port;
 const readDrafts = () => { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}'); } catch { return {}; } };
 function saveDraft(li) {
   const id = li && li.dataset.id; if (!id) return;
-  const d = readDrafts(); const ta = li.querySelector('textarea');
+  const d = readDrafts(); const ta = li.querySelector('textarea:not(.vnote)');
   const checked = [...li.querySelectorAll('input:checked')].map(i => i.value);
-  if ((ta && ta.value) || checked.length) d[id] = { note: ta ? ta.value : '', checked }; else delete d[id];
+  if ((ta && ta.value) || checked.length || vNotes[id] || Object.keys(vDecided[id] || {}).length) d[id] = { note: ta ? ta.value : '', checked }; else delete d[id];
   localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
 }
 // 1 本ずつ送る画面の選びかけも消す (残すと、同じチケットを出し直したときに前の案が選ばれた状態で出る)
-function clearDraft(id) { const d = readDrafts(); delete d[id]; localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); dropVDecided(id); }
+function clearDraft(id) { if (itemOpen.delete(id)) saveItemOpen(); const d = readDrafts(); delete d[id]; localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); dropVDecided(id); }
 function restoreDrafts() {
   const d = readDrafts();
   for (const li of document.querySelectorAll('li[data-id]')) {
@@ -1457,7 +1534,7 @@ function restoreDrafts() {
     // 前は 1 本ずつ送る画面だったチケットの選びかけは引き継がない (前の画面では、押した案と違う案が残ることがあった)。書きかけの文は残す
     if (vDecided[li.dataset.id] && !li.querySelector('.vcar')) { dropVDecided(li.dataset.id); if (x) { x.checked = []; localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } }
     if (!x || li.classList.contains('sent')) continue;
-    const ta = li.querySelector('textarea'); if (ta && !ta.value) ta.value = x.note || '';
+    const ta = li.querySelector('textarea:not(.vnote)'); if (ta && !ta.value) ta.value = x.note || '';
     for (const i of li.querySelectorAll('input')) if ((x.checked || []).includes(i.value)) i.checked = true;
   }
 }
@@ -1759,14 +1836,35 @@ function setView(v) {
   document.getElementById('main-threads').hidden = v !== 'topics';
   document.getElementById('main-todo').hidden = v !== 'todo';
   document.getElementById('main-hold').hidden = v !== 'hold';
+  document.getElementById('main-noask').hidden = v !== 'noask';
   document.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   try { localStorage.setItem(VIEW_KEY, v); } catch {}
 
   if (v === 'todo') markOverflow();
   if (v === 'hold') loadHolds();
+  if (v === 'noask') loadNoAsk();
   if (v === 'topics') loadTopics();
   if (v === 'chat') loadChat(true);
   if (v === 'topics') loadThreads(true);
+}
+// 本人に聞かずに入れてよい変更のルール (dashboard/no-ask-rules.json) と、それで入った変更。取り消した物は下に残す
+async function loadNoAsk() {
+  const box = document.getElementById('noask');
+  let d; try { const r = await fetch('/api/no-ask', { cache:'no-store' }); d = r.ok ? await r.json() : null; } catch { d = null; }
+  if (!d) { box.innerHTML = '<p class="bad">読めませんでした。少し待って、もう一度開いてください。</p>'; return; }
+  const line = (name, html) => `<div class="line"><b>${name}</b><div>${html}</div></div>`;
+  const card = r => {
+    const a = r.allowed, back = r.reverted.length;
+    return `<article class="rule${r.revoked ? ' off' : ''}"><h3>${esc(r.name || '名前の無いルール')}</h3>${r.error ? `<p class="bad">書き方に誤りがあり、今は使えない: ${esc(r.error)}</p>` : ''}
+      ${r.revoked ? line('取り消した日', `${esc(mdhm(r.revoked.at))} ${esc(r.revoked.why || '')}`) : ''}${line('対象', mdLite(r.what))}${line('対象にならない物', mdLite(r.not))}
+      ${line('許可した答え', `${esc(mdhm(a.at))} 「${esc(a.choices.join(' / '))}」(答え ${esc(a.n)})${a.title ? `<details><summary>その時のチケットを開く</summary><div class="then"><h4>${esc(a.title)}</h4><div class="md">${mdLite(a.why)}</div>${a.note ? `<div class="asked">あなたのコメント: ${esc(a.note)}</div>` : ''}</div></details>` : ''}`)}
+      ${line('やめる目安', mdLite(r.stop_when))}${line('元に戻した本数', `<b class="${back ? 'bad' : ''}">${back} 本</b>${r.reverted.map(x => `<div>${esc(x.at || '')} ${esc(x.pr || '')} ${esc(x.why || '')}</div>`).join('')}`)}
+      ${line('入った変更', r.went.length ? `${r.went.length} 本<table class="went">${r.went.map(x => `<tr><td>${esc(x.at ? x.at.slice(5).replace('-', '/') : '')}</td><td>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.pr)}</a>` : esc(x.pr)}</td><td>${esc(x.title)}</td></tr>`).join('')}</table>` : 'まだ無い')}</article>`;
+  };
+  const on = d.rules.filter(r => !r.revoked), off = d.rules.filter(r => r.revoked);
+  box.innerHTML = `<p class="sub">あなたの確認なしで入り、そのままリリースされる変更です。ここに無い変更は、今までどおり 1 本ずつ聞きます。</p>`
+    + d.errors.filter(e => !d.rules.length || !d.rules.some(r => r.error && e.startsWith(r.name))).map(e => `<p class="bad">${esc(e)}</p>`).join('')
+    + (on.map(card).join('') || '<p>今許可されているルールはありません。</p>') + (off.length ? `<h2>取り消した物</h2>${off.map(card).join('')}` : '');
 }
 // 保留: 本人が保留にしたものを、題・保留にした日・本人の原文・再開の条件で並べる (作業の記録の on_hold の区分)
 async function loadHolds() {
@@ -1799,6 +1897,7 @@ async function loadHolds() {
   bindOpen('#holds');
 }
 document.querySelectorAll('#views button').forEach(b => b.onclick = () => setView(b.dataset.view));
+document.getElementById('noask-link').onclick = e => { e.preventDefault(); setView('noask'); };
 // 議事録のトピック: 話ごとのスレッドに出す。押していない行の数を切り替えのボタンに出すため、/api/topics を 30 秒ごとに取る
 // ボタン (TOPIC_BUTTONS) は押すと何が起きるかを名前にした 9 つ。呼び名はサーバーの meta.topic_labels (coord_topics.choices。既定と値 topic_choice_labels を重ねたもの)
 const TOPIC_BUTTONS = ['raise', 'include', 'research', 'bundle', 'later', 'done', 'pass', 'doing', 'not_mine'].map(c => [c]);
@@ -1808,7 +1907,7 @@ async function loadTopics() {
   document.getElementById('topics-badge').textContent = d.undecided || '';
 }
 loadTopics(); setInterval(loadTopics, 30000);
-try { const v0 = location.hash.slice(1) || localStorage.getItem(VIEW_KEY); if (['chat', 'topics', 'hold'].includes(v0)) setView(v0); } catch { const v1 = location.hash.slice(1); if (['chat', 'topics', 'hold'].includes(v1)) setView(v1); }
+try { const v0 = location.hash.slice(1) || localStorage.getItem(VIEW_KEY); if (['chat', 'topics', 'hold', 'noask'].includes(v0)) setView(v0); } catch { const v1 = location.hash.slice(1); if (['chat', 'topics', 'hold', 'noask'].includes(v1)) setView(v1); }
 // 画像を押すと、図全体を画面に収めて大きく見る。図か「実寸で見る」で実寸と切り替え、背景・閉じる・Esc で閉じる
 function setZoomActual(zoom, actual) {
   zoom.classList.toggle('actual', actual);
@@ -1843,7 +1942,7 @@ function zoomFrames(card) {
   const out = []; const seen = new Set();
   const add = (el, src, caption) => { if (!src) return; src = zoomKey(src); if (seen.has(src)) return; seen.add(src); out.push({ el, src, caption: String(caption || '').trim() }); };  // 同じ絵 (img の絶対の src とボタンの相対の道) は 1 枚に数える
   card.querySelectorAll('img, button.open:not(.reveal), a[href]').forEach(el => {
-    if (el.closest('.vcar, .optv, .vids, .shot-zoom')) return;  // 動画の並びの中の絵 (アプリでの動画の代わり) は動画の再生の側で扱う
+    if (el.closest('.vcar, .optv, .vids, .shot-zoom') && !el.matches('.vimg')) return;  // 動画の並びの中の絵 (アプリでの動画の代わり) は動画の再生の側で扱う
     if (el.tagName === 'IMG') {
       const flow = el.closest('.flow');
       const filePath = el.closest('.file')?.querySelector('button.open[data-path]')?.dataset.path || '';
@@ -1882,7 +1981,7 @@ function waitZoomNotes() {
   }, 700);
 }
 function addZoomNotes(n) {
-  const li = document.querySelector(`li[data-id="${CSS.escape(n.item)}"]`), ta = li && li.querySelector('textarea');
+  const li = document.querySelector(`li[data-id="${CSS.escape(n.item)}"]`), ta = li && li.querySelector('textarea:not(.vnote)');
   if (ta) { ta.value = (ta.value.trim() ? ta.value.trimEnd() + '\n\n' : '') + n.text; saveDraft(li); ta.focus(); ta.scrollIntoView({ block: 'center' }); return; }
   const d = readDrafts(), x = d[n.item] || { note: '', checked: [] };  // チケットが今の画面に無ければ下書きに入れる (次に描いたときに戻る)
   x.note = (x.note.trim() ? x.note.trimEnd() + '\n\n' : '') + n.text; d[n.item] = x; localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
@@ -1947,7 +2046,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('click', e => {
   if (e.target.closest('.shot-zoom')) return;
   const el = e.target.closest('img, button.open, a[href]');
-  if (!el || el.closest('.vcar, .optv, .vids') || !el.closest('li, .box')) return;
+  if (!el || (el.closest('.vcar, .optv, .vids') && !el.matches('.vimg')) || !el.closest('li, .box')) return;
   if (el.tagName === 'IMG' || isImageOpen(el) || isImageLink(el)) {
     e.preventDefault(); e.stopPropagation();
     const card = zoomCard(el);

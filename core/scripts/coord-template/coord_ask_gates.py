@@ -171,9 +171,10 @@ def asking_prs(rows, state=None, answers=None):
     for r in rows:
         pr = pr_number(r.get('pr'))
         items = approval_items(pr, state)
-        picked = [a for a in answers if isinstance(a, dict) and a.get('question_id') in items and _picked(a)]
-        done = {a['question_id'] for a in picked}
-        last = max((a for a in answers if isinstance(a, dict) and a.get('question_id') in items), key=lambda a: str(a.get('at') or ''), default=None)
+        said = [answer_for(items[a['question_id']], a, pr, r.get('compared')) for a in answers if isinstance(a, dict) and a.get('question_id') in items]
+        picked = [a for a in said if _picked(a)]
+        done = {a['question_id'] for a in answers if isinstance(a, dict) and a.get('question_id') in items and _picked(a)}
+        last = max(said, key=lambda a: str(a.get('at') or ''), default=None)
         if [i for i, t in items.items() if i not in done and t.get('status', 'open') == 'open' and i in _on_list(state)] or (
                 last and not approves(last)) or r.get('state') == 'hold' or (
                 r.get('state') == 'ask' and not [a for a in picked if approves(a) and str(a.get('at') or '') > str(r.get('asked_at') or '')]):
@@ -185,6 +186,19 @@ def approves(answer):
     """承認のチケットへの答えが、入れてよいと言っているか。選択が無い (コメントだけ) か、ordered_refusal_words に当たる選択なら入れない"""
     picked = _picked(answer)
     return bool(picked) and not any(re.search(w, c) for w in layers.value('ordered_refusal_words') or () for c in picked)
+
+
+def answer_for(item, answer, pr, said=''):
+    """1 件ずつ 2 つのボタンで決めるチケット (欄 pick) の答えのうち、PR pr の分だけを残した答え。ほかのチケットの答えはそのまま。
+    1 つ目のボタン (入れる側) を押した選択肢のうち、PR のコミットが選択肢の commit と同じ物だけを残す。said (窓口が比べて書いた文) に名前のある選択肢も同じ物とみなす。
+    どの選択肢の PR か分からなければ何も残さない (「直す」を押した変更の PR を、ほかの変更の「入れる」で通さない)"""
+    pick = (item or {}).get('pick')
+    if not pick or not answer:
+        return answer
+    heads = {**((item.get('pr_head') or {}).get('heads') or {}), **(item.get('pr_commits') or {})}
+    mine = {f"{o.get('label')}: {pick[0]}" for o in item.get('options') or [] if isinstance(o, dict)
+            and (o.get('commit') and o['commit'] == heads.get(pr) or o.get('label') and str(o['label']) in str(said or ''))}
+    return {**answer, 'choices': [c for c in answer.get('choices') or [] if c in mine]}
 
 
 def _on_list(state):
@@ -717,9 +731,10 @@ def _update_row(pr, **fields):
                 write_json_atomic(_path(ORDER_BACKUPS), kept)
 
 
-def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None, alone=None, drop=(), insert=None, compared=None, answer=None, by=None):
+def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None, alone=None, drop=(), insert=None, compared=None, answer=None, by=None, rule=None, title=None):
     """順番の表を書く (窓口の coord.py merge-order)。prs があれば並びを置き換え (前からある PR の状態は残す)、pr があればその行の状態と一言を直す。
     並びから抜ける PR のうち済んでいないものは、drop に書いたときだけ外す。書く前の表は残す (restore_order で戻す)。
+    rule は、聞かずに入れてよいルールの名前 (coord_no_ask)。title は、そのルールで入った変更の一覧に出す PR の題。
     alone は組に入れずに 1 本で入れる理由で、no なら組に戻す。by は入れる担当で、no ならタスクの担当に戻す。insert (PR, 目印の PR) は、1 本を目印の次に置く (表にあれば動かす)。書いた後の行"""
     path = _path(ORDER)
     hold = merge_hold(pr_number(pr)) if pr and state == 'go' else ''
@@ -754,9 +769,9 @@ def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None, alon
                 raise ValueError(f'{pr_word(pr)} は順番の表に無い')
             row.update({k: v for k, v in (('state', state), ('note', note), ('sha', sha), ('after', after), ('asked_at', time.strftime('%Y-%m-%d %H:%M:%S') if state == 'ask' else None)) if v is not None})
             if sha is not None:  # 前のコミットについて書いた「何と比べたか」を、新しいコミットに残さない
-                row.pop('compared', None)
-                row.pop('answer', None)
-                row.update({k: v for k, v in (('compared', compared), ('answer', answer)) if v is not None})
+                for k in ('compared', 'answer', 'rule', 'title'):
+                    row.pop(k, None)
+                row.update({k: v for k, v in (('compared', compared), ('answer', answer), ('rule', rule), ('title', title)) if v is not None})
             if alone is not None:  # 戻すときはコミットを残し、同じコミットに監視が alone を付け直さないようにする
                 row['alone'] = {'why': alone} if alone != 'no' else {'why': '', 'sha': row.get('sha')}
             if by is not None and by != (row.get('by') or 'no'):
@@ -775,7 +790,7 @@ def set_order(prs=(), pr=None, state=None, note=None, sha=None, after=None, alon
                 row['held_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
                 _forget_turn(pr_number(pr), started=True)
             if state == 'ask':
-                for k in ('compared', 'answer'):
+                for k in ('compared', 'answer', 'rule', 'title'):
                     row.pop(k, None)
                 row.pop('sha', None)  # 承認を取り直す PR に、前に承認されたコミットを残さない
                 _forget_turn(pr_number(pr), started=True)
@@ -853,6 +868,14 @@ def childless(rows, state=None, children=None):
     return [pr_word(r['pr']) for r in rows if r.get('state') != 'done' and not ledger_child(pr_number(r['pr']), state, children)]
 
 
+def _ticket(item_id):
+    """答えのチケット (閉じた物も)。無ければ None"""
+    import coord_closed
+    state = read_json(STATE, {})
+    found = lambda rows: next((t for t in rows or [] if isinstance(t, dict) and item_id and t.get('id') == item_id), None)  # noqa: E731
+    return next((t for t in (found(state.get(k)) for k in ('todo', 'todo_waiting', 'questions')) if t), None) or found(coord_closed.load(STATE).get('questions'))
+
+
 def order_command(a):
     """coord.py merge-order [<PR>...] は表 (番号があればその行) を出すだけ。書き換えるのは --set-order・--insert・--pr・--restore を書いたときだけ"""
     one_row = [n for n in ('state', 'note', 'sha', 'after', 'alone', 'by') if getattr(a, n) is not None]
@@ -865,10 +888,15 @@ def order_command(a):
     if a.sha:
         import coord_approved
         wrong = coord_approved.compared_error(a.compared)
+        import coord_no_ask
+        asked = (read_json(ANSWERS, [])[a.answer:a.answer + 1] or [{}])[0] if a.answer is not None and a.answer >= 0 else {}
+        wrong = wrong or coord_no_ask.refusal(a.rule, a.answer, _ticket(asked.get('question_id')))
         if wrong:
             raise SystemExit(wrong)
-    elif a.compared or a.answer is not None:
-        raise SystemExit('--compared と --answer は、--sha と一緒に書く')
+        if a.rule:
+            a.answer = coord_no_ask.active(coord_no_ask.load()[0])[a.rule]['answer']
+    elif a.compared or a.rule or a.answer is not None:
+        raise SystemExit('--compared と --answer と --rule は、--sha と一緒に書く')
     if a.drop and not a.set_order:
         raise SystemExit('--drop は --set-order と一緒に書く')
     if a.prs:
@@ -884,6 +912,7 @@ def order_command(a):
         for b in reversed(order_backups()):
             print(f"{b['at']}  {'並べ替え' if b.get('what') == 'order' else pr_word(b.get('pr')) + ' の書き換え'}の前 ({len(b['rows'])} 行)")
         return
+    title = (codehost.pr_view(pr_number(a.pr or a.insert), fields='title') or {}).get('title') if a.rule else None
     try:
         if a.restore:
             hit, before, rows = restore_order(None if a.restore == 'last' else a.restore)
@@ -892,9 +921,9 @@ def order_command(a):
             if changed:
                 print('状態か承認されたコミットが変わった PR (違っていれば --pr で直す):\n  ' + '\n  '.join(changed), file=sys.stderr)
         elif a.insert:
-            rows = set_order(pr=a.insert, state=a.state, note=a.note, sha=a.sha, alone=a.alone, insert=(a.insert, a.after), compared=a.compared, answer=a.answer, by=a.by)
+            rows = set_order(pr=a.insert, state=a.state, note=a.note, sha=a.sha, alone=a.alone, insert=(a.insert, a.after), compared=a.compared, answer=a.answer, by=a.by, rule=a.rule, title=title)
         elif a.pr or a.set_order:
-            rows = set_order(a.set_order or (), a.pr, a.state, a.note, a.sha, a.after, a.alone, drop=a.drop or (), compared=a.compared, answer=a.answer, by=a.by)
+            rows = set_order(a.set_order or (), a.pr, a.state, a.note, a.sha, a.after, a.alone, drop=a.drop or (), compared=a.compared, answer=a.answer, by=a.by, rule=a.rule, title=title)
         else:
             rows = order_rows()
     except ValueError as e:

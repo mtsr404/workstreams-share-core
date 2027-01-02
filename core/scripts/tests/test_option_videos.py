@@ -31,10 +31,10 @@ class OptionVideos(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
-    def box(self, videos, plain=0, **item):
+    def box(self, videos, plain=0, extra=(), **item):
         """videos 本の動画つきの案の後に、動画の無い案を plain 個並べた質問の html"""
-        opts = [{'label': f'棚 {i}', 'description': '説明', 'video': f'/v/{i}.mp4'} for i in range(videos)] + [{'label': f'箱 {i}', 'description': '説明'} for i in range(plain)]
-        js = ("const IN_APP = false, appGif = s => s, rejectBox = () => '';\n" + part(self.html, 'const esc = ', '\n') + '\n'
+        opts = [{'label': f'棚 {i}', 'description': '説明', 'video': f'/v/{i}.mp4'} for i in range(videos)] + [{'label': f'箱 {i}', 'description': '説明'} for i in range(plain)] + list(extra)
+        js = ("const IN_APP = false, appGif = s => s, rejectBox = () => '', mdLite = s => '<p>' + s + '</p>';\n" + part(self.html, 'const imgSrcOfPath = ', '\n') + '\n' + part(self.html, 'function linesBlock', 'function calloutBlock') + part(self.html, 'const esc = ', '\n') + '\n'
               + part(self.html, 'const VCAR_MIN', '// 差し戻し') + f"\nconsole.log(JSON.stringify(answerBox({json.dumps({'id': 'a', 'kind': 'question', 'options': opts, **item})}, false)));")
         return self.run_js(js)
 
@@ -60,6 +60,35 @@ class OptionVideos(unittest.TestCase):
         self.assertIn('class="vcar"', many)
         self.assertEqual(len(re.findall(r'<input type="checkbox" name="a"', many)), 11)
         self.assertNotIn('optv', many)
+
+    def test_pictures_sit_with_their_option_and_go_one_by_one_when_many(self):
+        picture = [{'label': f'絵 {i}', 'description': '説明', 'image': f'/v/{i}.png'} for i in range(10)]
+        few = self.box(0, 1, picture[:2], multi=True)
+        self.assertEqual(re.findall(r'</label><img class="vimg" src="([^"]+)"', few), ['/api/img?path=%2Fv%2F0.png', '/api/img?path=%2Fv%2F1.png'])
+        many = self.box(0, 1, picture, multi=True)
+        self.assertIn('class="vcar"', many)
+        self.assertRegex(many, r'class="vbar"><div class="vcap"></div><div class="vnav">.*class="vpick">')  # 名前と押すボタンは、画面の下に残す 1 つの箱に入れる
+        self.assertNotIn('<img', many)
+
+    def test_long_description_keeps_its_lines_inside_the_option(self):
+        got = self.box(0, 1, [{'label': '札', 'description': '起きること: 落ちる\n直すと: 残る'}], multi=True)
+        self.assertRegex(got, r'<label class="opt rich"><input [^>]*value="札"><span><b>札</b><div class="d md"><p>起きること: 落ちる\n直すと: 残る</p></div></span></label>')
+        self.assertIn('<label class="opt"><input type="checkbox" name="a" value="箱 0">', got)
+
+    def test_two_named_buttons_and_a_comment_for_every_option(self):
+        got = self.box(1, 2, multi=True, pick=['刷る', '直す'], pr_lines={'rows': {'箱 0': {'main': [3, 1], 'test': [0, 0]}}})
+        self.assertEqual(len(re.findall(r'<input type="checkbox" name="a" value="[^"]+" hidden>', got)), 3)  # 数や動画の有無によらず、全部が同じ画面に入る
+        self.assertNotIn('<label', got)
+        self.assertRegex(got, r'class="vnote".*class="vyes">刷る</button><button type="button" class="vno">直す</button>')
+        self.assertIn('+3', got)
+        self.assertNotIn('vnote', self.box(10, multi=True))
+
+    def test_picks_and_comments_go_together_in_order(self):
+        code = part(self.html, 'function pickAnswer', 'const dropVDecided')
+        out = self.run_js("const data = ['棚', '箱', '札', '紙'].map(label => ({ label })), vNotes = { a: { 札: ' 字が小さい ', 棚: '', 紙: '後で見る' } };\n"
+                          "const vcarOf = () => ({ id: 'a', data, dec: { 札: false, 棚: true } });\n" + code +
+                          "\nconsole.log(JSON.stringify(pickAnswer({ dataset: { pick: JSON.stringify(['刷る', '直す']) } }, '全体の文')));")
+        self.assertEqual(out, {'choices': ['棚: 刷る', '札: 直す'], 'note': '【札】\n字が小さい\n\n【紙】\n後で見る\n\n全体の文'})
 
     PLAY = r"""
 const innerHeight = 900, on = {}; let raf = null;
@@ -93,7 +122,7 @@ console.log(JSON.stringify({ hand, stopped, away: away.filter(Boolean).length })
 
     def test_old_choices_are_not_carried_into_the_list(self):
         """前の画面の選びかけは外し、書きかけの文は残す。1 本ずつ送る画面のチケットと、動画の無いチケットの下書きはそのまま"""
-        code = part(self.html, "const VDEC_KEY", 'const vcarOf') + 'const vPos = {};\n' + part(self.html, 'const DRAFT_KEY', "document.addEventListener('input'")
+        code = 'const itemOpen = new Map();\n' + part(self.html, "const VDEC_KEY", 'const vcarOf') + 'const vPos = {};\n' + part(self.html, 'const DRAFT_KEY', "document.addEventListener('input'")
         out = self.run_js("""
 const store = { 'coord-vdecided': JSON.stringify({ old: { X: true }, many: { X: true } }), 'coord-drafts:1': JSON.stringify({ old: { note: '文', checked: ['X'] }, many: { note: '', checked: ['X'] }, plain: { note: '', checked: ['X'] } }) };
 const localStorage = { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } }, location = { port: 1 };

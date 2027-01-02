@@ -74,16 +74,21 @@ CHILD_ASK_WINDOW_S = 3 * 86400
 # プロジェクトの呼び名はレイヤーの値 ask_hold_words (正規表現の一覧) で足す
 ASK_HOLD_WORDS = re.compile(r'費用|有料|課金|\d ?円|承認|許可|本番|外部[^。\n]{0,12}(?:書き|書く|送|出す|出し|公開|投稿)|削除|消して|消す|マージ')
 ASK_HOLD_HEAD = '受け取りました。まだ答えではなく、許可でもありません。'
-ASK_HOLD_TEXT = (ASK_HOLD_HEAD + '答えが届くまで、この件は進めないでください。待つ間は、この件に関わらない作業を進めてよいです。'
+# 待つ範囲。「この件」とだけ書くと、結果の報告に返したときも、前に承認された作業まで止まった
+ASK_HOLD_SCOPE = ('答えが届くまで待つのは、この質問で聞いた事と、その答えで中身が変わる作業だけです。'
+                  '本人か窓口が前に承認した作業は、この質問で聞いていなければ、止めずに続けてください。聞いた事の無い報告なら、止める作業はありません。')
+ASK_HOLD_TEXT = (ASK_HOLD_HEAD + 'これはスクリプトの自動の文です。' + ASK_HOLD_SCOPE +
                  'この後に「自分で決めてよい」という自動の連絡が届いても、答えではありません。')
 # 窓口は片付けたのに実行環境が答え済みと記録していない質問に返す文 (send --re の返事は記録されない)。保留の文を送ると答えを取り消されたと読まれ、
 # 何も送らないと、答えの後に実行環境の自動の文だけが届く
 ASK_SETTLED_HEAD = 'この質問は窓口が片付けました。窓口の答えは別の連絡で届きます'
-ASK_SETTLED_TEXT = (ASK_SETTLED_HEAD + ' (もう届いていれば、それが有効です)。答えが届くまで、この件は進めないでください。'
+ASK_SETTLED_TEXT = (ASK_SETTLED_HEAD + ' (もう届いていれば、それが有効です)。' + ASK_HOLD_SCOPE +
                     'この後に「自分で決めてよい」という自動の連絡が届いても、答えではありません。')
 ASK_HOLDS_FILE = 'child-ask-holds.json'  # 保留の文を返した記録 {質問の id: {at, tries, ok}}
 ASK_HOLD_WINDOW_S = 600  # これより前に届いた質問には返さない (監視を起動し直したとき、古い質問へまとめて返さない)
 ASK_HOLD_TRIES = 3
+ASK_REPLYING_FILE = 'child-ask-replying.json'  # 窓口が返事を送り始めた質問 {質問の id: {at, via}}。via は reply (実行環境の返事) か send (coord.py の --re)
+ASK_REPLYING_S = 120  # 送り始めてからこの間は保留の文を送らない。返事が届かなかったときは、過ぎた後の回で送る
 COORDINATOR_SETTLED = ('done', 'send', 'relay')  # 片付けた記録のうち窓口が答えた物。スクリプトの送り (route) と案の取り替え (superseded) は答えではない
 
 
@@ -97,10 +102,26 @@ def wants_hold(m):
     return bool(ASK_HOLD_WORDS.search(text)) or any(re.search(w, text) for w in layers.value_lists('ask_hold_words'))
 
 
-def asks_to_hold(messages, run_id, holds, now_s, skip=(), config=None, done=None):
+def mark_replying(ids, via, dash=None, now_s=None):
+    """窓口が返事を送り始めた質問を残す。返事が届いて答え済みと記録されるまでの数秒に、保留の文が答えの後に届くのを防ぐ"""
+    now_s = time.time() if now_s is None else now_s
+    path = os.path.join(dash or _coord_common.DASH, ASK_REPLYING_FILE)
+    with _coord_common.file_lock(path):
+        rows = {k: v for k, v in _coord_common.read_json(path, {}).items() if now_s - v.get('at', 0) < ASK_REPLYING_S}
+        _coord_common.write_json_atomic(path, {**rows, **{i: {'at': int(now_s), 'via': via} for i in ids}})
+
+
+def being_answered(msg_id, replying, now_s, settled=False):
+    """窓口が今この質問へ返事を送っているか。coord.py で送って片付けた質問は、片付けたと伝える文を待たせない (実行環境に答え済みと残らず、自動の文が先に届く)"""
+    row = (replying or {}).get(msg_id) or {}
+    return bool(row) and 0 <= now_s - row.get('at', 0) < ASK_REPLYING_S and not (settled and row.get('via') != 'reply')
+
+
+def asks_to_hold(messages, run_id, holds, now_s, skip=(), config=None, done=None, replying=None):
     """保留の文を返す質問と、返す文 [(質問, 文)]。窓口宛てで届いたばかり・語がある・まだ返していない・実行環境に答えの記録が無い物。skip は送り手 (窓口自身・監査役)。
     答えの記録は、同じ thread の返事か、質問の行の answered (別の機械の担当への返事は inbox に載らない)。
     答えの記録が無くても、片付けた記録 done (read_child_asks) に窓口の分があれば、保留の文でなく ASK_SETTLED_TEXT を返す。
+    窓口が返事を送り始めた質問 (replying) には返さない。
     実行環境が自動の文を出さない担当 (runtime.auto_answers が偽) には返さない"""
     out = []
     for m in map(runtime.normalize_message, messages or []):
@@ -117,7 +138,7 @@ def asks_to_hold(messages, run_id, holds, now_s, skip=(), config=None, done=None
         settled = ((done or {}).get(m['id']) or {}).get('via') in COORDINATOR_SETTLED
         answered = m.get('answered') or any(
             x.get('thread_id') == m['id'] and x.get('id') != m['id'] and x.get('from_handle') != m.get('from_handle') for x in messages)
-        if not answered and wants_hold(m) and runtime.auto_answers(config, m):
+        if not answered and not being_answered(m['id'], replying, now_s, settled) and wants_hold(m) and runtime.auto_answers(config, m):
             out.append((m, ASK_SETTLED_TEXT if settled else ASK_HOLD_TEXT))
     return out
 
@@ -136,7 +157,7 @@ def hold_asks(messages, config, now_s, read, own=None, send=None, dash=None):
     窓口が答えずに応答を終えると、実行環境が窓口の名前で「自分で決めてよい」と送ることがあり、担当がそれを答えと読むのを防ぐ。
     窓口の応答が先に終わると自動の文も出るので、返す文に、その文は答えではないと書いてある。
     messages を読んだ後に窓口が答えることがあるので、1 通送るたびに直前に read() -> (messages, 読めない理由) で読み直し、答えがあれば送らず、窓口が片付けていれば文を替える
-    (答えの後にこの文が届くと、担当は答えを取り消されたと読む)。読み直せなければ、この回は送らずに次の回に回す。
+    (答えの後にこの文が届くと、担当は答えを取り消されたと読む)。窓口が返事を送り始めた時の記録 (ASK_REPLYING_FILE) も、そのときに読む。読み直せなければ、この回は送らずに次の回に回す。
     質問は片付いた扱いにしない (窓口の答えていない質問に残る)。返せなければ次の回にもう 1 度送る (ASK_HOLD_TRIES 回まで)"""
     path = os.path.join(dash or _coord_common.DASH, ASK_HOLDS_FILE)
     auditor = ((config or {}).get('children') or {}).get((config or {}).get('auditor'))
@@ -144,7 +165,9 @@ def hold_asks(messages, config, now_s, read, own=None, send=None, dash=None):
     n = 0
 
     def due(rows):
-        return asks_to_hold(rows, config['run_id'], _coord_common.read_json(path, {}), now_s, skip, config, read_child_asks(dash))
+        # 送り始めた記録は now_s より後に書かれることがある。読む時点の時刻で比べる
+        replying = {i: {**v, 'at': min(v.get('at', 0), now_s)} for i, v in _coord_common.read_json(os.path.join(dash or _coord_common.DASH, ASK_REPLYING_FILE), {}).items()}
+        return asks_to_hold(rows, config['run_id'], _coord_common.read_json(path, {}), now_s, skip, config, read_child_asks(dash), replying)
     for first, _ in due(messages):
         latest, _ = read()
         m, text = next((x for x in due(latest) if x[0]['id'] == first['id']), (None, None))

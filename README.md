@@ -185,6 +185,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 - CI の費用: `ci_cost` (`{owner, name, label, rate, unit, round, show_rate}`。組織 `owner` の CI の費用を、ダッシュボードの上のバーに小さく出す。`name` は説明に書く名前、`label` はバーに出す短い名前、`rate` は 1 ドルの換算、`unit` は額の後ろの単位、`round` は丸めの単位、`show_rate` は換算を説明に書くか。無ければ出さない。`coord_ci_cost`)
 - 一覧が空のときの絵: `empty_art` (画像の URL。`http(s):`・`data:image/`・`/` で始まるもの。無ければ線の汎用の形 (丸の中のチェック))
 - チケットの平文の塊の線: `item_block_max_chars` (担当がチケットを出す前に止める、本文・確認したこと・灰色の欄で、太字の頭・空行・箇条書きで区切られない塊の字数の上限。既定 200)
+- 変更の行数の数え方: `line_counts` (`{base, test, tool, skip}`。base は比べるブランチ、ほかは、テスト・スクリプト・数えないファイルに当てる正規表現の並び。この値があると、コミットを見せているチケットの本文の下に、変更 1 本ごとの足した行・消した行を出す。`coord_lines`)
 - 人の入力を待つ画面の見分け方: `human_wait_kinds` (`{name, pattern, how}` の並び。画面の文に pattern が当たれば、通知 HUMAN-WAIT にその名前と片付け方 how を書く。無くても通知は出る)
 - 灰色の字の欄の線: `gray_text_limits` (`{how_chars, how_sentences, option_chars, option_sentences}`。how と選択肢の説明が超えると一覧に出す前に止める線。既定は `coord_item_checks.GRAY_TEXT_LIMITS` の 60 字・1 文・60 字・2 文)・`how_old_tail_heads` (以前のスクリプトが how の末尾に書き足した段階の見出しの並び。その見出しから後ろは線に数えない)
 - 本人の言葉の引用の見分け: `owner_quote_allow` (`coord_owner_quotes` が引用と見なさない決まった言い回しの正規表現の並び。`coord-decision mark --in` の行の見分けに使う)
@@ -262,6 +263,7 @@ python3 tools/install.py schedule          # 毎日 08:30 に update --apply を
 | `REMAKE_ERRORS` | 本人がコメントを返したチケットを一覧へ戻すときに求めるもの ((チケット, 本人のコメント, 答えの番号) → 文の並び) | `coord_item_checks.remake_after_comment_errors` |
 | `DRAFT_FIELDS` | 担当の下書きに足す欄 `((欄の名前, 説明), ...)`。`coord-checkpoint list` が `--<欄>` (下線はハイフン) の引数を足し、チケットのその欄に入れる。コアの欄と同じ名前は足さない。例: 製品の計画のチェックが読む計画の宣言の道 | `coord_checkpoint.py` (`coord-checkpoint list`) |
 | `DRAFT_FILLS` | 担当の下書きを残す前にチケットを書き足す関数 (チケット → 書き足したなら通知の文、無ければ None)。例: 製品のチェッカーの要約を how に入れる | `coord_checkpoint.py` (`coord-checkpoint list`・`check`) |
+| `ASK_FILLS` | 担当の下書きがチェックを通り、一覧に出る直前に 1 回だけ流す書き足しの関数 ((チケット, 名前付きの path・root・dash・child・name) → 担当へ伝える文か None)。時間や費用のかかる物はこちらに置く。例: AI に読ませて、題のすぐ下の枠 (欄 `callout` = `{title, rows}`) を付ける | `coord_checkpoint.py` (`coord-checkpoint ask`) |
 | `EDIT_RULES` | `{検査の名前: (関わる欄, 前からの欠けでも返す欄)}`。書き換えのときの掛け方 | `coord_item_checks.edit_errors` |
 | `WRITTEN_TEXT_ERRORS` | 窓口・担当が書いて残す文 (タスク・カード・チケットの文・応答の終わり・窓口へ送る文) の止めるチェック。引数は文 | `coord_item_checks.written_text_errors` |
 | `RELAY_TEXT_ERRORS` | 窓口が担当へ送る文の止めるチェック。引数は文と、本人の答えを渡すか | `coord_item_checks.relay_text_errors` |

@@ -1111,6 +1111,8 @@ if __name__ == '__main__':
         try:  # 入れる承認を聞くチケットに、見せたときの PR の頭を残す
             import coord_approved
             coord_approved.record_heads(STATE)
+            import coord_lines
+            coord_lines.record(STATE)
         except Exception as e:
             print('heads error', e, flush=True)
         WATCH_CLOCK.step('host')

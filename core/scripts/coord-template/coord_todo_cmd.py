@@ -577,6 +577,8 @@ def todo_publish(a):
     try:  # 入れる承認を聞くチケットに、今の PR の頭を残す (どのコミットへの承認かを、後で引けるように)
         import coord_approved
         coord_approved.record_heads(_coord.STATE)
+        import coord_lines
+        coord_lines.record(_coord.STATE)
     except Exception as e:  # noqa: BLE001  残せなくても出す (監視が 1 分以内に残す)
         print(f'注意: PR の頭を残せなかった ({e!r})'[:200], file=sys.stderr)
     if closed:

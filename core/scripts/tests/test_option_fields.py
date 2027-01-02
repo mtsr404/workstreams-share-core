@@ -30,7 +30,7 @@ class OptionFields(unittest.TestCase):
             (e,) = self.errors([{'label': '凡例を付ける', wrong: '色の意味が分かる'}])
             self.assertIn(f'「凡例を付ける」の {wrong} は知らない欄で、画面に出ない。説明なら description に書く', e)
             self.assertNotIn('説明 (description) が無い', e)  # 同じ間違いを 2 回言わない
-            self.assertIn('書ける欄は label (選択肢の名前)・description (説明)・video (その案の動画のパス) だけ', e)
+            self.assertIn('書ける欄は label (選択肢の名前)・description (説明)・video (その案の動画のパス)・image (その案の画像のパス)・commit (その変更の聞くコミット (40 桁)) だけ', e)
 
     def test_unknown_field_next_to_a_description_is_stopped_too(self):
         (e,) = self.errors([{**GOOD[0], 'recommended': True, 'key': 'a', 'note': '補足'}])

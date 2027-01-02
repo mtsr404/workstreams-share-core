@@ -225,7 +225,7 @@ class HoldUntilIdle(unittest.TestCase):
         self.working(True)
         asked = {'ev-1': {'kind': 'child_ask', 'child': KID, 'msg_id': 'msg_0a1b2c3d4e5f'}}
         with mock.patch.object(crc.coord_events, 'load', return_value=asked), mock.patch.object(crc, 'is_question_id', return_value=True), \
-                mock.patch.object(cc, 'mark_child_asks'), mock.patch('coord_route.early_touch', return_value=None):
+                mock.patch.object(cc, 'mark_child_asks'), mock.patch.object(cc, 'mark_replying'), mock.patch('coord_route.early_touch', return_value=None):
             self.send('--re', 'msg_0a1b2c3d4e5f', '--text', '別に直す')
         self.assertEqual((self.held(), len(self.now)), ([], 1))
 
@@ -236,11 +236,13 @@ class HoldUntilIdle(unittest.TestCase):
         events = {'ev-1': {'kind': 'child_ask', 'child': KID, 'msg_id': 'msg_0a1b2c3d4e5f'}} if recorded else {}
         events.update({f's-{i}': r for i, r in enumerate(sent_before)})
         box = {'type': 'question', 'from_handle': runtime.session_handle(CFG['children'][KID])}
+        before = self.now + self.chat  # 送り始めた記録は、送る前に残す
         with mock.patch.object(crc.coord_events, 'load', return_value=events), mock.patch.object(crc, 'is_question_id', return_value=True), \
                 mock.patch.object(runtime, 'inbox_message', return_value=box), mock.patch.object(cc, 'mark_child_asks') as mark, \
+                mock.patch.object(cc, 'mark_replying', side_effect=lambda *a: self.assertEqual(self.now + self.chat, before)) as start, \
                 mock.patch('coord_route.early_touch', return_value=None):
             self.send('--re', 'msg_0a1b2c3d4e5f', *more, '--text', self.ANSWER)
-        self.assertEqual(mark.call_args.args, (['msg_0a1b2c3d4e5f'], 'send'))
+        self.assertEqual((mark.call_args.args, start.call_args.args), ((['msg_0a1b2c3d4e5f'], 'send'),) * 2)
 
     def test_the_answer_arrives_once_in_each_order(self):
         for name, busy, recorded in (('記録より先', True, False), ('記録の後', True, True), ('手が空いている', False, True), ('手が空いていて記録より先', False, False)):

@@ -59,6 +59,26 @@ class HowOverload(unittest.TestCase):
         self.assertIn('「右上に置く」', e[0])
         self.assertIn('3 文', e[0])
 
+    def test_many_choice_tickets_keep_the_whole_story_in_the_option(self):
+        long = [{'label': n, 'description': '起きること: ' + 'い' * 90 + '\n直すと: 残る。次も残る。その次も残る'} for n in ('凡例を右上に置く (おすすめ)', '縮尺を左下に置く', '方位を消す')]
+        self.assertEqual(errs(options=long, multi=True), [])
+        self.assertEqual(len(errs(options=long)), 3)
+        table = '| 直す物 | 起きること |\n|---|---|\n| 地図の凡例を右上に置く | 隠れる |\n| 縮尺を左下に置く | 読めない |'
+        for body in ({'why': table}, {'why': '- 凡例を右上に置く: 隠れる\n- 縮尺を左下に置く: 読めない'},
+                     {'images': [{'path': '/a.png', 'title': '凡例を右上に置く'}, {'path': '/b.png', 'caption': '縮尺を左下に置く'}]}):
+            e = errs(options=long, multi=True, **body)
+            self.assertEqual(len(e), 1, body)
+            self.assertTrue(e[0].startswith(ic.OPTION_SPLIT_MARK))
+            self.assertIn('の 2 件', e[0])
+        self.assertEqual(errs(options=long, multi=True, why='- 凡例を右上に置く: 隠れる\n- 紙の大きさは変えない'), [])  # 1 つだけなら止めない
+        self.assertEqual(errs(why=table, options=[{**o, 'description': '今のまま'} for o in long]), [])
+
+    def test_pictures_in_options_are_seen_by_picture_checks(self):
+        item = {'kind': 'question', 'options': [{'label': '右上', 'description': '良い', 'image': '/none/a.png'}]}
+        self.assertTrue(any('/none/a.png' in e for e in ic.item_errors(item)))
+        self.assertNotIn('images', item)
+        self.assertNotEqual(ic.item_body_hash(item), ic.item_body_hash({**item, 'options': [{**item['options'][0], 'image': '/none/b.png'}]}))
+
     def test_lines_are_values(self):
         with FakeLayers(personal={'values.d/limits.json': {'gray_text_limits': {'how_chars': 120, 'how_sentences': 2}}}):
             self.assertEqual(errs(how=LONG_HOW), [])

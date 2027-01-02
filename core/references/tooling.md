@@ -45,6 +45,8 @@
 - 保留: 本人がチケットに「保留で」と書くか保留の選択肢を選ぶと、サーバーがチケットのまま保留の画面へ移し、ANSWER でそう通知する (担当へは渡さない。窓口が担当とタスク・要求を保留にする)。口頭で保留にしたチケットは `todo hold <id> --quote "<本人の原文>" [--row <タスク>]`、戻すのは `todo unhold <id>`。本人が画面で戻すと `HOLD-BACK` が届く
 - 閉じる: `todo close <id> --note …`。本人の最後の答えが選択肢でなければ、`--replaced-by <開いているチケットかタスク>`・`--merged-pr <PR>`・`--decided-by "answers[<番号>]"`・`--owner-said "<原文>" --left "<残る困りごと>"`・`--unasked "<理由>" --left …` のどれか 1 つが要る。無ければ閉じずに「やめるか」を聞く下書き `stop-<id>` を作る。作らずに終えた物は `dashboard/not-built.jsonl` に残り、`coord.py not-built` で見られる (見るだけ)。済んだかを読めない物は、朝の通知を見て 12 時間のうちに `not-built --mark <id> --as <done|continues|dropped> --evidence "<根拠>"` で分ける。分けなかった物は本人の 1 枚に載る。`not-built --draft` が前日までの分を 1 枚の下書きにする (0 件なら作らない)。外した物と根拠は、1 枚の開くボタンから全部読める。選択肢の答えを `answers done` すると、そのチケットは窓口のスクリプトが閉じる (残りは `todo close-answered`)
 - 画像: `todo edit <id> --json --field images --value '[{"path":"/abs/a.png","title":"今","caption":"…"}]'`。ダッシュボードは images の画像だけを返す。動画は open に `{"kind":"file","label":"動画を見る","path":"/abs/demo.mp4"}` で入れる (隣に同じ名前の .webm があれば先に流す)
+- 選択肢ごとの図・動画・説明は、その選択肢に入れる: options の `image` (画像のパス) か `video`、説明は description (改行・太字・表・箇条書きを使える)。説明と選ぶ所が離れていると、行き来しないと答えられない。いくつも選ぶチケットで図か動画のある選択肢が 10 個以上なら、1 件ずつ大きく出して下のボタンで決める画面になる。`"multi": true, "pick": ["入れる", "直す"]` (ボタンの名前。1 つ目が進める側) を付けると、数や図の有無によらずその画面になり、1 件ごとのコメント欄が付く。答えは 1 回で届き、choices に「<選択肢の名前>: <ボタンの名前>」、note に「【<選択肢の名前>】」とその件のコメントが並ぶ。選択肢に `commit` (その変更の聞くコミット) を書くと、行数がその件の所に出て、1 つ目のボタンを押した変更の PR だけが承認になる
+- 本人に聞かずに入れてよい変更は、`dashboard/no-ask-rules.json` のルールだけ (画面の「確認なしで入る変更」が同じ物を出す。書き方は `coord_no_ask.py` の頭)。入れるときは `merge-order --pr <PR> --sha <コミット> --compared "<何と比べたか>" --rule "<ルールの名前>"`。無い名前・取り消した名前と、ルールのもとの答えを `--answer` だけで書いた物は止まる。取り消すときは消さずに `revoked` を足す
 - 本人がログインしているブラウザで開く先 (ログインが要る外のサイトの画面): open に `{"kind":"browser","label":"<サイト> のログイン画面を開く","url":"https://…"}`。押すと本人のブラウザ (config.json の browser_profile、無ければレイヤーの値 browser_profile。ブラウザの種類は PC の手順) を立ち上げて開く。ブラウザが閉じていても開く (ボタン 1 つで開けるように)。http・https の URL だけ。ほかの URL (kind url) は本人の画面で開く (実行環境の手順の「本人の画面で開く」)
 - 本人の作業に、ボタンで済む操作を足せる: `acts` = `[{"kind":"copy","path":…,"label":…}, {"kind":"tell","child":…,"text":…,"label":…}]`
 
@@ -76,7 +78,7 @@
 - options・steps・images・open・flows・acts・criteria が {…} の配列でない。JSON に書けない値がある
 - 図のファイルが無い。動画を images に入れた。選択肢の video のファイルが無いか動画でない
 - 秘密の値 (キー・トークン・パスワードの値) が書いてある
-- 灰色の小さい字の欄に説明を詰め込んだ: how が 2 文以上・改行や箇条書きを含む・線の字数を超える、選択肢の説明が改行を含む・線の文の数か字数を超える (`how_overload_errors`。線は値 `gray_text_limits`。書き換えでは how か選択肢を直したときだけ)
+- 灰色の小さい字の欄に説明を詰め込んだ: how が 2 文以上・改行や箇条書きを含む・線の字数を超える、選択肢の説明が改行を含む・線の文の数か字数を超える (`how_overload_errors`。線は値 `gray_text_limits`。書き換えでは how か選択肢を直したときだけ)。いくつも選ぶチケット (multi) は選択肢の説明の長さを見ず、代わりに、本文の表や箇条の行・図の題と名前の重なる選択肢が 2 つ以上あれば止める
 - レイヤーの止めるチェック (登録したチェックのうち、`CHECK_LEVELS` で block のもの。内容はレイヤーの決まり)
 - コメントの付いたチケットを、待ちから一覧へ戻そうとした (何を求めるかはレイヤーの登録 `REMAKE_ERRORS`)
 
@@ -131,6 +133,7 @@
 - 本人の決定の記録: relay で渡した答えは担当ごとの `dashboard/decisions.json` に積まれ、担当が `coord-decision mark` で入れた場所を記録する (`--in` は入れた場所 (ファイル:行・PR の番号) だけを書き、その行や commit の文に本人の言葉の原文の引用があると止める。`coord_owner_quotes`)。窓口のチャットの決定は `decisions add --chat-at … --quote … --child <担当>` (質問なら `--ask`)。`decisions list|mark`。「後にする」の時刻が来たら `DECISION-LATER-DUE`
 - 本人の答えの全文: 担当は `coord-decision find d<番号>`、窓口は `coord.py decisions show <決定の id か d<番号> かチケットの id>`・`coord.py answers show <番号>`・`coord.py words show <w-…>`。一覧・検索・通知で長い答えを切るときは `coord_cut.cut` を使い、残りの字数と全文を読むコマンドを付ける (黙って切ると、続きの指摘を落としたまま「入れた」と記録する)。一覧で切れる長さの決定に `mark --in` を付けると、記録の前に全文が出る (止めない)
 - レイヤーの下書きの書き足し: 担当の `coord-checkpoint list|check` は、下書きを残す前にレイヤーの登録 `DRAFT_FILLS` を流す (製品のチェッカーの要約を how に書き足すなど。内容はレイヤーの決まり)
+- レイヤーの、一覧に出す直前の書き足し: 担当の `coord-checkpoint ask` は、チェックを通った後、一覧に出す前にレイヤーの登録 `ASK_FILLS` を 1 回流す (落ちても、チケットはそのまま出す)。欄 `callout` (`{title, rows}`) を付けると、題のすぐ下に赤い枠で出る
 - 担当の会話を空にする: `coord.py child reset <担当>` (担当が worktree の `.scratch/handoff.md` を書いた後)。呼んだ側のコマンドが、担当の手が空くのを最大 30 分待つ (待っている間は返らない)。手が空けば会話を空にするコマンド (エージェントの restart_command) を送り、続けて引き継ぎの文書と child-protocol.md を読ませて区切りの通知を 1 回返させる。30 分待っても手が空かなかったとき (終了コード 1) や、空にするコマンドが断られたとき (裏の作業が動いているなど) は、「空にした」と書いた引き継ぎの文を送らず、終了コードを 0 以外にして「空にできなかった」と出す。経過は dashboard/child-reset/<担当>-<時刻>.log。同じ worktree に 2 つ目のセッションを立てるのはフックが止める
 - レイヤーが足すコマンド (COORD_COMMANDS) と、答えを処理した後の動き (ON_ANSWERS_PROCESSED) は、そのレイヤーの決まり (例: プロジェクトのリリースの流れの締め)
 

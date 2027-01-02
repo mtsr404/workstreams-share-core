@@ -57,6 +57,22 @@ class Refusal(Base):
         self.assertIsNotNone(self.why(B, item, {'sha': B}))  # 比べた文の無い表のコミットは通さない
         self.assertIsNone(self.why(B, item, {'sha': B, 'compared': '選んだ案の 4px と差分が同じ'}))
 
+    def test_one_by_one_answer_lets_in_only_the_pr_of_the_picked_option(self):
+        item = self.item(pr='#11、#12', multi=True, pick=['印刷に回す', '直す'], pr_head={'shown_at': '2015-04-12 09:00:00', 'heads': {'11': A, '12': B}},
+                         options=[{'label': '棚の札', 'description': 'x', 'commit': A}, {'label': '箱の札', 'description': 'x', 'commit': B}])
+        mixed = [{'question_id': 'q', 'choices': ['棚の札: 印刷に回す', '箱の札: 直す'], 'at': '2015-04-12 10:00:00'}]
+        ask = lambda pr, at, answers, **row: ca.refusal(pr, at, {'pr': pr, **row}, {'questions': [item]}, answers, self.dir, lambda n: C)  # noqa: E731
+        shown = {'sha': A, 'compared': '見せた差分と、今の差分が同じ', 'answer': 0}
+        self.assertIsNone(ask('11', A, mixed, **shown))
+        self.assertIsNotNone(ask('12', B, mixed))
+        self.assertIsNone(ask('12', B, [{**mixed[0], 'choices': ['箱の札: 印刷に回す']}]))
+        self.assertIsNotNone(ask('12', B, mixed, sha=B, compared='箱の札の差分は、見せた物と同じ', answer=0))  # 窓口が書いても、「直す」は通さない
+        self.assertIsNotNone(ask('12', B, [{**mixed[0], 'choices': ['棚の札: 印刷に回す']}]))  # まだ決めていない
+        merged = {'sha': C, 'answer': 0}  # 入れる先を取り込んで進んだコミット
+        self.assertIsNone(ask('13', C, mixed, compared='棚の札のコミットに、入れる先を取り込んだだけ', **merged))
+        self.assertIsNotNone(ask('13', C, mixed, compared='どれかのコミットに、入れる先を取り込んだだけ', **merged))
+        self.assertEqual(g.asking_prs([{'pr': '11'}, {'pr': '12'}], {'questions': [item]}, mixed), {'12'})
+
     def test_a_command_without_a_commit_is_seen_as_the_present_head(self):
         item = self.item(**self.heads(A))
         self.assertIsNone(self.why('', item, head=lambda n: A))

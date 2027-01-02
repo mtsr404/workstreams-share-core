@@ -841,5 +841,32 @@ class OldConfigNames(unittest.TestCase):
         # config の前の版の鍵 tool_children (README の「前の版との互換」) も、今の鍵 script_fixers と同じに読む
         self.assertEqual(guard.rate_limited({'tool_children': ['old-fixer'], 'script_fixers': ['new-fixer']}), {'old-fixer', 'new-fixer'})
 
+class CoordReplying(unittest.TestCase):
+    """窓口が返事を流す直前に、返す先の質問を残す"""
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.dir = t.name
+        os.mkdir(os.path.join(t.name, 'dashboard'))
+        fl = FakeLayers(runtime={'impl': RUNTIME})
+        fl.__enter__()
+        self.addCleanup(fl.__exit__, None, None, None)
+
+    def note(self, command, coord=True):
+        return guard.note_coord_replying(command, 'sid-1', find=lambda s: self.dir if coord else None, now=1000)
+
+    def test_ids_are_kept_before_the_reply_runs(self):
+        self.assertEqual(self.note("cat > a.txt <<'E'\n描いてよい\nE\nmsg reply --id q-1 --body-file a.txt && python3 x.py done q-9; msg reply --id q-2 --body '後で'"), ['q-1', 'q-2'])
+        with open(os.path.join(self.dir, 'dashboard', 'child-ask-replying.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f), {i: {'at': 1000, 'via': 'reply'} for i in ('q-1', 'q-2')})
+
+    def test_only_the_coordinators_replies(self):
+        self.assertEqual(self.note("msg reply --id q-1 --body 'x'", coord=False), [])
+        for command in ("msg send --to run:r1 --type status --body 'q-1'", 'ls', "msg reply --id $q --body 'x'"):
+            with self.subTest(command):
+                self.assertEqual(self.note(command), [])
+        self.assertEqual(os.listdir(os.path.join(self.dir, 'dashboard')), [])
+
+
 if __name__ == '__main__':
     unittest.main()

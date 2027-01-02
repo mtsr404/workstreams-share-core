@@ -6,6 +6,7 @@ README に名前を足したら、下の READERS (関数の並び) か VALUES (�
 """
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -78,6 +79,15 @@ def _draft_fills():
         coord_checkpoint.fill_plan(object(), os.path.join(d, 'draft.json'), {'item': dict(ITEM)})
 
 
+def _ask_fills():
+    import coord_checkpoint
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, 'draft.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'item': dict(ITEM)}, f)
+        coord_checkpoint.fill_at_ask(path, d, d, 'kid-x', 'draft')
+
+
 # 関数の並びの名前 → コアの読み手を呼ぶ試し
 def _workspace_placement():
     import coord_send_guard
@@ -98,6 +108,7 @@ READERS = {
     'PUBLISH_ERRORS': lambda: coord_item_checks.publish_errors(dict(ITEM)),
     'ITEM_WARNINGS': lambda: coord_item_checks.item_warnings(dict(ITEM)),
     'DRAFT_FILLS': _draft_fills,
+    'ASK_FILLS': _ask_fills,
     'WRITTEN_TEXT_ERRORS': lambda: coord_item_checks.written_text_errors('試しの文'),
     'RELAY_TEXT_ERRORS': lambda: coord_item_checks.relay_text_errors('試しの文', False),
     'REJECTED_ITEM_ERRORS': lambda: coord_item_checks.rejected_item_errors(dict(ITEM), []),

@@ -66,7 +66,6 @@ class Hold(unittest.TestCase):
         self.assertEqual(self.hold([ask()], NOW + 20), 0)
         self.assertEqual(self.sent, [('q-1', cm.ASK_HOLD_TEXT, 'sess:coord')])
         self.assertIn('許可でもありません', cm.ASK_HOLD_TEXT)
-        self.assertIn('この件に関わらない作業を進めてよい', cm.ASK_HOLD_TEXT)
         self.assertIn('自動の連絡が届いても、答えではありません', cm.ASK_HOLD_TEXT)
 
     def test_only_where_the_runtime_sends_the_automatic_text(self):
@@ -122,8 +121,16 @@ class Hold(unittest.TestCase):
     def test_the_settled_text_is_neither_an_answer_nor_a_withdrawal(self):
         self.assertTrue(cm.not_an_answer({'body': cm.ASK_SETTLED_TEXT}))
         self.assertNotIn('まだ答えではなく', cm.ASK_SETTLED_TEXT)
-        self.assertIn('答えが届くまで、この件は進めないでください', cm.ASK_SETTLED_TEXT)
         self.assertIn('自動の連絡が届いても、答えではありません', cm.ASK_SETTLED_TEXT)
+
+    def test_both_texts_hold_only_what_was_asked(self):
+        """聞いた事の無い報告に返したとき、前に承認された作業まで止まった"""
+        for text in (cm.ASK_HOLD_TEXT, cm.ASK_SETTLED_TEXT):
+            with self.subTest(text[:12]):
+                self.assertIn('待つのは、この質問で聞いた事と、その答えで中身が変わる作業だけ', text)
+                self.assertIn('前に承認した作業は、この質問で聞いていなければ、止めずに続けて', text)
+                self.assertIn('聞いた事の無い報告なら、止める作業はありません', text)
+                self.assertNotIn('この件は進めない', text)
 
     def test_records_that_are_not_the_coordinators_answer_do_not_stop_the_hold(self):
         for i, via in enumerate(('route', 'superseded')):
@@ -135,6 +142,41 @@ class Hold(unittest.TestCase):
         two = [ask(), ask('q-2')]
         self.assertEqual(self.hold(two, on_send=lambda m: cm.mark_child_asks(['q-2'], 'send', dash=self.dash)), 2)
         self.assertEqual([(i, b) for i, b, _ in self.sent], [('q-1', cm.ASK_HOLD_TEXT), ('q-2', cm.ASK_SETTLED_TEXT)])
+
+    def test_a_reply_on_its_way_stops_the_hold(self):
+        """窓口が返事を打ってから届くまでの数秒に読み直すと、答えはまだ無い。そのまま送ると答えの後に届き、担当が止まった"""
+        def read():
+            cm.mark_replying(['q-1'], 'reply', dash=self.dash, now_s=NOW + 2)  # 読み直しの間に打ち始めた
+            return [ask()], None
+        self.assertEqual(self.hold([ask()], read=read), 0)
+        cm.mark_child_asks(['q-1'], 'done', dash=self.dash)
+        self.assertEqual(self.hold([ask()], NOW + 20), 0)  # 答え済みの記録がまだ写っていない
+        self.assertEqual(self.hold([ask(answered=True)], NOW + cm.ASK_REPLYING_S + 20), 0)
+        self.assertEqual(self.sent, [])
+
+    def test_a_reply_that_never_arrived_is_followed_by_the_hold(self):
+        cm.mark_replying(['q-1'], 'reply', dash=self.dash, now_s=NOW)
+        self.assertEqual(self.hold([ask()], NOW + 5), 0)
+        self.assertEqual(self.hold([ask()], NOW + cm.ASK_REPLYING_S + 5), 1)
+        self.assertEqual(self.texts(), [cm.ASK_HOLD_TEXT])
+
+    def test_another_question_is_held_while_one_is_answered(self):
+        cm.mark_replying(['q-1'], 'reply', dash=self.dash, now_s=NOW)
+        self.assertEqual(self.hold([ask(), ask('q-2')]), 1)
+        self.assertEqual([i for i, _, _ in self.sent], ['q-2'])
+
+    def test_a_question_settled_through_the_script_gets_the_settled_text_at_once(self):
+        """実行環境に答え済みと残らない送り方なので、片付けたと伝える文を待たせない"""
+        cm.mark_replying(['q-1'], 'send', dash=self.dash, now_s=NOW)
+        self.assertEqual(self.hold([ask()]), 0)
+        cm.mark_child_asks(['q-1'], 'send', dash=self.dash)
+        self.assertEqual(self.hold([ask()], NOW + 20), 1)
+        self.assertEqual(self.texts(), [cm.ASK_SETTLED_TEXT])
+
+    def test_old_marks_are_dropped(self):
+        cm.mark_replying(['q-0'], 'reply', dash=self.dash, now_s=NOW - cm.ASK_REPLYING_S - 1)
+        cm.mark_replying(['q-1'], 'reply', dash=self.dash, now_s=NOW)
+        self.assertEqual(list(coord_common.read_json(os.path.join(self.dash, cm.ASK_REPLYING_FILE), {})), ['q-1'])
 
     def test_an_answer_after_the_hold_comes_second(self):
         self.assertEqual(self.hold([ask()], on_send=lambda m: cm.mark_child_asks(['q-1'], 'done', dash=self.dash)), 1)

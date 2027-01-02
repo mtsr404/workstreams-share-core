@@ -1164,6 +1164,21 @@ def self_reply_reason(command, own_session, find=None):
 
 # ---- まとめ: 流す前の確認 ----
 
+def note_coord_replying(command, session_id, find=coord_roles.coord_dir_of, now=None):
+    """窓口が担当の質問へ返事を流す直前に、その質問の id を残す (coord_child_msgs.mark_replying)。監視はこの記録がある間、保留の文を送らない。
+    1 つのコマンドで何件かに返すこともあるので、区切りごとに読む。残した id の一覧を返す"""
+    if not (message(command) or {}).get('reply_id'):
+        return []
+    parts = [message(x) or {} for x in re.split(r'\n|&&|[;|]', command)]
+    ids = list(dict.fromkeys(m['reply_id'] for m in parts if m.get('verb') == 'reply' and re.fullmatch(r'[\w-]+', str(m.get('reply_id') or ''))))
+    coord_dir = find(session_id) if session_id else None
+    if not coord_dir or not ids:
+        return []
+    import coord_child_msgs
+    coord_child_msgs.mark_replying(ids, 'reply', dash=os.path.join(coord_dir, 'dashboard'), now_s=now)
+    return ids
+
+
 def before_run(command, session_id, cwd=None, transcript_path=None):
     """流す前に止める理由 (NOT_RUN_NOTE を付けた文)。通すなら None。確認できなければ通す"""
     try:
@@ -1181,6 +1196,11 @@ def before_run(command, session_id, cwd=None, transcript_path=None):
             reason, _ = decision(command, session_id, record=lambda *a: None, cwd=cwd)  # 数えるのは流れ終えた後
         except Exception:  # noqa: BLE001  壊れても担当の送信は止めない
             reason = None
+    if not reason:
+        try:
+            note_coord_replying(command, session_id)
+        except Exception:  # noqa: BLE001  記録できなくても窓口の返事は止めない
+            pass
     return NOT_RUN_NOTE + reason if reason else None
 
 

@@ -189,6 +189,24 @@ def fill_plan(common, path, data):
             print(n, file=sys.stderr)
 
 
+def fill_at_ask(path, root, dash, child, name):
+    """レイヤーが登録した、一覧に出す直前の書き足し (ASK_FILLS。(チケット, path・root・dash・child・name) → 担当へ伝える文か None) を流し、下書きに残す。
+    時間と費用のかかる物を、下書きを直すたびに流さないために DRAFT_FILLS と分ける。落ちた登録は飛ばす"""
+    fills = [fill for kind in layers.KINDS for fill in getattr(layers.impl(kind), 'ASK_FILLS', ()) or ()]
+    if not fills:
+        return
+    data = read_file(path)
+    item = data.get('item') or {}
+    before = json.dumps(item, ensure_ascii=False, sort_keys=True)
+    for fill in fills:
+        note = layers.guarded(fill, '一覧に出す直前の書き足し')(item, path=path, root=root, dash=dash, child=child, name=name)
+        if note:
+            print(note, file=sys.stderr)
+    if json.dumps(item, ensure_ascii=False, sort_keys=True) != before:
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+
+
 def shown_warnings(item):
     """知らせるだけの注意の中から、担当にも見せるもの (名前はレイヤーの値 child_warnings)。注意は一覧に出すときに窓口の側で流れ、通ったときの出力は
     担当へ返らないので、書いた担当が直せなかった。全部を見せると当たらない物も混ざるので、選んだ物だけにする"""
@@ -370,6 +388,7 @@ def cmd_ask(a, common, dash, root):
         print(seen)
     if stop:
         return 1
+    fill_at_ask(path, root, dash, a.child_key, a.name)
     order = coord_ask_gates.order_note((read_file(path) or {}).get('item') or {})
     if order:
         print(order)

@@ -220,6 +220,9 @@ def item_shape_errors(item):
         errors.append('kind は question か action')
     if item.get('kind') == 'question' and not item.get('options'):
         errors.append('question には選択肢 (options) が要る')
+    pick = item.get('pick')
+    if pick is not None and not (item.get('multi') and isinstance(pick, list) and len(pick) == 2 and len({str(w).strip() for w in pick} - {''}) == 2):
+        errors.append('pick は、いくつも選ぶチケット (multi) の、1 件ごとに押す 2 つのボタンの名前の配列 (["入れる", "直す"] の形。1 つ目が進める側)')
     for k in ITEM_LIST_FIELDS:
         v = item.get(k)
         if v is not None and not (isinstance(v, list) and all(isinstance(x, dict) for x in v)):
@@ -272,6 +275,7 @@ def reply_to_errors(item):
 
 def item_errors(item):
     """一覧のチケットを出せない理由と注意の文 (どれで止めるかは coord_findings)"""
+    item = with_option_images(item)
     errors = item_shape_errors(item) + option_number_errors(item) + mock_without_images_errors(item) + reply_to_errors(item)
     errors += secret_errors(item)
     for name, fn in registered('ITEM_ERRORS'):  # レイヤーの ITEM_ERRORS (持ち主の好み・製品の決まりから来た、チケットの形のチェック)
@@ -315,10 +319,16 @@ def quadrant(item):
 BODY_FIELDS = ('title', 'decide', 'why', 'options', 'images', 'flows')
 
 
+def with_option_images(item):
+    """選択肢の画像 (options の image) を images にも並べたチケット。図を見るチェックと指紋は、どちらに置いた図も同じに扱う"""
+    more = [{'path': o['image']} for o in (item or {}).get('options') or [] if isinstance(o, dict) and o.get('image')]
+    return {**item, 'images': [*(item.get('images') or []), *more]} if more else item
+
+
 def item_body_hash(item):
     """チケットの本文 (題・決めること・説明・選択肢・図・操作の流れ) の指紋。図はファイルの更新時刻も入れる (同じ道で撮り直した図も変わったとみなす)"""
     import hashlib
-    body = {k: (item or {}).get(k) for k in BODY_FIELDS}
+    body = {k: (with_option_images(item) or {}).get(k) for k in BODY_FIELDS}
     images = [im for im in body.get('images') or [] if isinstance(im, dict) and not im.get('judge_round')]
     body['images'] = [{**im, 'mtime': os.path.getmtime(im['path']) if im.get('path') and os.path.isfile(str(im['path'])) else None} for im in images]
     return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
@@ -1189,7 +1199,7 @@ CHECK_MARKS = (('SPECULATION_MARK', 'speculation'), ('NO_VIDEO_MARK', 'no-video'
                ('WIDE_IMAGE_MARK', 'wide-image'), ('READING_MARK', 'reading'), ('LOCAL_URL_MARK', 'local-url'), ('REMAKE_MARK', 'no-remake'),
                ('OUTGOING_MARK', 'outgoing'), ('STALLED_DECIDER_MARK', 'stalled-decider'),
                ('SCENARIO_LIST_MARK', 'scenario-list'), ('ENDORSE_MARK', 'endorse'), ('VIDEO_CHECK_MARK', 'video'),
-               ('OPEN_TARGET_MARK', 'open-target'), ('HOW_OVERLOAD_MARK', 'how-overload'), ('OPTION_DESC_MARK', 'option-desc-overload'),
+               ('OPEN_TARGET_MARK', 'open-target'), ('HOW_OVERLOAD_MARK', 'how-overload'), ('OPTION_DESC_MARK', 'option-desc-overload'), ('OPTION_SPLIT_MARK', 'option-desc-overload'),
                ('OPTION_FIELD_MARK', 'option-field'))
 
 
@@ -1257,7 +1267,7 @@ def _call_check(fn, item, ctx):
 
 def publish_error_pairs(item, **ctx):
     """PUBLISH_ERRORS (コアとレイヤー) を流した [(チェックの名前, 文)]"""
-    out = []
+    out, item = [], with_option_images(item)
     for name, fn in registered('PUBLISH_ERRORS'):
         out += [(name, e) for e in tag(name, _call_check(fn, item, ctx))]
     return out
@@ -1279,6 +1289,7 @@ def edit_rules():
 def edit_errors(before, after, fields, **ctx):
     """書き換え (before → after、書き換えた欄 fields) で止める文。EDIT_RULES に従い、関わる欄を書き換えたチェックだけを流す"""
     rules, fields = edit_rules(), set(fields or ())
+    before, after = with_option_images(before), with_option_images(after)
     out = []
     for name, fn in registered('PUBLISH_ERRORS'):
         rule = rules.get(name)
@@ -1359,8 +1370,8 @@ def open_target_missing_errors(item):
             'open に {"kind": "url", "label": "<何を開くか>", "url": "<URL>"} を足す']
 
 
-# 選択肢の欄。画面と、答えを担当へ渡す文が読むのはこの 3 つだけで、ほかの名前で書いた内容は本人にも担当にも届かない
-OPTION_FIELDS = {'label': '選択肢の名前', 'description': '説明', 'video': 'その案の動画のパス'}
+# 選択肢の欄。画面と、答えを担当へ渡す文が読むのはこの 5 つだけで、ほかの名前で書いた内容は本人にも担当にも届かない
+OPTION_FIELDS = {'label': '選択肢の名前', 'description': '説明', 'video': 'その案の動画のパス', 'image': 'その案の画像のパス', 'commit': 'その変更の聞くコミット (40 桁)'}
 OPTION_FIELD_FIXES = {'recommended': 'おすすめは label の終わりに「(おすすめ)」と書く', 'key': '消す (選択肢は label で見分ける)'}
 OPTION_FIELD_MARK = '選択肢の欄が違う'
 
@@ -1422,6 +1433,7 @@ def quick_redo_warning(comment, now_s):
 def item_warnings(item, only=None):
     """ITEM_WARNINGS (コアとレイヤー) を順に回した注意の文の一覧。only があれば、その名前の注意だけ"""
     out = []
+    item = with_option_images(item)
     for name, fn in registered('ITEM_WARNINGS'):
         if only is None or name in only:
             out += tag(name, fn(item))
@@ -1500,7 +1512,7 @@ def far_deadlines(text, now_s, limit_s=FAR_DEADLINE_S):
 
 def far_deadline_errors(text, carries_owner_answer, now_s=None):
     """窓口が担当へ、待つ理由を書かずに先の期限を置いたら止める理由。期限が翌朝だと、すぐ返せる作業もその時刻まで置かれる。
-    監視の自動の送り (COORD_AUTO_SEND) は、書いた文の受け渡しなので見ない"""
+    監視の自動の送り (COORD_AUTO_SEND) は、書いた文の受け渡しなので見ない。登録はしない (止めるなら、レイヤーの RELAY_TEXT_ERRORS のチェックから呼ぶ)"""
     if os.environ.get('COORD_AUTO_SEND'):
         return []
     line = coord_lang.pattern('wait_reason_line').search(text or '')
@@ -1514,7 +1526,7 @@ def far_deadline_errors(text, carries_owner_answer, now_s=None):
             f'無ければ日時を外して「できたら」と書くか、{RELAY_FAR_DEADLINE_S // 60} 分以内にする']
 
 
-RELAY_TEXT_ERRORS = ('commit_permit_errors', 'far_deadline_errors')
+RELAY_TEXT_ERRORS = ('commit_permit_errors',)
 
 
 def relay_text_errors(text, carries_owner_answer):
@@ -1658,6 +1670,7 @@ def mechanism_how_errors(item):
 # (how_chars・how_sentences・option_chars・option_sentences)。字の数に空白と改行は入れない。文の数は、括弧の中を除いた文の終わりの記号 (句点・感嘆符・疑問符) で区切る
 HOW_OVERLOAD_MARK = '灰色の欄 (how) に説明を詰め込んでいる'
 OPTION_DESC_MARK = '選択肢の説明 (灰色の字) に説明を詰め込んでいる'
+OPTION_SPLIT_MARK = '選択肢と同じ物の説明が、本文にもある'
 OVERLOAD_LIST_LINE = re.compile(r'^\s*([-・*•●■]|\d+[.)．、]|[①-⑩])')
 _SENTENCE_END = '。．!！?？'
 _OPEN, _CLOSE = '「『（(【［[', '」』）)】］]'
@@ -1720,9 +1733,26 @@ def gray_text_limits():
     return out
 
 
+def options_also_in_body(item):
+    """本文の表の行・箇条の行・図の題と、名前が重なる選択肢の名前。名前の 2 字の組の 6 割が、行の頭 (表は 1 列目、箇条は「:」の前) にあれば重なりとする"""
+    heads = [str(im.get(k) or '') for im in item.get('images') or [] if isinstance(im, dict) for k in ('title', 'label', 'caption')]
+    for line in str(item.get('why') or '').splitlines():
+        if line.lstrip().startswith('|'):
+            heads.append(line.strip().strip('|').split('|')[0])
+        elif OVERLOAD_LIST_LINE.match(line):
+            heads.append(re.split('[:：]', line, maxsplit=1)[0])
+    rows, out = [_coord_common.text_grams(h) for h in heads], []
+    for o in item.get('options') or []:
+        name = re.sub(r'[(（]おすすめ[)）]', '', str(o.get('label') or '')).strip() if isinstance(o, dict) else ''
+        grams = _coord_common.text_grams(name)
+        if len(grams) > 2 and any(len(grams & r) >= 0.6 * len(grams) for r in rows):
+            out.append(name)
+    return out
+
+
 def how_overload_errors(item):
     """how が 1 行・how_sentences 文・how_chars 字を超える、または箇条書きなら止める。選択肢の説明も 1 行・
-    option_sentences 文・option_chars 字まで。空の how は見ない (空の注意は mechanism_how_errors)"""
+    option_sentences 文・option_chars 字まで (いくつも選ぶチケットは除く)。空の how は見ない (空の注意は mechanism_how_errors)"""
     lim, out = gray_text_limits(), []
     how = str(item.get('how') or '').strip()
     over = _overload(how, lim['how_chars'], lim['how_sentences']) if how else ''
@@ -1732,7 +1762,12 @@ def how_overload_errors(item):
     if over:
         out.append(f'{HOW_OVERLOAD_MARK} ({over})。how は画面で題の下に灰色の小さい字で出る欄で、選ぶと AI が次に何をするかだけを 1 文で書く。'
                    '縮めて内容を消すのでなく、説明・手順・比較・数字は本文の HTML (開く先 open) か図 (images) へ移す')
-    for o in item.get('options') or []:
+    if item.get('multi'):  # いくつも選ぶチケットは、1 件ぶんの説明を全部その選択肢に書く。長さは見ず、説明が本文にも分かれた形を止める
+        both = options_also_in_body(item)
+        if len(both) > 1:
+            out.append(f'{OPTION_SPLIT_MARK}: {"・".join(f"「{x[:24]}」" for x in both[:4])} の {len(both)} 件。本文と選ぶ所を行き来しないと答えられない。'
+                       '1 件ぶんの説明を全部その選択肢の description に書き (改行・太字・表・箇条書きを使える。長さの上限は無い)、図は image に入れ、本文と images からその並びを消す')
+    for o in [] if item.get('multi') else item.get('options') or []:
         if not isinstance(o, dict):
             continue
         over = _overload(o.get('description'), lim['option_chars'], lim['option_sentences'])

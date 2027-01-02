@@ -15,8 +15,8 @@ import coord_report  # noqa: E402
 import coord_requests as cr  # noqa: E402
 import coord_waits as cw  # noqa: E402
 
-NOW = time.mktime(time.strptime('2031-01-02 06:00', '%Y-%m-%d %H:%M'))
-LATER = '2031-01-02 10:00'
+NOW = time.mktime(time.strptime('2031-03-02 06:00', '%Y-%m-%d %H:%M'))
+LATER = '2031-03-02 10:00'
 
 
 class FirstLook(unittest.TestCase):
@@ -30,20 +30,20 @@ class FirstLook(unittest.TestCase):
 class WaitsForPr(unittest.TestCase):
     def rows(self):
         state = {'ledger': {}, 'todo': [{'id': 'shelf', 'child': 'kid', 'pr': '123', 'title': '棚'}]}
-        self.assertEqual(len(cc.add_pr_rows(state, '2031-01-02 06:00')), 1)
+        self.assertEqual(len(cc.add_pr_rows(state, '2031-03-02 06:00')), 1)
         return state, state['ledger']['unassigned'][0]
 
     def test_an_added_pr_row_has_no_time_and_is_not_due(self):
         state, row = self.rows()
         self.assertNotIn('revisit_at', row)
         self.assertEqual((cc.pr_waits(row), row['waits'][0]['wake']), (['#123'], 'kid'))
-        self.assertEqual(cc.ledger_due_rows(state, '2031-01-09 06:00'), [])
-        self.assertEqual(len(cc.ledger_due_rows({'ledger': {'a': [{'id': 'x'}]}}, '2031-01-09 06:00')), 1)  # 待つ物の無いタスクは、今までどおり期限切れ
+        self.assertEqual(cc.ledger_due_rows(state, '2031-03-09 06:00'), [])
+        self.assertEqual(len(cc.ledger_due_rows({'ledger': {'a': [{'id': 'x'}]}}, '2031-03-09 06:00')), 1)  # 待つ物の無いタスクは、今までどおり期限切れ
 
     def test_when_the_pr_goes_in_the_worker_is_told_and_a_time_is_set(self):
         for fact, said in ((None, None), ('open', None), ('merged', 'が入った'), ('closed', '入らずに閉じられた')):
             _, row = self.rows()
-            row['waits'][0]['until'] = '2031-01-09 06:00'
+            row['waits'][0]['until'] = '2031-03-09 06:00'
             out = cw.sweep_owner(row['id'], row, NOW, pr=lambda ref: {'state': fact})
             if said is None:
                 self.assertEqual((out, row.get('revisit_at')), ([], None), fact)
@@ -53,7 +53,7 @@ class WaitsForPr(unittest.TestCase):
 
     def test_a_wait_that_runs_out_goes_to_the_coordinator_and_becomes_due(self):
         _, row = self.rows()
-        row['waits'][0]['until'] = '2031-01-02 05:00'
+        row['waits'][0]['until'] = '2031-03-02 05:00'
         out = cw.sweep_owner(row['id'], row, NOW, pr=lambda ref: {'state': 'open'})
         self.assertEqual((out[0][0].split()[0], out[0][2], row['revisit_at']), ('WAIT-EXPIRED', None, LATER))
 

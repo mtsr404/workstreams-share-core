@@ -125,8 +125,10 @@ def waiting_reason(row, state, earlier, now_s, pr=None, put_off=()):
     持つ担当がもういないタスクは、だれも待っていないので数えない"""
     import coord_movers
     import sync_notices
+    # 待ちの列へ移ったチケットは、本人がもう答えたか AI が直している物で、答えは来ない
+    shown = {t['id'] for t in state.get('todo') or [] if isinstance(t, dict) and t.get('id')}
     mover = row.get('mover') if isinstance(row.get('mover'), dict) else {}
-    if mover.get('kind') == 'owner' and mover.get('name') in sync_notices.open_item_ids(state):
+    if mover.get('kind') == 'owner' and mover.get('name') in shown:
         return f"一覧のチケット {mover['name']} の答え"
     child = mover.get('name') if mover.get('kind') == 'child' else ''
     if child and child not in {c.get('key') for c in state.get('children') or [] if isinstance(c, dict)}:
@@ -140,7 +142,7 @@ def waiting_reason(row, state, earlier, now_s, pr=None, put_off=()):
         return ''
     # 自分の PR が開いているだけでは待ちに数えない (入れてよいのに、だれも入れていない物を見落とす)
     others = {ref: st for ref, st in (sync_notices.row_pr_states(state, row, pr) or {}).items() if ref not in {str(p).lstrip('#') for p in own}}
-    item = sync_notices.child_row_waits_on_open_item(state, row, prs=others or None)
+    item = sync_notices.child_row_waits_on_open_item(state, row, shown, prs=others or None)
     if item:
         return f'一覧のチケット {item} の答え'
     still = [ref for ref, (is_open, _) in others.items() if is_open]

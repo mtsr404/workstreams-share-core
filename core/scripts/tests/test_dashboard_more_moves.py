@@ -17,7 +17,8 @@ INDEX = os.path.join(HERE, '..', 'coord-template', 'dashboard', 'index.html')
 
 # 作り物のページ: 本文の上に ABOVE px、本文、その下にボタン。scrollY だけ上へずれて見える
 FAKE = r"""
-const ABOVE = 5000;
+const ABOVE = 5000, location = { port: 1 }, kept = typeof before === 'undefined' ? {} : before;
+const localStorage = { getItem: k => kept[k] || null, setItem: (k, v) => { kept[k] = v; } };
 let scrollY = 4800, reduce = false, clock = 1000, frames = [];
 const performance = { now: () => clock };
 const requestAnimationFrame = f => { frames.push(f); };
@@ -53,9 +54,9 @@ class MoreMoves(unittest.TestCase):
         with open(INDEX, encoding='utf-8') as f:
             cls.html = f.read()
 
-    def run_js(self, body):
+    def run_js(self, body, before=None):
         i = self.html.index('// 長いチケットは畳んで')
-        js = FAKE + self.html[i:self.html.index('// 開く先のボタンの題', i)] + body
+        js = (f'const before = {json.dumps(before)};\n' if before else '') + FAKE + self.html[i:self.html.index('// 開く先のボタンの題', i)] + body
         r = subprocess.run([os.environ.get('COORD_TOOL_NODE') or layers.tool('node'), '-'], input=js, capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
@@ -137,6 +138,14 @@ hidden = true; markOverflow(); hidden = false; markOverflow();
 console.log(JSON.stringify(state()));""")
         self.assertEqual(out, [True, 'もっと見る', True])
         self.assertIn("if (v === 'todo') markOverflow();", self.html)
+
+    def test_what_the_owner_pressed_stays_after_the_page_is_read_again(self):
+        """図のあるチケットは初めから開くので、残さないと、閉じた物が読み直しで開く"""
+        show = "live = mkCard(4000, [{}]); restoreMore(live); markOverflow();"
+        kept = self.run_js(show + "press(); run(30, () => 0); console.log(JSON.stringify(kept));")
+        self.assertEqual(self.run_js(self.STATE + show + "console.log(JSON.stringify(state()));", kept), [True, 'もっと見る', True])
+        self.assertEqual(self.run_js(self.STATE + show + "console.log(JSON.stringify(state()));", {k: '壊れた' for k in kept}), [True, '閉じる', False])
+        self.assertIn('if (itemOpen.delete(id)) saveItemOpen();', self.html[self.html.index('function clearDraft('):][:120])  # 答えたチケットの分は、書きかけと一緒に消す
 
     def test_opens_at_once_while_images_are_still_coming(self):
         """待つと、押しても反応しないように見える"""

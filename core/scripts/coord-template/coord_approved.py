@@ -146,7 +146,8 @@ def refusal(pr, sha, row, state, answers, dash=None, head=read_head):
     if not sha:
         return f'{word} の頭を読めないので、承認されたコミットかを照らせない。読めるようになってから、同じコマンドを流す'
     items = gates.approval_items(pr, state)
-    given = [a for a in reversed(answers) if isinstance(a, dict) and a.get('question_id') in items and gates.approves(a)]
+    mine = lambda t, a: gates.answer_for(t, a, pr, row.get('compared'))  # noqa: E731  1 件ずつ決めた答えは、この PR の分だけを読む
+    given = [x for a in reversed(answers) if isinstance(a, dict) and a.get('question_id') in items for x in [mine(items[a['question_id']], a)] if gates.approves(x)]
     answer = next((a for a in given if covers_merge(items[a['question_id']], a)), given[0] if given else None)  # 後から別のことを決めた答えで、入れる承認を隠さない
     item = items.get(answer['question_id']) if answer else None
     # 同じ名前で出し直したチケットの新しい頭を、前の答えへの承認とみなさない
@@ -159,7 +160,11 @@ def refusal(pr, sha, row, state, answers, dash=None, head=read_head):
             if n is not None:
                 answer = answers[n] if isinstance(n, int) and 0 <= n < len(answers) else None
                 item = next((t for k in ('questions', 'todo_waiting', 'todo') for t in state.get(k) or [] if isinstance(t, dict) and answer and t.get('id') == answer.get('question_id')), None)
-            if answer and covers_merge(item, answer):
+            import coord_no_ask
+            wrong = coord_no_ask.refusal(row.get('rule'), n, item, dash, answers)
+            if wrong or row.get('rule'):  # 聞かずに入れる変更は、ルールの許可の答えが承認になる
+                return f'{word}: {wrong}' if wrong else None
+            if answer and covers_merge(item, mine(item, answer)):
                 return None
             return (f'{word} の順番の表のコミットに、入れることまで承認した本人の答えが付いていない。窓口が、その答えの番号を merge-order --pr {pr} --sha … --compared … --answer <番号> で書く。'
                     '設計だけ・計画だけの承認なら、入れてよいかを本人に聞く')

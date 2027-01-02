@@ -104,8 +104,10 @@ class Waiting(unittest.TestCase):
         s = {'children': [], 'todo': [{'id': 'item-b', 'status': 'open'}]}
         row = {'id': 'row-p', 'status': '答えも作業もまだ', 'mover': {'kind': 'owner', 'name': 'item-b'}}
         self.assertIn('item-b', cs.waiting_reason(row, s, {}, self.now))
-        s['todo'] = []
-        self.assertEqual(cs.waiting_reason(row, s, {}, self.now), '')  # 答えが出て一覧から消えた
+        s['todo'], s['todo_waiting'] = [], s['todo']
+        self.assertEqual(cs.waiting_reason(row, s, {}, self.now), '')  # 答えが出て、AI が直す列へ移った
+        said = {'id': 'row-p', 'status': 'child-a: row-p 続ける: item-b の答えを待つ', 'mover': {'kind': 'child', 'name': 'child-a'}}
+        self.assertEqual(cs.waiting_reason(said, {**s, 'children': [{'key': 'child-a'}]}, {}, self.now), '')
 
     def test_a_look_time_put_off_again_is_not_waiting(self):
         s = {'children': [{'key': 'child-a'}], 'todo': []}

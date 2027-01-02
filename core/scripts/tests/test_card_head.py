@@ -115,6 +115,14 @@ class CardHead(unittest.TestCase):
             self.assertNotIn(gone, self.head, gone)
         self.assertNotIn('function replyMark', self.src)
 
+    def test_callout_is_right_under_the_title_and_outside_the_fold(self):
+        order = [self.card.index(x) for x in ('<h3>', 'calloutBlock(t)', 'class="reply"', 'class="more-body folded"', 'class="more"', 'linesBlock(t)')]
+        self.assertEqual(order, sorted(order))
+        i = self.src.index('function calloutBlock(')
+        block = self.src[i:self.src.index('\n}\n', i)]
+        self.assertIn('rows.length ?', block, '空の枠を描かない')
+        self.assertIn('esc(r)', block)
+
     def test_head_keeps_priority_model_and_origin(self):
         self.assertIn('priorityBar(t)', self.head)
         self.assertIn('modelTag(t)', self.head)

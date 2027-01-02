@@ -72,6 +72,23 @@ class Cli(unittest.TestCase):
             self.assertIn('一覧に出した (legend)', out)
         self.assertEqual(self.submitted.args[0], 'child-a')
 
+    def test_ask_runs_the_layer_fills_once_before_listing(self):
+        """一覧に出す直前の書き足し (ASK_FILLS) が下書きに残ってから出る。止まる質問では流さない"""
+        seen = []
+
+        def fill(item, **ctx):
+            seen.append(sorted(ctx))
+            item['callout'] = {'title': '大事な所', 'rows': ['棚が変わる']}
+            return '枠を付けた'
+        layer = mock.Mock(spec=['ASK_FILLS'], ASK_FILLS=(fill,), __name__='layer')
+        with mock.patch.object(coord_checkpoint.layers, 'KINDS', ('project',)), mock.patch.object(coord_checkpoint.layers, 'impl', return_value=layer):
+            self.ask({'acted': 'published', 'id': 'legend'}, stop='答えがある')
+            self.assertEqual(seen, [])
+            self.ask({'acted': 'published', 'id': 'legend'})
+        self.assertEqual(seen, [['child', 'dash', 'name', 'path', 'root']])
+        with open(os.path.join(self.root, '.scratch', 'coord-points', 'legend.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['item']['callout']['rows'], ['棚が変わる'])
+
     def test_ask_returns_what_to_fix_to_the_child_only(self):
         code, out, notify = self.ask({'acted': 'back'}, ['題が長い'])
         self.assertEqual((code, notify), (1, None))
