@@ -155,7 +155,7 @@ def cmd_list(a, common, dash, root):
     with open(path, 'w', encoding='utf-8') as f:
         json.dump({'item': item}, f, ensure_ascii=False, indent=1)
     fill_plan(common, path, {'item': item})
-    errors = item_errors(common, {'child': a.child_key, **item})  # 担当の名前で、その担当の見た目の差し戻しを数える
+    errors = item_errors(common, {'child': a.child_key, 'id': a.name, **item})  # 担当の名前で、その担当の見た目の差し戻しを数える
     print(f'チケットの下書きを残した: {path}' + ('\n直すこと:\n  ' + '\n  '.join(errors) if errors else f'\ncoord-checkpoint ask {a.name} で一覧に出す'))
     return 0
 
@@ -225,12 +225,12 @@ def cmd_check(a, common, dash, root):
     fill_plan(common, path, data)
     import coord_trials
     with coord_trials.quiet():  # 担当の下書きを先に見るだけ。試しの記録は窓口が出すときに数える
-        errors = item_errors(common, {'child': a.child_key, **(data.get('item') or {})})
+        errors = item_errors(common, {'child': a.child_key, 'id': a.name, **(data.get('item') or {})})
         warn = []
         if errors and hasattr(common, 'split_gate'):
             # 止めるものと注意だけのものは、窓口と同じ split_gate (チェックの名前) で分ける
             errors, warn = common.split_gate(errors)
-        warn = list(warn) + shown_warnings({'child': a.child_key, **(data.get('item') or {})})
+        warn = list(warn) + shown_warnings({'child': a.child_key, 'id': a.name, **(data.get('item') or {})})
         if warn:
             print('注意 (止めない。直せるなら直す):\n  ' + '\n  '.join(warn), file=sys.stderr)
     errors = list(errors) + child_side_errors(data.get('item') or {})

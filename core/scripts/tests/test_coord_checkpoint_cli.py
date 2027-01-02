@@ -214,6 +214,15 @@ class Cli(unittest.TestCase):
                 code, out = self.run_cli('check', 'scale')
             self.assertEqual((code, '注意 1' in out, '注意 2' in out), (0, shown, False), out)
 
+    def test_checks_know_which_listed_item_the_draft_replaces(self):
+        """登録したチェックに、下書きの名前 (一覧に出す id) が渡る。無いと、差し替える前の自分をほかのチケットと取り違える"""
+        import coord_item_checks
+        ids = []
+        with mock.patch.object(coord_item_checks, 'registered', side_effect=lambda n: [('ids', lambda item: ids.append(item.get('id')) or [])] if n == 'PUBLISH_ERRORS' else []):
+            self.run_cli(*self.list_args('--image', f'{self.image}|帯の無い地図'))
+            self.run_cli('check', 'scale')
+        self.assertEqual(ids, ['scale', 'scale'])
+
     def check_with_readings(self, reads, on=True, picked=('reads',)):
         """AI に読ませるチェックを 1 つ登録した場で check を流す"""
         import coord_item_checks
