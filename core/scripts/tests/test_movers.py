@@ -214,7 +214,7 @@ class MoverNotice(unittest.TestCase):
         """担当が済んだと返したタスクは、多くても id を全部出す (担当へは送り直さないので、ここに出なければ誰も閉じない)"""
         rows = [{'id': f'row-{i:02d}', 'what': '段階の数', 'mover': {'kind': 'child', 'name': 'child-a', 'handed_at': '2015-03-08 09:00'}} for i in range(18)]
         said = [('2015-03-09 09:00', f"{r['id']} 済み: 数えた") for r in rows]
-        with FakeLayers(), mock.patch.object(cm, 'child_said', return_value=said):
+        with FakeLayers(), mock.patch.object(cm, 'children_said', return_value={'child-a': said}):
             subject, body = sync_live.mover_notification({'ledger': {'found': rows}}, {}, time.time(), remind=lambda: None)
         self.assertIn('済んだと返した 18 件', subject)
         self.assertTrue(all(r['id'] in body for r in rows), body)
@@ -225,7 +225,7 @@ class MoverNotice(unittest.TestCase):
         rows = [{'id': f'row-{i}', 'what': '段階の数', 'mover': {'kind': 'child', 'name': 'child-a', 'handed_at': '2015-03-08 09:00'}} for i in range(2)]
         said, notified = [(f'2015-03-09 09:0{i}', f'row-{i} 済み: 数えた') for i in range(2)], {}
         def notice(now_s):
-            with FakeLayers(), mock.patch.object(cm, 'child_said', return_value=said):
+            with FakeLayers(), mock.patch.object(cm, 'children_said', return_value={'child-a': said}):
                 return sync_live.mover_notification({'ledger': {'found': rows}}, notified, now_s, remind=lambda: None)[1]
         now = time.time()
         self.assertEqual(notice(now).count('済み: 数えた'), 2)
@@ -238,7 +238,7 @@ class MoverNotice(unittest.TestCase):
     def test_a_row_continued_after_its_done_report_is_not_a_candidate(self):
         row = {'id': 'row-a', 'what': '段階の数', 'status': '03-09 10:00 child-a: row-a 続ける: 下の段',
                'mover': {'kind': 'child', 'name': 'child-a', 'handed_at': '2015-03-08 09:00', 'reported_at': '2015-03-09 10:00'}}
-        with FakeLayers(), mock.patch.object(cm, 'child_said', return_value=[('2015-03-09 09:00', 'row-a 済み: 数えた')]):
+        with FakeLayers(), mock.patch.object(cm, 'children_said', return_value={'child-a': [('2015-03-09 09:00', 'row-a 済み: 数えた')]}):
             self.assertIsNone(sync_live.mover_notification({'ledger': {'found': [row]}}, {}, time.time(), remind=lambda: None))
 
     def test_only_the_latest_word_on_a_row_counts_as_done(self):
@@ -252,11 +252,28 @@ class MoverNotice(unittest.TestCase):
         self.assertFalse(done('棚の数を見てから閉じる', '2015-03-09 09:00', first))
         self.assertTrue(done('03-09 10:00 child-a: row-a 続ける: 下の段', '2015-03-09 10:00', first, on, again))
 
+    def test_the_record_is_read_once_for_many_children(self):
+        import builtins, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(f'{d}/reports')
+            with open(f'{d}/reports/child-a.jsonl', 'w') as f:
+                f.write(json.dumps({'at': '2015-03-09 09:00', 'text': '報告'}, ensure_ascii=False) + '\n')
+            with open(f'{d}/events.jsonl', 'w') as f:
+                for child, kind in (('child-a', 'child_ask'), ('child-b', 'child_flag'), ('child-a', 'coord_send'), ('child-c', 'child_ask')):
+                    f.write(json.dumps({'at': '2015-03-09 10:00', 'child': child, 'kind': kind, 'subject': '題', 'body': child}) + '\n')
+            opened = []
+            real = builtins.open
+            with mock.patch.object(builtins, 'open', lambda p, *x, **k: opened.append(str(p)) or real(p, *x, **k)):
+                got = cm.children_said({'child-a', 'child-b', 'child-x'}, d)
+            self.assertEqual(got, {'child-a': [('2015-03-09 09:00', '報告'), ('2015-03-09 10:00', '題\nchild-a')], 'child-b': [('2015-03-09 10:00', '題\nchild-b')], 'child-x': []})
+            self.assertEqual(len([p for p in opened if p.endswith('events.jsonl')]), 1)
+            self.assertEqual(cm.child_said('child-a', d), got['child-a'])
+
     def test_resume_does_not_list_a_row_continued_after_its_done_report(self):
         row = {'id': 'row-a', 'what': '段階の数', 'status': '03-09 10:00 child-a: row-a 続ける: 下の段', 'revisit_at': '2099-03-09 10:00',
                'mover': {'kind': 'child', 'name': 'child-a', 'handed_at': '2015-03-08 09:00', 'reported_at': '2015-03-09 10:00'}}
         with FakeLayers(), mock.patch.object(coord, 'read_json', return_value={'ledger': {'found': [row]}}), \
-                mock.patch.object(cm, 'child_said', return_value=[('2015-03-09 09:00', 'row-a 済み: 数えた')]), contextlib.redirect_stdout(io.StringIO()) as out:
+                mock.patch.object(cm, 'children_said', return_value={'child-a': [('2015-03-09 09:00', 'row-a 済み: 数えた')]}), contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(coord.movers_report(), [])
         self.assertIn('済んだと返した 0 件', out.getvalue())
 

@@ -482,14 +482,14 @@ def mover_notification(state, notified, now_s, remind=None):
     if now_s - notified.get('mover_remind_s', 0) >= MOVER_REMIND_EVERY_S:
         notified['mover_remind_s'] = now_s
         due = [r for _, r in coord_movers.open_rows(state) if (r.get('mover') or {}).get('kind') == 'child'
-               and coord_movers.overdue([r], now_s) and int(r['mover'].get('reminded') or 0) < coord_movers.REMIND_LIMIT
-               and not coord_movers.answered(r, coord_movers.child_said(r['mover']['name'], _sync_live.DASH))]
-        if due:
+               and coord_movers.overdue([r], now_s) and int(r['mover'].get('reminded') or 0) < coord_movers.REMIND_LIMIT]
+        said = coord_movers.children_said({r['mover']['name'] for r in due}, _sync_live.DASH) if due else {}
+        if any(not coord_movers.answered(r, said[r['mover']['name']]) for r in due):
             (remind or (lambda: subprocess.run([sys.executable, os.path.join(HERE, 'coord.py'), 'ledger', 'remind'], capture_output=True, text=True, timeout=300, cwd=HERE)))()
     if now_s - notified.get('mover_s', 0) < coord_stalled.RENOTIFY_S:
         return None  # 担当の報告と受付の記録を読むのは重いので、送る番でなければ読まない
     held = [r for _, r in coord_movers.open_rows(state) if (r.get('mover') or {}).get('kind') == 'child']
-    said = {n: coord_movers.child_said(n, _sync_live.DASH) for n in dict.fromkeys(r['mover']['name'] for r in held)}
+    said = coord_movers.children_said({r['mover']['name'] for r in held}, _sync_live.DASH)
     # 担当が「<タスクの id> 済み」と返したタスク。窓口が確認して閉じないと、開いたまま残る
     # その後に「続ける」と書いたか、窓口が今の文を書き直したタスクは候補にしない (見直しの通知のほうに出る)
     done = [(r, text) for r in held if (text := coord_movers.done_text(r, said[r['mover']['name']])) is not None]

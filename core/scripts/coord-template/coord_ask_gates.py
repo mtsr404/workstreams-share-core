@@ -893,6 +893,8 @@ def order_command(a):
         import coord_no_ask
         asked = (read_json(ANSWERS, [])[a.answer:a.answer + 1] or [{}])[0] if a.answer is not None and a.answer >= 0 else {}
         wrong = wrong or coord_no_ask.refusal(a.rule, a.answer, _ticket(asked.get('question_id')))
+        judge = layers.impl_value('no_ask_refusal', None) if a.rule and not wrong else None
+        wrong = judge(a.rule, pr_number(a.pr or a.insert), a.sha) if judge else wrong
         if not wrong and not a.rule:
             carried, wrong = coord_approved.table_commit(pr_number(a.pr or a.insert), a.sha, a.answer, a.compared, read_json(STATE, {}), read_json(ANSWERS, []))
         if wrong:

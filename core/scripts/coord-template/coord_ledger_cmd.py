@@ -323,11 +323,12 @@ def ledger_remind(a):
     """見直しの時刻を過ぎた、担当が持つタスクを、窓口を通さず担当へ送り直す (監視が呼ぶ)"""
     s = _coord.read_json(_coord.STATE, {})
     by_child = {}
-    for _, r in coord_movers.open_rows(s):
-        m = r.get('mover') or {}
-        if m.get('kind') == 'child' and coord_movers.overdue([r], time.time()) and int(m.get('reminded') or 0) < coord_movers.REMIND_LIMIT \
-                and not coord_movers.answered(r, coord_movers.child_said(m['name'], _coord.DASH)):
-            by_child.setdefault(m['name'], []).append(r)
+    due = [r for _, r in coord_movers.open_rows(s) if (r.get('mover') or {}).get('kind') == 'child' and coord_movers.overdue([r], time.time())
+           and int(r['mover'].get('reminded') or 0) < coord_movers.REMIND_LIMIT]
+    said = coord_movers.children_said({r['mover']['name'] for r in due}, _coord.DASH)
+    for r in due:
+        if not coord_movers.answered(r, said[r['mover']['name']]):
+            by_child.setdefault(r['mover']['name'], []).append(r)
     for child, rows in by_child.items():
         if child not in (_coord.load_config().get('children') or {}):
             continue

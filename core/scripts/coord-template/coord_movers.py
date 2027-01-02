@@ -159,27 +159,33 @@ def unblock(state, item_id, now_s):
     return out
 
 
-def child_said(child, dash):
-    """担当が窓口へ返した文 [(時刻, 文)]: 報告 (dashboard/reports/<担当>.jsonl) と、受付の記録の担当の質問・通知"""
+def children_said(names, dash):
+    """担当が窓口へ返した文 {担当: [(時刻, 文)]}: 報告 (dashboard/reports/<担当>.jsonl) と、受付の記録の担当の質問・通知。
+    受付の記録は長いので、何人分でも 1 回だけ読む"""
     import json
     import os
-    out = []
-    try:
-        with open(os.path.join(dash, 'reports', f'{child}.jsonl'), encoding='utf-8') as f:
-            out += [(str(r.get('at') or ''), str(r.get('text') or '')) for r in map(json.loads, filter(str.strip, f))]
-    except (OSError, ValueError):
-        pass
+    out = {n: [] for n in names}
+    for name, said in out.items():
+        try:
+            with open(os.path.join(dash, 'reports', f'{name}.jsonl'), encoding='utf-8') as f:
+                said += [(str(r.get('at') or ''), str(r.get('text') or '')) for r in map(json.loads, filter(str.strip, f))]
+        except (OSError, ValueError):
+            pass
     try:
         with open(os.path.join(dash, 'events.jsonl'), encoding='utf-8') as f:
-            for line in f:
-                if child not in line:
+            for line in f if out else ():
+                if 'child_ask' not in line and 'child_flag' not in line:
                     continue
                 e = json.loads(line)
-                if e.get('child') == child and e.get('kind') in ('child_ask', 'child_flag'):
-                    out.append((str(e.get('at') or ''), f"{e.get('subject') or ''}\n{e.get('body') or ''}"))
+                if e.get('child') in out and e.get('kind') in ('child_ask', 'child_flag'):
+                    out[e['child']].append((str(e.get('at') or ''), f"{e.get('subject') or ''}\n{e.get('body') or ''}"))
     except (OSError, ValueError):
         pass
     return out
+
+
+def child_said(child, dash):
+    return children_said([child], dash)[child]
 
 
 def answered(row, said):

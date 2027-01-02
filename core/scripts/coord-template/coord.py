@@ -1730,8 +1730,9 @@ def movers_report():
     miss = coord_movers.missing(s)
     stuck = [r for _, r in coord_movers.open_rows(s) if (r.get('mover') or {}).get('kind') == 'child'
              and int(r['mover'].get('reminded') or 0) >= coord_movers.REMIND_LIMIT and coord_movers.overdue([r], time.time())]
-    done = [r for _, r in coord_movers.open_rows(s) if (r.get('mover') or {}).get('kind') == 'child'
-            and coord_movers.said_done(r, coord_movers.child_said(r['mover']['name'], DASH))]
+    held = [r for _, r in coord_movers.open_rows(s) if (r.get('mover') or {}).get('kind') == 'child']
+    said = coord_movers.children_said({r['mover']['name'] for r in held}, DASH)
+    done = [r for r in held if coord_movers.said_done(r, said[r['mover']['name']])]
     print(f'タスクの動かす人: 無い {len(miss)} 件 / 担当へ {coord_movers.REMIND_LIMIT} 回送り直しても動かない {len(stuck)} 件 / 担当が済んだと返した {len(done)} 件')
     for r in done:
         print(f"  済んだと返した: {r['id']} ({r['mover'].get('name')}) → 確認して coord.py ledger done {r['id']} --note \"<何で済んだか>\" --verified \"<何で確認したか>\"")
