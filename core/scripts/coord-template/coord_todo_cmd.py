@@ -188,12 +188,7 @@ def child_item_fields(path):
     # どの欄が下書きから来たかを残す。出し直した下書きから消えた欄だけをチケットから外し、窓口が足した欄 (優先など) は残すため
     out.update(source='child_item', from_child=os.path.abspath(path), draft_fields=sorted(coord_common.draft_content(child)))
     # 言い切りに根拠 (evidence・PR・URL・ログ) が無い下書きでも、本人に見える欄の頭に推定のラベルを付けない
-    # (ラベルが何を指すか本人に分からず、確認したことの欄と食い違うこともあった)。
-    # 代わりに止めない注意 unverified_claim_warnings が、根拠の無い言い切りを出して数える (evidence を足すか、言い切りを外す)
-    for field in ('why', 'checked'):
-        if out.get(field) and coord_common.unverified(out.get(field), out.get('evidence')):
-            print(f'{path}: {field} の言い切りに根拠が無い (欄の頭にラベルは足さない)。evidence を足すか、言い切りを外す')
-            break
+    # (ラベルが何を指すか本人に分からず、確認したことの欄と食い違うこともあった)
     return out
 
 

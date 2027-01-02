@@ -625,7 +625,7 @@ def audit_findings(state, live_children, now_s):
     return out
 
 
-CLOSE_GRACE_S = 10 * 60  # 最後の動きから 10 分のうちは数えない (受け渡しの合間の担当を仕事が無いと数えない)
+CLOSE_GRACE_S = 30 * 60  # 最後の動きから 30 分のうちは数えない (受け渡しの合間の担当を仕事が無いと数えない)
 CLOSE_KEEP_STAGES = ('一時停止',)
 
 
@@ -646,7 +646,7 @@ def close_candidates(state, live_children, now_s, open_heads=None, branches=None
     """仕事の無い担当 (= 閉じる候補) を名前の順で返す。live_children は config.json の children (まだ閉じていない担当) の状態。
     仕事の無い担当: 開いたタスクの動かす人でなく、一覧・待ち・下書きのチケットにも点検にも無く、開いた PR も無い担当。
     open_heads: 開いた PR の head のブランチの集合、branches: 担当 → worktree のブランチ。open_heads が None (読めなかった) なら PR は見ない。
-    外す担当 (安全な側): 常駐の担当・口を出さない担当・動いている・許可を待っている・10 分以内に動いた・カードが本人待ち・一時停止。
+    外す担当 (安全な側): 常駐の担当・口を出さない担当・動いている・許可を待っている・30 分以内に動いた・カードが本人待ち・一時停止。
     未コミット・push していないコミットは coord.py audit (close_report) が閉じる前に確認する"""
     busy, standing = has_work(state), standing_children()
     cards, out = {c.get('key'): c for c in state.get('children') or [] if isinstance(c, dict)}, []
@@ -3676,25 +3676,8 @@ def digest_add(subject, body, dash=None):
         write_json_atomic(path, d)
 
 
-# 担当の言い切り (原因・済んだ・入った・直った) に根拠 (evidence・PR・URL・パス・ログ) が無ければ、本人へ出す文の頭に付ける。
-# 言い切りと根拠の見分けは、窓口のフォルダを読まずに動く coord_report.py にも同じ形のコピーがある
-CLAIM = re.compile(r'原因|済み|済んだ|入った|入りました|直った|直りました|通った|通りました|確かめた|確認した|分かった|わかった|再現した|起きていない')
-
-
-# commit の id (「commit」の語が無くても、数字と a〜f を含む 7〜40 桁)・拡張子の付いたファイルの名前と相対の道・「81 行目」の行の指し方 (scripts/coord_report.py と同じ)
-BASIS_MORE = r"|(?<![0-9A-Za-z_/.-])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}(?![0-9A-Za-z_/.-])|[0-9A-Za-z_][\w.-]*\.(?:jsonl?|md|py|sh|mjs|js|html|txt|log|ya?ml|toml)(?![0-9A-Za-z_])|\d+ ?行目"
-
-
-def basis_in_text():
-    """文の中の根拠 (PR の番号・URL・家の下のパス・ログ・コマンドの出力・コミット)"""
-    return re.compile(pr_num(2, '') + r'|https?://|' + re.escape(os.path.dirname(os.path.expanduser('~')) + '/') + r'|\.log\b|ログの|コマンドの出力|commit [0-9a-f]{7}' + BASIS_MORE)
-
-
+# 根拠の無い担当の報告の頭に coord_report.py が付けるラベル
 UNVERIFIED_HEAD = '担当の推定 (確認していない): '
-
-
-def unverified(text, evidence=()):
-    return bool(CLAIM.search(str(text or ''))) and not evidence and not basis_in_text().search(str(text or ''))
 
 
 # ---- 担当の worktree の親を窓口にそろえる (窓口が worktree の親を付けずに作った担当の worktree は、窓口の下に並ばない) ----

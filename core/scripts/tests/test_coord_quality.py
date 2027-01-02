@@ -206,10 +206,8 @@ class LedgerPrField(test_movers.Base):
 
 class Unverified(unittest.TestCase):
     def test_claims_without_basis(self):
-        self.assertTrue(cc.unverified('色の数え違いが原因'))
-        self.assertFalse(cc.unverified('色の数え違いが原因', ['/tmp/count.log']))
-        self.assertFalse(cc.unverified('PR #201 が main に入った'))
-        self.assertFalse(cc.unverified('色の数を一緒に決めたい'))  # 言い切りの語が無ければ付けない
+        self.assertFalse(coord_report.unverified_claim('PR #201 が main に入った'))
+        self.assertFalse(coord_report.unverified_claim('色の数を一緒に決めたい'))  # 言い切りの語が無ければ付けない
         self.assertTrue(coord_report.unverified_claim('直った'))
         self.assertFalse(coord_report.unverified_claim('直った (commit 0123abc)'))
 
@@ -217,7 +215,6 @@ class Unverified(unittest.TestCase):
         # 「commit」の語の無い id・ファイルの名前・相対の道と行を書いた報告を、根拠が無いと読んで推定にしていた
         for t in ('直した main 1a2b3c4d', '済み: notes/plan.md 81 行目から', '済み: words-trace.json の鍵と重なり 0'):
             self.assertFalse(coord_report.unverified_claim(t), t)
-            self.assertFalse(cc.unverified(t), t)
         for t in ('済み: 20990101 に入れた', '済み: abcdefa', '通った 1,234 件'):  # 日付の数・英字だけの語・数だけは根拠にしない
             self.assertTrue(coord_report.unverified_claim(t), t)
 
@@ -228,7 +225,7 @@ class Unverified(unittest.TestCase):
                 json.dump({'item': {'kind': 'question', 'title': 't', 'why': '原因は棚の並べ違い'}}, f)
             with contextlib.redirect_stdout(io.StringIO()):
                 item = coord.child_item_fields(path)
-            # 頭は付けない (根拠の無い言い切りは止めない注意 unverified_claim_warnings が数える)
+            # 頭は付けない
             self.assertEqual(item['why'], '原因は棚の並べ違い')
             with open(path, 'w') as f:
                 json.dump({'item': {'kind': 'question', 'title': 't', 'why': '原因は棚の並べ違い', 'evidence': ['/tmp/b.log']}}, f)

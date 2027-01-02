@@ -59,6 +59,8 @@ class Candidates(unittest.TestCase):
 
     def test_running_or_just_active_is_not(self):
         self.assertEqual(self.cand(state(), live(last_at_ms=NEW_MS)), [])
+        self.assertEqual(self.cand(state(), live(last_at_ms=(NOW - 14 * 60) * 1000)), [])  # 次の仕事を受け取る合間
+        self.assertEqual(self.cand(state(), live(last_at_ms=(NOW - 31 * 60) * 1000)), ['child-a'])
         self.assertEqual(self.cand(state(), live(working=True)), [])
         self.assertEqual(self.cand(state(), live(blocked={'since_ms': 1})), [])
 

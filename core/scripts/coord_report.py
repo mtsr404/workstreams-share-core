@@ -152,7 +152,7 @@ def find_child(session_id, registry_paths):
     return None
 
 
-# 窓口のフォルダの coord_common.CLAIM・basis_in_text() と同じ (このスクリプトは窓口のフォルダを読み込まずに動く)
+# 担当の報告の言い切りと、その根拠の見分け (根拠が無ければ頭に UNVERIFIED_HEAD を付ける)
 CLAIM = re.compile(r'原因|済み|済んだ|入った|入りました|直った|直りました|通った|通りました|確かめた|確認した|分かった|わかった|再現した|起きていない')
 
 
